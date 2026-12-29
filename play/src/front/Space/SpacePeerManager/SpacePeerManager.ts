@@ -193,21 +193,22 @@ export class SpacePeerManager {
 
         this.rxJsUnsubscribers.push(
             this.space.observePrivateEvent(CommunicationMessageType.SWITCH_MESSAGE).subscribe((message) => {
-                debug("Switching communication strategy to " + message.switchMessage.strategy);
-                console.warn("Switching communication strategy to " + message.switchMessage.strategy);
-                if (this._toFinalizeState && !(this._toFinalizeState instanceof DefaultCommunicationState)) {
-                    console.error(
-                        "A state is already pending finalization. The back should have send us a finalize message before.",
-                    );
-                    Sentry.captureMessage(
-                        "A state is already pending finalization. The back should have send us a finalize message before.",
-                    );
+                const strategy = message.switchMessage.strategy;
+                if (
+                    (strategy === CommunicationType.WEBRTC && this._communicationState instanceof WebRTCState) ||
+                    (strategy === CommunicationType.LIVEKIT && this._communicationState instanceof LivekitState)
+                ) {
+                    return;
                 }
+                debug("Switching communication strategy to " + strategy);
+                console.warn("Switching communication strategy to " + strategy);
+                // An unsubscribed viewer may have missed the previous finalization.
+                this._toFinalizeState?.destroy();
                 this._toFinalizeState = this._communicationState;
                 this._toFinalizeState.shutdown();
 
                 // create factory for the new state instead of creating the state directly ?
-                if (message.switchMessage.strategy === CommunicationType.WEBRTC) {
+                if (strategy === CommunicationType.WEBRTC) {
                     this.recordCurrentMeeting();
                     this._communicationState = new WebRTCState(
                         this.space,
@@ -215,7 +216,7 @@ export class SpacePeerManager {
                         blockedUsersStore,
                         this._effectiveScreenSharingLocalStreamStore,
                     );
-                } else if (message.switchMessage.strategy === CommunicationType.LIVEKIT) {
+                } else if (strategy === CommunicationType.LIVEKIT) {
                     this.recordCurrentMeeting();
                     this._communicationState = new LivekitState(
                         this.space,
@@ -225,8 +226,8 @@ export class SpacePeerManager {
                     );
                 } else {
                     this.forgetCurrentMeeting();
-                    console.error("Unknown communication strategy: " + message.switchMessage.strategy);
-                    Sentry.captureMessage("Unknown communication strategy: " + message.switchMessage.strategy);
+                    console.error("Unknown communication strategy: " + strategy);
+                    Sentry.captureMessage("Unknown communication strategy: " + strategy);
                 }
 
                 microphoneValidatedForDeviceIdStore.set(undefined);

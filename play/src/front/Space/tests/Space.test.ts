@@ -3,7 +3,7 @@ import * as Phaser from "phaser";
 globalThis.Phaser = Phaser;
 
 import { TimeoutError } from "@workadventure/shared-utils/src/Abort/TimeoutError";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, expect, it, vi } from "vitest";
 import { FilterType, type SpaceUser } from "@workadventure/messages";
 import type { SpaceState } from "@workadventure/shared-utils";
 import { emptySpaceState } from "@workadventure/shared-utils";
@@ -32,10 +32,12 @@ vi.mock("../../Phaser/Game/GameManager", () => ({
 
 // Mock SimplePeer
 vi.mock("../../WebRtc/SimplePeer", () => ({
-    SimplePeer: vi.fn().mockImplementation(() => ({
-        closeAllConnections: vi.fn(),
-        destroy: vi.fn(),
-    })),
+    SimplePeer: class {
+        closeAllConnections = vi.fn();
+        shutdown = vi.fn();
+        dispatchStream = vi.fn();
+        destroy = vi.fn();
+    },
 }));
 
 vi.mock("../../Stores/ScreenSharingStore", () => {
@@ -103,6 +105,7 @@ const alterSpaceStateSpy = vi.fn().mockResolvedValue(undefined);
 
 const defaultRoomConnectionMock = {
     emitJoinSpace: vi.fn(),
+    emitUpdateSpaceUserMessage: vi.fn(),
     emitLeaveSpace: vi.fn(),
     emitAddSpaceFilter: vi.fn(),
     emitRemoveSpaceFilter: vi.fn(),
@@ -583,6 +586,56 @@ describe("Space test", () => {
 
         expect(showInfoPopupSpy).not.toHaveBeenCalled();
         expect(showGenericInfoPopupSpy).not.toHaveBeenCalled();
+    });
+
+    it("keeps the current peer on resubscription and releases stale peers on subsequent switches", async () => {
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+        );
+        const announce = (strategy: string) =>
+            space.dispatchPrivateMessage({
+                spaceName: "stage",
+                receiverUserId: "current-user-id",
+                sender: createSpaceUser({ spaceUserId: "current-user-id" }),
+                spaceEvent: {
+                    event: { $case: "switchMessage", switchMessage: { strategy } },
+                },
+            });
+
+        announce("WEBRTC");
+        const peer = space.simplePeer;
+        assert.isDefined(peer);
+        const shutdown = vi.spyOn(peer, "shutdown");
+        const destroy = vi.spyOn(peer, "destroy");
+        announce("WEBRTC");
+        expect(space.simplePeer).toBe(peer);
+        expect(shutdown).not.toHaveBeenCalled();
+
+        const invitations = space.observePrivateEvent("livekitInvitationMessage");
+        announce("LIVEKIT");
+        expect(shutdown).toHaveBeenCalledTimes(1);
+        expect(destroy).not.toHaveBeenCalled();
+        expect(invitations.observed).toBe(true);
+
+        // Viewers can miss finalization while unsubscribed.
+        announce("WEBRTC");
+        expect(destroy).toHaveBeenCalledTimes(1);
+        expect(space.simplePeer).toBeDefined();
+        expect(space.simplePeer).not.toBe(peer);
+        space.dispatchPrivateMessage({
+            spaceName: "stage",
+            receiverUserId: "current-user-id",
+            sender: createSpaceUser({ spaceUserId: "current-user-id" }),
+            spaceEvent: {
+                event: { $case: "finalizeSwitchMessage", finalizeSwitchMessage: { strategy: "LIVEKIT" } },
+            },
+        });
+        expect(invitations.observed).toBe(false);
+        await space.destroy();
     });
 
     it("should show a private notification when recording stops unexpectedly", async () => {
