@@ -370,10 +370,7 @@ export class GameRoom implements BrothersFinder {
             console.warn("User ", user.id, "does not belong to this game room! It should!");
         }
 
-        // If a user leaves the group, it cannot lead or follow anymore.
-        if (user.hasFollowers()) {
-            user.stopLeading();
-        }
+        const released = user.stopLeading();
         if (user.following) {
             user.following.delFollower(user);
         }
@@ -383,6 +380,7 @@ export class GameRoom implements BrothersFinder {
         }
 
         this.users.delete(user.id);
+        this.recheckFormerFollowers(released);
         for (const [recipientId, invitationId] of this.meetingInvitations.leave(user)) {
             this.users.get(recipientId)?.write({
                 $case: "meetingInvitationRequestClosedMessage",
@@ -426,6 +424,31 @@ export class GameRoom implements BrothersFinder {
         );
     }
 
+    public confirmFollow(user: User, leader: User): void {
+        if (user.following === leader) return;
+        const previous = user.group?.leader;
+        const released = previous && previous !== leader ? previous.stopLeading(user) : [];
+        leader.addFollower(user);
+        this.recheckFormerFollowers(released);
+    }
+
+    public abortFollow(user: User, leader: User): void {
+        if (user === leader) {
+            this.recheckFormerFollowers(leader.stopLeading());
+            return;
+        }
+        const wasFollowing = user.following === leader;
+        leader.delFollower(user);
+        if (wasFollowing) this.recheckFormerFollowers([user]);
+    }
+
+    // A follow can keep distant players in the same audio space until it ends.
+    private recheckFormerFollowers(users: User[]): void {
+        for (const user of users) {
+            if (user.group) this.updateUserGroup(user);
+        }
+    }
+
     public updatePosition(user: User, userPosition: PointInterface): void {
         const oldPosition = user.getPosition();
         user.setPosition(userPosition);
@@ -456,109 +479,18 @@ export class GameRoom implements BrothersFinder {
             }
 
             const closestItem = this.searchClosestAvailableUserOrGroup(user);
-            if (closestItem !== null) {
-                if (closestItem instanceof Group) {
-                    // Let's join the group!
-                    closestItem.join(user);
-                    closestItem.setOutOfBounds(false);
-                } else {
-                    const closestUser: User = closestItem;
-                    const group: Group = new Group(
-                        this._roomUrl,
-                        [user, closestUser],
-                        this.groupRadius,
-                        this.connectCallback,
-                        this.disconnectCallback,
-                        this.positionNotifier,
-                    );
-                    this.groups.set(group.getId(), group);
-                }
+            if (closestItem instanceof Group) {
+                closestItem.join(user);
+            } else if (closestItem) {
+                this.createGroup([user, closestItem]);
             }
         } else {
-            let hasKickOutSomeone = false;
-            let followingMembers: User[] = [];
+            const center = group.previewGroupPosition();
+            const outside = (member: User) =>
+                GameRoom.computeDistanceBetweenPositions(member.getPosition(), center) > this.groupRadius;
 
-            const previewNewGroupPosition = group.previewGroupPosition();
-
-            if (!previewNewGroupPosition) {
-                this.leaveGroup(user);
-                return;
-            }
-
-            if (user.hasFollowers() || user.following) {
-                followingMembers = user.hasFollowers()
-                    ? group.getUsers().filter((currentUser) => currentUser.following === user)
-                    : group.getUsers().filter((currentUser) => currentUser.following === user.following);
-
-                // If all group members are part of the same follow group
-                if (group.getUsers().length - 1 === followingMembers.length) {
-                    let isOutOfBounds = false;
-
-                    // If a follower is far away from the leader, "outOfBounds" is set to true
-                    for (const member of followingMembers) {
-                        const distance = GameRoom.computeDistanceBetweenPositions(
-                            member.getPosition(),
-                            previewNewGroupPosition,
-                        );
-
-                        if (distance > this.groupRadius) {
-                            isOutOfBounds = true;
-                            break;
-                        }
-                    }
-                    group.setOutOfBounds(isOutOfBounds);
-                }
-            }
-
-            // Check if the moving user has kicked out another user
-            for (const headMember of group.getGroupHeads()) {
-                if (!headMember.group) {
-                    this.leaveGroup(headMember);
-                    continue;
-                }
-
-                const headPosition = headMember.getPosition();
-                const distance = GameRoom.computeDistanceBetweenPositions(headPosition, previewNewGroupPosition);
-
-                if (distance > this.groupRadius) {
-                    hasKickOutSomeone = true;
-                    break;
-                }
-            }
-
-            /**
-             * If the current moving user has kicked another user from the radius,
-             * the moving user leaves the group because he is too far away.
-             */
-            const userDistance = GameRoom.computeDistanceBetweenPositions(user.getPosition(), previewNewGroupPosition);
-
-            if (hasKickOutSomeone && userDistance > this.groupRadius) {
-                if (user.hasFollowers() && group.getUsers().length === 3 && followingMembers.length === 1) {
-                    const other = group
-                        .getUsers()
-                        .find((currentUser) => !currentUser.hasFollowers() && !currentUser.following);
-                    if (other) {
-                        this.leaveGroup(other);
-                    }
-                } else if (user.hasFollowers()) {
-                    this.leaveGroup(user);
-                    for (const member of followingMembers) {
-                        this.leaveGroup(member);
-                    }
-
-                    // Re-create a group with the followers
-                    const newGroup: Group = new Group(
-                        this._roomUrl,
-                        [user, ...followingMembers],
-                        this.groupRadius,
-                        this.connectCallback,
-                        this.disconnectCallback,
-                        this.positionNotifier,
-                    );
-                    this.groups.set(newGroup.getId(), newGroup);
-                } else {
-                    this.leaveGroup(user);
-                }
+            if (outside(user) && group.getGroupHeads().some(outside)) {
+                this.splitGroup(group, user);
             }
         }
 
@@ -566,6 +498,39 @@ export class GameRoom implements BrothersFinder {
             user.group.updatePosition();
             user.group.searchForNearbyUsers(this.users);
         }
+    }
+
+    private createGroup(members: User[]): void {
+        if (members.length < 2) return;
+        const group = new Group(
+            this._roomUrl,
+            members,
+            this.groupRadius,
+            this.connectCallback,
+            this.disconnectCallback,
+            this.positionNotifier,
+        );
+        this.groups.set(group.getId(), group);
+    }
+
+    private splitGroup(group: Group, user: User): void {
+        const members = group.getUsers();
+        const followers = members.filter((member) => member.following === user);
+        // Keep the existing audio space when just one bystander needs to leave.
+        if (members.length === 3 && followers.length === 1) {
+            const other = members.find((member) => member !== user && member !== followers[0]);
+            if (other) {
+                this.leaveGroup(other);
+                return;
+            }
+        }
+
+        this.leaveGroup(user);
+        if (!followers.length) return;
+        for (const follower of followers) {
+            if (follower.group === group) this.leaveGroup(follower);
+        }
+        this.createGroup([user, ...followers]);
     }
 
     public sendToOthersInGroupIncludingUser(user: User, message: ServerToClientMessage): void {

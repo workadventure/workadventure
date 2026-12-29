@@ -218,10 +218,10 @@ export class User implements Movable, CustomJsonReplacerInterface {
         return this._following;
     }
 
-    public stopLeading(switchingFollower?: User): void {
-        for (const follower of this.followedBy) {
-            if (follower !== switchingFollower) this.delFollower(follower);
-        }
+    public stopLeading(switchingFollower?: User): User[] {
+        const released = [...this.followedBy].filter((user) => user !== switchingFollower);
+        for (const follower of released) this.delFollower(follower);
+        return released;
     }
 
     private batchedMessages: SubMessage[] = [];

@@ -1239,30 +1239,18 @@ export class SocketManager {
 
     handleFollowConfirmationMessage(room: GameRoom, user: User, message: FollowConfirmationMessage) {
         const leader = room.getUserById(message.leader);
-        if (!leader) {
-            const message = `Could not follow user "{message.getLeader()}" in room "{room.roomUrl}".`;
-            console.info(message, "Maybe the user just left.");
-            return;
-        }
-
-        // Keep one leader per group. The switching player leaves the old leader in addFollower.
-        const previousLeader = user.group?.leader;
-        if (previousLeader && previousLeader !== leader) previousLeader.stopLeading(user);
-        leader.addFollower(user);
+        if (leader) room.confirmFollow(user, leader);
     }
 
     handleFollowAbortMessage(room: GameRoom, user: User, message: FollowAbortMessage) {
         const leader = room.getUserById(message.leader);
-        if (user.id === message.leader) {
-            // stopLeading clears following and sends a personal abort to each confirmed follower.
-            const pending = user.group?.getUsers().filter((member) => member !== user && !member.following) ?? [];
-            leader?.stopLeading();
-            for (const member of pending) {
-                member.write({ $case: "followAbortMessage", followAbortMessage: message });
-            }
-        } else {
-            // Follower is aborting: forward message to leader
-            leader?.delFollower(user);
+        if (!leader) return;
+        // Snapshot unanswered invitations before confirmed followers are released.
+        const pending =
+            user === leader ? user.group?.getUsers().filter((member) => member !== user && !member.following) : [];
+        room.abortFollow(user, leader);
+        for (const member of pending ?? []) {
+            member.write({ $case: "followAbortMessage", followAbortMessage: message });
         }
     }
 

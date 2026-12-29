@@ -127,13 +127,25 @@ export class Group implements Movable, CustomJsonReplacerInterface {
         const oldY = this.y;
 
         // Let's compute the barycenter of all users.
-        const { x, y } = this.previewGroupPosition();
+        const center = this.previewGroupPosition();
+        const leader = this.leader;
+        const hidden =
+            leader !== undefined &&
+            this.users.size > 1 &&
+            this.getUsers().every((member) => member === leader || member.following === leader) &&
+            this.getUsers().some(
+                (member) => GameRoom.computeDistanceBetweenPositions(member.getPosition(), center) > this.groupRadius,
+            );
 
+        // Leave the previous zone before moving. Re-enter at the new center when the follow ends.
+        if (hidden) this.setOutOfBounds(true);
+        const { x, y } = center;
         this.x = x;
         this.y = y;
-        this.movedSubject.next({ x, y });
+        this.movedSubject.next(center);
 
         if (this.outOfBounds) {
+            if (!hidden && this.users.size > 1) this.setOutOfBounds(false);
             return;
         }
 
@@ -152,7 +164,6 @@ export class Group implements Movable, CustomJsonReplacerInterface {
                 const distance = GameRoom.computeDistanceBetweenPositions(user.getPosition(), this.getPosition());
                 if (distance >= this.groupRadius) continue;
                 this.join(user);
-                this.setOutOfBounds(false);
                 this.updatePosition();
                 if (this.isFull()) return;
             }
@@ -238,7 +249,7 @@ export class Group implements Movable, CustomJsonReplacerInterface {
 
     setOutOfBounds(outOfBounds: boolean): void {
         if (this.outOfBounds && !outOfBounds) {
-            this.positionNotifier.enter(this);
+            this.currentZone = this.positionNotifier.enter(this);
             this.outOfBounds = false;
         } else if (!this.outOfBounds && outOfBounds) {
             this.positionNotifier.leave(this);

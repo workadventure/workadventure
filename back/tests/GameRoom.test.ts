@@ -167,6 +167,76 @@ describe("GameRoom", () => {
         }
     });
 
+    it.each(["leader", "follower", "leave", "handoff"])("ends distant audio on %s without a move", async (action) => {
+        const world = await createWorld(ROOM_URL, 48, 64);
+        const socket = createMockUserSocket();
+        const leader = await world.join(socket.socket, createJoinRoomMessage("1", 100, 100));
+        const follower = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 130, 100));
+        const other =
+            action === "leave" || action === "handoff"
+                ? await world.join(createMockUserSocket().socket, createJoinRoomMessage("3", 120, 100))
+                : undefined;
+        flushPendingMessages(leader);
+        leader.addFollower(follower);
+        world.updatePosition(follower, new Point(500, 100));
+        expect(follower.group).toBeDefined();
+        if (action === "leave") {
+            world.leave(leader);
+        } else if (other) {
+            const confirmation = { leader: other.id, follower: leader.id };
+            socketManager.handleFollowConfirmationMessage(world, leader, confirmation);
+            expect(leader.group).toBe(other.group);
+            expect(leader.following).toBe(other);
+            expect(getWrittenMessageCases(socket)).toContain("followAbortMessage");
+        } else {
+            const sender = action === "leader" ? leader : follower;
+            socketManager.handleFollowAbortMessage(world, sender, { leader: leader.id, follower: follower.id });
+        }
+        expect(follower.group?.getId()).toBeUndefined();
+        expect(follower.following).toBeUndefined();
+    });
+
+    it("does not create a solo bubble for a leader whose follower is silent", async () => {
+        const world = await createWorld(ROOM_URL, 48, 64);
+        const leader = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 100, 100));
+        const follower = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 130, 100));
+        const other = await world.join(createMockUserSocket().socket, createJoinRoomMessage("3", 120, 100));
+        world.confirmFollow(follower, leader);
+        world.updatePlayerDetails(
+            follower,
+            SetPlayerDetailsMessage.fromPartial({ availabilityStatus: AvailabilityStatus.DO_NOT_DISTURB }),
+        );
+        expect(leader.group).toBeDefined();
+        world.updatePosition(leader, new Point(500, 100));
+        expect(leader.group?.getId()).toBeUndefined();
+        expect(other.group?.getId()).toBeUndefined();
+        expect(follower.following).toBe(leader);
+    });
+
+    it("reveals a hidden bubble when both former participants fit around the new center", async () => {
+        const world = await createWorld(ROOM_URL, 48, 64);
+        const leader = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 100, 100));
+        const follower = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 130, 100));
+        world.confirmFollow(follower, leader);
+        world.updatePosition(follower, new Point(200, 100));
+        expect(follower.group?.getOutOfBounds).toBe(true);
+        world.abortFollow(follower, leader);
+        expect(follower.group?.getOutOfBounds).toBe(false);
+        expect(follower.group?.getPosition()).toEqual({ x: 150, y: 100 });
+    });
+
+    it("confirms the same follower once", async () => {
+        const world = await createWorld();
+        const socket = createMockUserSocket();
+        const leader = await world.join(socket.socket, createJoinRoomMessage("1", 100, 100));
+        const follower = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 130, 100));
+        flushPendingMessages(leader);
+        const message = { leader: leader.id, follower: follower.id };
+        socketManager.handleFollowConfirmationMessage(world, follower, message);
+        socketManager.handleFollowConfirmationMessage(world, follower, message);
+        expect(getWrittenMessageCases(socket).filter((kind) => kind === "followConfirmationMessage")).toHaveLength(1);
+    });
+
     it.each([120, 800])("ignores a late cancellation from the previous leader at x=%i", async (x) => {
         const world = await createWorld();
         const first = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", x, 100));
