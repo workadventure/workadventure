@@ -164,6 +164,18 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let oidc_state = uuid::Uuid::new_v4().to_string();
     let nonce = random_token();
+    let (desktop_cookie, play_cookie) = match desktop_callback {
+        Some(callback) => {
+            // A long or percent-encoded room URL can exceed a browser's per-cookie limit.
+            let login = desktop::Login { play_uri: play_uri.to_owned(), callback };
+            if state.desktop_codes.logins.put(&oidc_state, login).await.is_err() {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let marker = seal(&state.config.secret_key, &oidc_state);
+            (set_cookie_at("desktopAuth", &marker, "/", desktop::LOGIN_SECONDS, true), clear_cookie("playUri"))
+        }
+        None => (clear_cookie("desktopAuth"), set_cookie("playUri", play_uri)),
+    };
     let mut params = form_urlencoded::Serializer::new(String::new());
     params
         .append_pair("client_id", &oidc.client_id)
@@ -199,14 +211,6 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
         params.append_pair("providerScopes", &scopes.join(","));
     }
     params.append_pair("code_challenge", &challenge).append_pair("code_challenge_method", "S256");
-    let desktop_cookie = match desktop_callback {
-        Some(callback) => {
-            // Bind the loopback destination to the browser's OIDC state and world.
-            let transaction = serde_json::json!([oidc_state, play_uri, callback]);
-            set_cookie_at("desktopAuth", &seal(&state.config.secret_key, &transaction.to_string()), "/", 600, true)
-        }
-        None => clear_cookie("desktopAuth"),
-    };
     let sep = if p.authorization_endpoint.contains('?') { '&' } else { '?' };
     redirect(
         &format!("{}{sep}{}", p.authorization_endpoint, params.finish()),
@@ -217,7 +221,7 @@ async fn login_screen(State(state): State<AppState>, RawQuery(q): RawQuery) -> R
             ),
             desktop_cookie,
             set_cookie("oidc_state", &oidc_state),
-            set_cookie("playUri", play_uri),
+            play_cookie,
         ],
     )
 }
@@ -316,29 +320,42 @@ async fn openid_callback(State(state): State<AppState>, headers: HeaderMap, RawQ
         ApiError::new(response.into_response(), ErrorReport::new("OpenIdCallbackError", message, "pusher.error"))
             .into_response()
     };
-    let Some(play_uri) = cookie(&headers, "playUri").filter(|s| !s.is_empty()) else {
-        return sign_in_recovery();
-    };
     let pairs = query_pairs(q.as_deref());
     let get = |k: &str| pairs.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
     if pairs.iter().filter(|(key, _)| key == "state").count() > 1 {
         return sign_in_recovery();
     }
-    let desktop_cb = if let Some(transaction) = cookie(&headers, "desktopAuth") {
-        let flow: Option<(String, String, String)> =
-            unseal(&state.config.secret_key, &transaction).and_then(|s| serde_json::from_str(&s).ok());
-        let Some((expected, world, callback)) = flow else {
+    let (play_uri, desktop_cb) = if let Some(marker) = cookie(&headers, "desktopAuth") {
+        let Some(expected) = cookie(&headers, "oidc_state").filter(|s| !s.is_empty()) else {
             return sign_in_recovery();
         };
-        if world != play_uri
-            || get("state").as_ref() != Some(&expected)
-            || cookie(&headers, "oidc_state").as_ref() != Some(&expected)
-        {
+        if get("state").as_ref() != Some(&expected) {
             return sign_in_recovery();
         }
-        Some(callback)
+        let Some(binding) = unseal(&state.config.secret_key, &marker) else {
+            return sign_in_recovery();
+        };
+        if binding == expected {
+            match state.desktop_codes.logins.take(&expected).await {
+                Ok(Some(login)) => (login.play_uri, Some(login.callback)),
+                Ok(None) => return sign_in_recovery(),
+                Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
+        } else {
+            // Accept in-flight sign-ins from the previous Rust server during a rolling update.
+            let Ok([previous, world, callback]) = serde_json::from_str::<[String; 3]>(&binding) else {
+                return sign_in_recovery();
+            };
+            if previous != expected || cookie(&headers, "playUri").as_ref() != Some(&world) {
+                return sign_in_recovery();
+            }
+            (world, Some(callback))
+        }
     } else {
-        None
+        let Some(world) = cookie(&headers, "playUri").filter(|s| !s.is_empty()) else {
+            return sign_in_recovery();
+        };
+        (world, None)
     };
     // When the user chooses "Anonymous" or refuses consent, return them to the world (or the desktop callback)
     // without a token instead of returning 500.
@@ -1019,6 +1036,34 @@ mod tests {
             let callback =
                 openid_callback(State(state.clone()), headers, RawQuery(Some("error=access_denied".into()))).await;
             assert_sign_in_recovery(callback).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn desktop_callbacks_accept_the_previous_cookie_only_for_its_original_room() {
+        let state = oidc_state(&[]);
+        let world = "https://play.example.com/room";
+        let callback = "http://127.0.0.1:43210/auth/callback";
+        let old = serde_json::json!(["previous", world, callback]);
+        let marker = seal(&state.config.secret_key, &old.to_string());
+        for (room, expected) in
+            [("https://play.example.com/other", StatusCode::BAD_REQUEST), (world, StatusCode::FOUND)]
+        {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::COOKIE,
+                format!("playUri={room}; oidc_state=previous; desktopAuth={marker}").parse().unwrap(),
+            );
+            let response = openid_callback(
+                State(state.clone()),
+                headers,
+                RawQuery(Some("state=previous&error=access_denied".into())),
+            )
+            .await;
+            assert_eq!(response.status(), expected);
+            if expected == StatusCode::FOUND {
+                assert_eq!(response.headers()[header::LOCATION], format!("{callback}?error=access_denied"));
+            }
         }
     }
 

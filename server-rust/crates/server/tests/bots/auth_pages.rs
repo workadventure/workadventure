@@ -342,8 +342,15 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
     let play_uri = format!("{server}/_/global/maps.test/m.json?lang=fr&token=stale#door");
 
-    let login = || async {
-        let r = http.get(format!("{server}/login-screen")).query(&[("playUri", &play_uri)]).send().await.unwrap();
+    let login_for = async |world: &str, desktop: bool| {
+        let mut request = http.get(format!("{server}/login-screen")).query(&[("playUri", world)]);
+        if desktop {
+            request = request.query(&[
+                ("desktop", "true"),
+                ("desktopCallbackUrl", "http://127.0.0.1:43210/auth/callback/0123456789abcdef?state=app"),
+            ]);
+        }
+        let r = request.send().await.unwrap();
         let location = reqwest::Url::parse(r.headers()["location"].to_str().unwrap()).unwrap();
         let param = |k: &str| location.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned()).unwrap();
         let cookies: Vec<String> = r
@@ -351,11 +358,12 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
             .get_all("set-cookie")
             .iter()
             .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_owned())
-            // A browser drops the expired desktop transaction on a web login.
-            .filter(|pair| !pair.ends_with('='))
+            // Browser cookie jars drop expired and oversized cookies.
+            .filter(|pair| !pair.ends_with('=') && pair.len() <= 4096)
             .collect();
         (param("state"), param("nonce"), cookies.join("; "))
     };
+    let login = || login_for(&play_uri, false);
     let callback = |state: String, cookies: String| {
         let http = http.clone();
         let url = format!("{server}/openid-callback?code=x&state={state}");
@@ -374,6 +382,28 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     assert!(wa_server::jwt::verify("test", &tokens[0].1).is_ok());
     // The verifier is sealed: not in clear in the cookie.
     assert!(!cookies.contains(&n), "{cookies}");
+
+    // The sealed desktop cookie used to exceed the browser limit on long room URLs.
+    for suffix in ["a".repeat(3200), "á".repeat(900)] {
+        let target = format!("{server}/_/global/maps.test/m.json?entry={suffix}#door");
+        let (st, n, cookies) = login_for(&target, true).await;
+        *nonce.lock() = (n, false);
+        let missing_state = cookies.split("; ").filter(|c| !c.starts_with("oidc_state=")).collect::<Vec<_>>();
+        assert_eq!(callback(st.clone(), missing_state.join("; ")).await.status(), 400);
+        let response = callback(st.clone(), cookies.clone()).await;
+        assert_eq!(response.status(), 302);
+        let url = reqwest::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
+        assert_eq!(url.origin().ascii_serialization(), "http://127.0.0.1:43210");
+        assert!(url.query_pairs().any(|(k, v)| k == "state" && v == "app"));
+        let code = url.query_pairs().find(|(k, _)| k == "code").unwrap().1.into_owned();
+        let exchange =
+            || http.post(format!("{server}/desktop-auth/exchange")).json(&serde_json::json!({"code":code})).send();
+        let result = exchange().await.unwrap().json::<serde_json::Value>().await.unwrap();
+        assert_eq!(result["targetUrl"], target);
+        assert!(wa_server::jwt::verify("test", result["token"].as_str().unwrap()).is_ok());
+        assert_eq!(exchange().await.unwrap().status(), 410);
+        assert_eq!(callback(st, cookies).await.status(), 400);
+    }
 
     // An explicit empty URL skipped Matrix above. Only missing or null claims inherit the server setting.
     userinfo.lock()["matrix_identity_provider"] = serde_json::json!("oidc");

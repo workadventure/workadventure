@@ -22,27 +22,56 @@ pub(super) struct Payload {
     pub target_url: String,
 }
 
-const TTL: u64 = 300;
 const LIMIT: usize = 10_000;
+pub(super) const LOGIN_SECONDS: u64 = 600;
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Login {
+    pub play_uri: String,
+    pub callback: String,
+}
 
 pub(crate) struct Codes {
-    redis: Option<redis::aio::ConnectionManager>,
-    memory: parking_lot::Mutex<VecDeque<(Instant, String, Payload)>>,
+    handoffs: Tickets<Payload>,
+    pub(super) logins: Tickets<Login>,
 }
 
 impl Codes {
     pub fn new(config: &Config) -> Self {
-        Self { redis: crate::redis_store::connect(config, None), memory: Default::default() }
+        let redis = crate::redis_store::connect(config, None);
+        Self {
+            handoffs: Tickets::new(redis.clone(), "desktop-auth:", 300),
+            // The Rust login keeps the verifier and nonce in a sealed browser cookie.
+            logins: Tickets::new(redis, "desktop-oidc-rust:", LOGIN_SECONDS),
+        }
     }
 
     pub(super) async fn issue(&self, payload: Payload) -> redis::RedisResult<String> {
         let code = uuid::Uuid::new_v4().to_string();
+        self.handoffs.put(&code, payload).await?;
+        Ok(code)
+    }
+}
+
+pub(super) struct Tickets<T> {
+    prefix: &'static str,
+    seconds: u64,
+    redis: Option<redis::aio::ConnectionManager>,
+    memory: parking_lot::Mutex<VecDeque<(Instant, String, T)>>,
+}
+
+impl<T: Serialize + serde::de::DeserializeOwned> Tickets<T> {
+    fn new(redis: Option<redis::aio::ConnectionManager>, prefix: &'static str, seconds: u64) -> Self {
+        Self { prefix, seconds, redis, memory: Default::default() }
+    }
+
+    pub(super) async fn put(&self, code: &str, payload: T) -> redis::RedisResult<()> {
         if let Some(mut conn) = self.redis.clone() {
             redis::cmd("SET")
-                .arg(format!("desktop-auth:{code}"))
+                .arg(format!("{}{code}", self.prefix))
                 .arg(serde_json::to_string(&payload).expect("string fields"))
                 .arg("EX")
-                .arg(TTL)
+                .arg(self.seconds)
                 .query_async::<()>(&mut conn)
                 .await?;
         } else {
@@ -51,15 +80,15 @@ impl Codes {
             while entries.len() >= LIMIT || entries.front().is_some_and(|(expiry, _, _)| *expiry <= now) {
                 entries.pop_front();
             }
-            entries.push_back((now + Duration::from_secs(TTL), code.clone(), payload));
+            entries.push_back((now + Duration::from_secs(self.seconds), code.to_owned(), payload));
         }
-        Ok(code)
+        Ok(())
     }
 
-    async fn take(&self, code: &str) -> redis::RedisResult<Option<Payload>> {
+    pub(super) async fn take(&self, code: &str) -> redis::RedisResult<Option<T>> {
         if let Some(mut conn) = self.redis.clone() {
             let raw: Option<String> =
-                redis::cmd("GETDEL").arg(format!("desktop-auth:{code}")).query_async(&mut conn).await?;
+                redis::cmd("GETDEL").arg(format!("{}{code}", self.prefix)).query_async(&mut conn).await?;
             return Ok(raw.and_then(|s| serde_json::from_str(&s).ok()));
         }
         let mut entries = self.memory.lock();
@@ -84,7 +113,7 @@ pub(super) async fn exchange(State(state): State<AppState>, body: Result<Posted,
             .into_response();
     };
     // The callback and exchange may reach different pushers during a rolling deployment.
-    match state.desktop_codes.take(code).await {
+    match state.desktop_codes.handoffs.take(code).await {
         Ok(Some(payload)) => (no_store, Json(payload)).into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, no_store).into_response(),
         Ok(None) => {
@@ -118,6 +147,14 @@ mod tests {
         assert!(other.oidc.is_none());
         let mut conn = crate::redis_store::connect(&other.config, None).unwrap();
         let target = "https://play.example.com/room?x=1&y=2";
+        let state = uuid::Uuid::new_v4().to_string();
+        let login = Login { play_uri: target.into(), callback: "http://127.0.0.1:43210/auth/callback".into() };
+        issuer.desktop_codes.logins.put(&state, login).await.unwrap();
+        let login_key = format!("desktop-oidc-rust:{state}");
+        assert!((1..=600).contains(&conn.ttl::<_, i64>(&login_key).await.unwrap()));
+        assert_eq!(other.desktop_codes.logins.take(&state).await.unwrap().unwrap().play_uri, target);
+        assert!(issuer.desktop_codes.logins.take(&state).await.unwrap().is_none());
+
         let code =
             issuer.desktop_codes.issue(Payload { token: "test".into(), target_url: target.into() }).await.unwrap();
         let key = format!("desktop-auth:{code}");
