@@ -579,6 +579,16 @@ describe("LiveKitRoom", () => {
             expect(trackAdminEvent).not.toHaveBeenCalled();
         });
 
+        it("clears active speakers once when the connection falls back to WebRTC", () => {
+            const { room } = createDisconnectedRoom();
+            const speakers = vi.spyOn(room["space"], "setActiveSpeakers");
+            room["handleActiveSpeakersChanged"]([{ identity: "alice" } as never]);
+            room.destroy();
+            room.destroy();
+
+            expect(speakers.mock.calls).toEqual([[["alice"]], [[]]]);
+        });
+
         it("should only destroy the room once", () => {
             const { room, decrement } = createDisconnectedRoom();
 
@@ -907,6 +917,7 @@ function createSpace(
         emitBackEvent,
         getName: () => "world.space",
         emitVideoQualityReport: vi.fn(),
+        setActiveSpeakers: vi.fn(),
     } as unknown as SpaceInterface;
 }
 

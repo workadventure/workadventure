@@ -1258,6 +1258,7 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
             this.room?.off(RoomEvent.ParticipantConnected, this.boundHandleParticipantConnected);
             this.room?.off(RoomEvent.ParticipantDisconnected, this.boundHandleParticipantDisconnected);
             this.room?.off(RoomEvent.ActiveSpeakersChanged, this.boundHandleActiveSpeakersChanged);
+            this.space.setActiveSpeakers([]);
             this.room?.off(RoomEvent.Disconnected, this.boundHandleDisconnected);
             this.room?.off(RoomEvent.Reconnected, this.boundHandleReconnected);
             this.room?.off(RoomEvent.SignalReconnecting, this.boundHandleSignalReconnecting);
