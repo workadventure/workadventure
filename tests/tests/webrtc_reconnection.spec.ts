@@ -8,7 +8,8 @@ import {
     expectLivekitConnectionsCountToBe,
     triggerWebRtcRetryAndVerifyReconnection,
     triggerWebRtcUnilateralDestroyRetryAndVerifyReconnection,
-    triggerLivekitRetryAndVerifyReconnection,
+    watchLivekitSignaling,
+    expectLivekitRoomsCountToBe,
 } from "./utils/webRtc";
 
 test.describe("WebRTC/LiveKit Reconnection @nomobile @nowebkit", () => {
@@ -105,10 +106,9 @@ test.describe("WebRTC/LiveKit Reconnection @nomobile @nowebkit", () => {
     });
 
     test("should reconnect LiveKit after WebSocket close", async ({ browser }) => {
-        // This test is unreliable across environments and should be stabilized before re-enabling.
-        test.skip(true);
         // Given: 5 users in a meeting (LiveKit mode - more than 4 users)
         await using page = await getPage(browser, "Alice", publicTestMapUrl("tests/E2E/empty.json", "livekit-retry"));
+        const reconnect = watchLivekitSignaling(page);
         await using userBob = await getPage(browser, "Bob", publicTestMapUrl("tests/E2E/empty.json", "livekit-retry"));
         await using userEve = await getPage(browser, "Eve", publicTestMapUrl("tests/E2E/empty.json", "livekit-retry"));
         await using userMallory = await getPage(
@@ -137,21 +137,37 @@ test.describe("WebRTC/LiveKit Reconnection @nomobile @nowebkit", () => {
         await expectLivekitConnectionsCountToBe(page, 4);
         await expectWebRtcConnectionsCountToBe(page, 0);
 
-        // When: Force LiveKit WebSocket close on Alice's side and verify disconnection/reconnection
-        const { disconnectionObserved, result } = await triggerLivekitRetryAndVerifyReconnection(page, 4);
+        await reconnect();
 
-        // Then: Verify disconnection was observed (count dropped below initial)
-        expect(result).not.toBeNull();
-        expect(result?.closed).toBe(true);
-        expect(disconnectionObserved).toBe(true);
-
-        // And: All users should still be visible
+        const peers = [
+            ["Bob", userBob],
+            ["Eve", userEve],
+            ["Mallory", userMallory],
+            ["John", userJohn],
+        ] as const;
+        await expectLivekitRoomsCountToBe(page, 1);
+        await expectLivekitConnectionsCountToBe(page, peers.length, 60_000);
+        await expectWebRtcConnectionsCountToBe(page, 0);
         await expect(page.locator("#cameras-container .camera-box")).toHaveCount(5, { timeout: 30_000 });
-        await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible({ timeout: 30_000 });
-        await expect(page.locator("#cameras-container").getByText("Eve")).toBeVisible({ timeout: 30_000 });
-        await expect(page.locator("#cameras-container").getByText("Mallory")).toBeVisible({ timeout: 30_000 });
-        await expect(page.locator("#cameras-container").getByText("John")).toBeVisible({ timeout: 30_000 });
+        for (const [name, peer] of peers) {
+            await expect(page.locator("#cameras-container").getByText(name)).toBeVisible({ timeout: 30_000 });
+            await expectLivekitConnectionsCountToBe(peer, peers.length, 30_000);
+            await expect(peer.locator("#cameras-container").getByText("Alice")).toBeVisible({ timeout: 30_000 });
+        }
 
-        // Clean up
+        // Participant tiles can survive a signaling outage. Verify media flows both ways again.
+        await expect
+            .poll(
+                () =>
+                    page.evaluate(async () => {
+                        const { sent, received } = await window.e2eHooks.getLivekitVideoStreams();
+                        return {
+                            sending: sent.some((stream) => stream.fps > 0),
+                            receiving: received.some((stream) => stream.fps > 0),
+                        };
+                    }),
+                { timeout: 30_000 },
+            )
+            .toEqual({ sending: true, receiving: true });
     });
 });
