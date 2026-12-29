@@ -207,7 +207,7 @@ async fn deleting_a_locked_area_unlocks_live_clients_and_undo_starts_without_a_s
     .await;
     let room = "http://play.test/~/maps/t.wam";
     let (mut editor, _) = bot(&server, room, "Editor", 50, 50).await;
-    let (_observer, mut inbox) = bot(&server, room, "Observer", 400, 400).await;
+    let (mut observer, mut inbox) = bot(&server, room, "Observer", 400, 400).await;
     let area = pb::CreateAreaMessage {
         id: "office".into(),
         width: 100,
@@ -232,17 +232,24 @@ async fn deleting_a_locked_area_unlocks_live_clients_and_undo_starts_without_a_s
     };
     editor.send(edit("create", E::CreateAreaMessage(area.clone()))).await.unwrap();
     inbox.expect(WAIT, created("create")).await.unwrap();
-    editor
-        .send(pb::client_to_server_message::Message::SetAreaPropertyVariableMessage(
-            pb::SetAreaPropertyVariableMessage {
-                area_id: "office".into(),
-                property_id: "door".into(),
-                key: "lock".into(),
-                value: "true".into(),
-            },
-        ))
-        .await
-        .unwrap();
+    let lock_door = || {
+        pb::client_to_server_message::Message::SetAreaPropertyVariableMessage(pb::SetAreaPropertyVariableMessage {
+            area_id: "office".into(),
+            property_id: "door".into(),
+            key: "lock".into(),
+            value: "true".into(),
+        })
+    };
+    editor.send(lock_door()).await.unwrap();
+    assert_eq!(inbox.expect(WAIT, lock).await.unwrap(), "true");
+    inbox.clear();
+
+    // Replace the editor with the observer in one move. The headcount stays at one.
+    let moved = pb::ModifyAreaMessage { id: "office".into(), x: Some(350), y: Some(350), ..Default::default() };
+    editor.send(edit("move", E::ModifyAreaMessage(moved))).await.unwrap();
+    assert_eq!(inbox.expect(WAIT, lock).await.unwrap(), "false");
+    inbox.clear();
+    observer.send(lock_door()).await.unwrap();
     assert_eq!(inbox.expect(WAIT, lock).await.unwrap(), "true");
     inbox.clear();
     editor.send(edit("delete", E::DeleteAreaMessage(pb::DeleteAreaMessage { id: "office".into() }))).await.unwrap();

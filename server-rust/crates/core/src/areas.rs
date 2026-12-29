@@ -38,8 +38,8 @@ impl AreaVariables {
     /// (AreaZoneTracker.emitEventsForUpdatedArea). Returns the variables that changed.
     pub fn track(&mut self, areas: &[Value], positions: impl Iterator<Item = (f64, f64)>) -> Vec<(VarKey, String)> {
         let num = |v: &Value| v.as_f64().unwrap_or(0.0);
-        let mut removed: HashMap<_, _> = self.tracked.drain(..).map(|area| (area.id, (area.lock, area.max))).collect();
-        self.tracked = areas
+        let mut removed: HashMap<_, _> = self.tracked.drain(..).map(|area| (area.id.clone(), area)).collect();
+        let tracked: Vec<_> = areas
             .iter()
             .filter_map(|a| {
                 let props = a["properties"].as_array()?;
@@ -57,22 +57,29 @@ impl AreaVariables {
             .collect();
         let positions: Vec<(f64, f64)> = positions.collect();
         let previous = std::mem::take(&mut self.inside);
-        self.inside = self
-            .tracked
-            .iter()
-            .map(|t| (t.id.clone(), positions.iter().filter(|p| t.contains(**p)).count() as u64))
-            .collect();
         let mut changes = Vec::new();
-        for t in self.tracked.clone() {
-            let (before, now) = (previous.get(&t.id).copied().unwrap_or(0), self.inside[&t.id]);
-            let changed = removed.get(&t.id).and_then(|(_, limit)| limit.as_ref()) != t.max.as_ref();
-            // Keep the same property across edits, even when its capacity or geometry changes.
-            if let Some((lock, limit)) = removed.get_mut(&t.id) {
-                if *lock == t.lock {
-                    *lock = None;
+        for t in &tracked {
+            let before = previous.get(&t.id).copied().unwrap_or(0);
+            let old = removed.get(&t.id);
+            let changed = old.and_then(|area| area.max.as_ref()) != t.max.as_ref();
+            let mut now = 0;
+            let mut retained = false;
+            for &position in &positions {
+                if t.contains(position) {
+                    now += 1;
+                    retained |= old.is_some_and(|area| area.contains(position));
                 }
-                if limit.as_ref().map(|(id, _)| id) == t.max.as_ref().map(|(id, _)| id) {
-                    *limit = None;
+            }
+            self.inside.insert(t.id.clone(), now);
+            // New arrivals cannot inherit a lock after all previous occupants leave in the same edit.
+            let mut unlock = false;
+            if let Some(area) = removed.get_mut(&t.id) {
+                if area.lock == t.lock {
+                    unlock = before > 0 && !retained;
+                    area.lock = None;
+                }
+                if area.max.as_ref().map(|(id, _)| id) == t.max.as_ref().map(|(id, _)| id) {
+                    area.max = None;
                 }
             }
             let was_full = changed
@@ -82,10 +89,7 @@ impl AreaVariables {
                     changes.push(((t.id.clone(), prop.to_owned(), key.to_owned()), value.to_owned()));
                 }
             };
-            if now < before
-                && now == 0
-                && let Some(lock) = &t.lock
-            {
+            if unlock && let Some(lock) = &t.lock {
                 set(lock, "lock", "false");
             }
             // Editing the limit can change fullness without a single crossing.
@@ -97,7 +101,8 @@ impl AreaVariables {
                 }
             }
         }
-        for (area, (lock, limit)) in removed {
+        self.tracked = tracked;
+        for (area, Tracked { lock, max: limit, .. }) in removed {
             for (property, flag) in [(lock, "lock"), (limit.map(|(id, _)| id), "maxUsersReached")] {
                 let Some(property) = property else { continue };
                 let key = (area.clone(), property, flag.to_owned());
@@ -182,6 +187,34 @@ pub fn may_set(areas: &[Value], area: &str, property: &str, tags: &[String]) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_moved_area_keeps_its_lock_only_if_an_original_occupant_stays() {
+        let area = |x| {
+            json!({"id":"a","x":x,"width":20,"height":20,"properties":[
+                {"id":"door","type":"lockableAreaPropertyData"},
+                {"id":"limit","type":"maxUsersInAreaPropertyData","maxUsers":1}
+            ]})
+        };
+        for positions in [[(5.0, 5.0), (35.0, 5.0)], [(35.0, 5.0), (5.0, 5.0)]] {
+            let mut v = AreaVariables::default();
+            v.track(&[area(0)], positions.into_iter());
+            v.set("a", "door", "lock", "true");
+            assert_eq!(
+                v.track(&[area(30)], positions.into_iter()),
+                vec![(("a".into(), "door".into(), "lock".into()), "false".into())]
+            );
+            assert_eq!(v.get("a", "limit", "maxUsersReached"), Some("true"));
+            assert!(v.track(&[area(30)], positions.into_iter()).is_empty());
+        }
+
+        let mut v = AreaVariables::default();
+        let positions = || [(5.0, 5.0), (20.0, 5.0), (35.0, 5.0)].into_iter();
+        v.track(&[area(0)], positions());
+        v.set("a", "door", "lock", "true");
+        assert!(v.track(&[area(20)], positions()).is_empty());
+        assert_eq!(v.get("a", "door", "lock"), Some("true"));
+    }
 
     #[test]
     fn removing_or_replacing_a_lock_does_not_relock_the_area_on_undo() {
