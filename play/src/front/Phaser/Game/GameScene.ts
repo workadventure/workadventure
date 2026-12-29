@@ -305,7 +305,9 @@ export class GameScene extends DirtyScene {
     groups: SpatialMap<number, ConversationBubble>;
     circleTexture!: CanvasTexture;
     circleRedTexture!: CanvasTexture;
-    private readonly groupEvents = new ConversationGroupEvents();
+    private readonly groupEvents = new ConversationGroupEvents((members) =>
+        this.followManager?.onGroupMembersChanged(members),
+    );
     public connection: RoomConnection | undefined;
     mapUrlFile!: string;
     wamUrlFile?: string;

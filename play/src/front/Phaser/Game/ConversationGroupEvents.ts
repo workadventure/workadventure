@@ -15,6 +15,8 @@ export class ConversationGroupEvents {
     private pending = new Queue<GroupEvent>();
     private groupId?: number;
 
+    constructor(private readonly onMembersChanged?: (members: readonly number[]) => void) {}
+
     get currentGroupId(): number | undefined {
         return this.groupId;
     }
@@ -35,6 +37,7 @@ export class ConversationGroupEvents {
             currentPlayerGroupLockStateStore.set(undefined);
             currentPlayerGroupIdStore.set(groupId);
         }
+        this.onMembersChanged?.(userIds);
         if (message.type === "GroupCreatedUpdatedEvent") {
             currentPlayerGroupLockStateStore.set(message.event.locked);
         }
@@ -45,6 +48,7 @@ export class ConversationGroupEvents {
         this.groupId = undefined;
         currentPlayerGroupLockStateStore.set(undefined);
         currentPlayerGroupIdStore.set(undefined);
+        this.onMembersChanged?.([]);
     }
 
     next(): GroupEvent | undefined {
