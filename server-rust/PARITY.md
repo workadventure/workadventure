@@ -535,6 +535,12 @@ Live avatar changes and `/woka/list` use the verified JWT identifier for the Adm
 Tokenless sessions use the room UUID. The room and space identities stay unchanged.
 See `live_avatar_changes_use_the_same_account_as_the_catalog`.
 
+Scripts may store ordinary values under `workadventure.avatar`, including an empty
+value for deletion. Rust interprets an object containing both `requestId` and
+`textureIds` as a live avatar command. The acknowledgement key
+`workadventure.avatar.ack` remains reserved for server responses.
+See `scripted_avatar_state_reaches_observers_and_survives_a_fresh_login`.
+
 ## 3. Messages WebSocket client → serveur
 
 Player details and avatar changes reach the room and joined spaces concurrently.
@@ -2039,6 +2045,11 @@ Once the multipart destination is known, uploads to the same normalized director
 in order through extraction, template lookup, writes and room notifications. The test
 `uploads_wait_for_earlier_templates_only_in_the_same_directory` holds a template response
 open while a separate directory completes its upload. This ordering is local to one process.
+
+Disk ZIP replacement accepts a symbolic link as the configured storage root. Existing
+components below the root must be ordinary directories. A conflict leaves files and
+room revisions unchanged. See
+`archive_replacement_accepts_a_linked_storage_root_but_requires_ordinary_subdirectories`.
 
 Map storage uses the same MIME lookup for local responses and S3 writes. Map formats
 retain their JSON type. Other assets fall back to the `mime_guess` database, including
