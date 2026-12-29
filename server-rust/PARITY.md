@@ -1610,9 +1610,11 @@ mount, private tenant paths, staging files and names that cannot round-trip
 through a URL. A nested directory named `office/private` stays public.
 Disk listings also skip files and directories with consecutive dots because disk reads
 reject those paths. The S3 backend preserves literal consecutive dots in object names.
-Both disk listings follow the TypeScript directory order. For example,
-`office/main.wam` precedes `office.wam`. The exit editor uses the first room as
-the default destination for a new exit.
+Both servers list rooms in depth-first directory order on disk and S3.
+They compare path components by UTF-8 bytes, so `office/main.wam` precedes
+`office.wam`. TypeScript applies this order when reading the cache, including
+older caches and incremental updates. The exit editor uses the first room as
+the default destination for a new exit. Existing exits keep their destination.
 The room picker marks one current room. It prefers the exact URL, then
 matches same-origin local WAM paths by decoding each segment once. A query
 or fragment does not hide the selection. Encoded slashes and double-encoded
@@ -2413,7 +2415,14 @@ Rust accepts IP addresses and DNS hostnames and resolves names at listener start
 The other 24 involve URLs, CORS, desktop versions and authentication prerequisites.
 These counts measure validation only. They do not establish runtime equivalence.
 
-A supplied `PLAY_URL` must be absolute. Standalone Rust still permits omission.
+A supplied `PLAY_URL` must be an absolute HTTP(S) URL without credentials.
+Standalone Rust still permits omission. Local recording uses its origin for
+`/livekit/egress/webhook`, dropping any base path, query and fragment.
+With all five recording storage settings present, a missing `PLAY_URL` or
+unconfigured LiveKit leaves the library visible but disables new recordings.
+Without the storage settings the local recording menu stays hidden.
+`local_login_and_recording_require_a_nonempty_access_token` checks map
+button state and WebSocket permission together.
 A supplied `SECURITY_EMAIL` must pass the installation contact format check.
 Errors name the setting without printing its value.
 
