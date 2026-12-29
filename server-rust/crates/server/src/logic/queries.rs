@@ -217,7 +217,9 @@ impl Logic {
                             includes_moderator: ip == info.ip_address,
                             users: users
                                 .into_iter()
-                                .filter(|u| u.ip == ip && u.uuid != preview.ban_user_uuid && u.uuid != info.user_uuid)
+                                .filter(|u| {
+                                    u.ip_address == ip && u.uuid != preview.ban_user_uuid && u.uuid != info.user_uuid
+                                })
                                 .map(|u| pb::BanIpPreviewUser { name: u.name })
                                 .collect(),
                         },

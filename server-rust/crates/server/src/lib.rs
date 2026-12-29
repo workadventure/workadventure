@@ -31,6 +31,7 @@ pub mod logic;
 pub mod map_storage;
 pub mod matrix;
 pub mod metrics;
+mod moderation_peers;
 pub mod move_limiter;
 pub mod mustache;
 pub mod observability;

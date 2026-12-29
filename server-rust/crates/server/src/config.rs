@@ -91,6 +91,7 @@ pub struct Config {
     pub grpc_max_message_size: usize,
     /// ROOM_API_BIND_HOST (legacy GRPC_BIND_HOST): bind host for the Room API gRPC server (default `[::]`, dual-stack).
     pub grpc_bind_host: String,
+    pub(crate) moderation: Option<crate::moderation_peers::Settings>,
     pub drain_timeout_ms: u64,
     pub(crate) analytics: AnalyticsSettings,
     pub allowed_cors_origin: String,
@@ -740,6 +741,14 @@ impl Config {
             room_api_port: env.number("ROOM_API_PORT", 50051),
             grpc_max_message_size: env.number("GRPC_MAX_MESSAGE_SIZE", 20 * 1024 * 1024),
             grpc_bind_host,
+            moderation: crate::moderation_peers::Settings::parse(
+                env.str("SERVER_MODERATION_TOKEN"),
+                env.str("SERVER_MODERATION_PEERS"),
+            )
+            .unwrap_or_else(|error| {
+                env.errors.push(error.into());
+                None
+            }),
             analytics: AnalyticsSettings::load(&mut env),
             drain_timeout_ms: env.number("DRAIN_TIMEOUT_MS", 20_000),
             allowed_cors_origin: env.cors_origin(),

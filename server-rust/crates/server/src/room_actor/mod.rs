@@ -507,30 +507,7 @@ pub struct WorldUser {
     pub ip: String,
 }
 
-/// Match the complete world URL or a child room. A sibling host, port or path
-/// must never contribute users or delay the one-second moderation snapshot.
-pub async fn world_users(app: &AppState, world: &str) -> Option<Vec<WorldUser>> {
-    if reqwest::Url::parse(world).is_err() {
-        return Some(Vec::new());
-    }
-    let rooms = app.rooms.ready_matching(|url| {
-        url.strip_prefix(world)
-            .is_some_and(|suffix| suffix.is_empty() || world.ends_with('/') || suffix.starts_with('/'))
-    });
-    let asks = rooms.into_iter().map(|room| async move {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        room.send(RoomCmd::Users(tx)).await.ok()?;
-        let (_, users) = rx.await.ok()?;
-        Some(users)
-    });
-    let replies =
-        tokio::time::timeout(std::time::Duration::from_secs(1), futures_util::future::join_all(asks)).await.ok()?;
-    let mut users = Vec::new();
-    for reply in replies {
-        users.extend(reply?);
-    }
-    Some(users)
-}
+pub use crate::moderation_peers::world_users;
 
 /// A room and everything its task owns. Commands run one at a time, in order; I/O runs in other tasks.
 struct RoomActor {

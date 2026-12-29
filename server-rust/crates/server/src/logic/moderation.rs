@@ -4,11 +4,8 @@ use super::*;
 use pb::client_to_server_message::Message as M;
 
 /// A ban targets an account, not one tab. Room iteration order must not select a network.
-pub(super) fn unique_user_ip(
-    users: &[crate::room_actor::WorldUser],
-    uuid: &str,
-) -> Result<Option<String>, &'static str> {
-    let mut addresses = users.iter().filter(|user| user.uuid == uuid).map(|user| &user.ip);
+pub(super) fn unique_user_ip(users: &[pb::WorldUser], uuid: &str) -> Result<Option<String>, &'static str> {
+    let mut addresses = users.iter().filter(|user| user.uuid == uuid).map(|user| &user.ip_address);
     let Some(first) = addresses.next() else { return Ok(None) };
     if first.is_empty() || addresses.any(|ip| ip != first) {
         return Err("Cannot confirm a single address for this account");

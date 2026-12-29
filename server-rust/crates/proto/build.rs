@@ -6,11 +6,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=WA_PROTOS_DIR");
     println!("cargo:rerun-if-changed={protos_dir}");
 
-    let descriptors = protox::compile(["messages.proto", "room-api.proto"], [protos_dir])?;
+    let mut descriptors = protox::compile(["services.proto", "room-api.proto"], [protos_dir])?;
+    // Keep the upstream RPC name and wire types without advertising the rest of the split back.
+    for file in &mut descriptors.file {
+        if file.name() == "services.proto" {
+            file.service.retain(|service| service.name() == "RoomManager");
+            for service in &mut file.service {
+                service.method.retain(|method| method.name() == "getWorldUsers");
+            }
+        }
+    }
     let mut config = prost_build::Config::new();
     // Binary fields stay reference-counted: an uploaded file is fanned out without copies.
     config.bytes(["."]);
-    // The Room API's gRPC service (server side only) comes with the types.
-    tonic_prost_build::configure().build_client(false).compile_fds_with_config(descriptors, config)?;
+    tonic_prost_build::configure().compile_fds_with_config(descriptors, config)?;
     Ok(())
 }

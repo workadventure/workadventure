@@ -60,7 +60,7 @@ tracing-subscriber.workspace = true
 uuid = { version = "1", features = ["v4", "v7"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 redis = { version = "1.7.1", default-features = false, features = ["tokio-comp", "connection-manager"] }
-tonic = { version = "0.14.6", default-features = false, features = ["server", "router"] }
+tonic = { version = "0.14.6", default-features = false, features = ["server", "router", "channel"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1.1.5", features = ["time"] }

@@ -1837,11 +1837,22 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
             }),
         );
 
-    let config = Config::load(Env::new(HashMap::from([("SECRET_KEY".into(), "test".into())]))).unwrap();
-    let mut state = AppState::new(config);
-    state.admin =
-        Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "fixture", json!({}), reqwest::Client::new()));
-    let proxy = |address: &'static str| {
+    let api = wa_server::admin_api::AdminApi::with(&serve(admin).await, "fixture", json!({}), reqwest::Client::new());
+    let replica = |peers: &str| {
+        let config = Config::load(Env::new(HashMap::from([
+            ("SECRET_KEY".into(), "test".into()),
+            ("SERVER_MODERATION_TOKEN".into(), "peer-fixture".into()),
+            ("SERVER_MODERATION_PEERS".into(), peers.into()),
+        ])))
+        .unwrap();
+        let mut state = AppState::new(config);
+        state.admin = Some(api.clone());
+        state
+    };
+    let peer = replica("");
+    let endpoint = serve(wa_server::room_api::routes(&peer).unwrap()).await;
+    let state = replica(endpoint.strip_prefix("http://").unwrap());
+    let proxy = |state: &AppState, address: &'static str| {
         router(state.clone()).layer(axum::middleware::map_request(
             move |mut request: axum::extract::Request| async move {
                 request.headers_mut().insert("x-forwarded-for", address.parse().unwrap());
@@ -1849,8 +1860,8 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
             },
         ))
     };
-    let server = serve(proxy("192.0.2.1")).await;
-    let remote = serve(proxy("192.0.2.2, 192.0.2.3")).await;
+    let server = serve(proxy(&state, "192.0.2.1")).await;
+    let remote = serve(proxy(&state, "192.0.2.2, 192.0.2.3")).await;
     let room = "http://play.test/@/org/world/lobby";
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
     let (mut moderator, _inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "mod", "mod").await;
@@ -1976,9 +1987,20 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     finish.notify_one();
     let (mut admin, mut inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "last", "last").await;
     let (_first, _first_inbox) = bot_with_ids(&remote, room, "First", 100, 100, token("multi"), "one", "one").await;
-    let (_second, _second_inbox) =
-        bot_with_ids(&server, "http://play.test/@/org/world/other", "Second", 100, 100, token("multi"), "two", "two")
-            .await;
+    let other = "http://play.test/@/org/world/other";
+    let peer_shared = serve(proxy(&peer, "192.0.2.2")).await;
+    let peer_different = serve(proxy(&peer, "192.0.2.4")).await;
+    let _bystander = bot_with_ids(&peer_shared, other, "Neighbor", 80, 80, token("neighbor"), "n", "n").await;
+    let query = admin
+        .query(pb::query_message::Query::BanIpPreviewQuery(pb::BanIpPreviewQuery { ban_user_uuid: "multi".into() }))
+        .await
+        .unwrap();
+    let preview = inbox.expect(WAIT, answer_to(query)).await.unwrap();
+    assert!(matches!(preview, pb::answer_message::Answer::BanIpPreviewAnswer(answer)
+        if answer.ip_known && !answer.includes_moderator && answer.users == [pb::BanIpPreviewUser { name: "Neighbor".into() }]));
+
+    // A second session on a different replica makes the IP ambiguous.
+    let _second = bot_with_ids(&peer_different, other, "Second", 100, 100, token("multi"), "two", "two").await;
     let query = admin
         .query(pb::query_message::Query::BanIpPreviewQuery(pb::BanIpPreviewQuery { ban_user_uuid: "multi".into() }))
         .await

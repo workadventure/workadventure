@@ -133,11 +133,10 @@ async fn serve(config: Config) {
     let app = wa_server::map_storage::router(state.clone());
     listen(&mut servers, &state, maps, app);
 
-    if wa_server::room_api::enabled(&state) {
+    if let Some(app) = wa_server::room_api::routes(&state) {
         let addr = (state.config.grpc_bind_host.as_str(), state.config.room_api_port);
         let grpc = tokio::net::TcpListener::bind(addr).await.expect("bind ROOM_API_PORT");
         tracing::info!(addr = %grpc.local_addr().expect("Room API listener address"), "Room API listening");
-        let app = tonic::service::Routes::new(wa_server::room_api::service(state.clone())).into_axum_router();
         listen(&mut servers, &state, grpc, app);
     }
 
