@@ -276,6 +276,53 @@ async fn item_replay_preserves_first_seen_order_and_only_normalizes_the_saved_st
 }
 
 #[tokio::test]
+async fn a_late_follow_abort_cannot_undo_a_leader_switch() {
+    use pb::client_to_server_message::Message as M;
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/switch.json";
+    let (alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, mut ib) = bot(&server, room, "Bob", 110, 100).await;
+    let (mut carol, mut ic) = bot(&server, room, "Carol", 120, 100).await;
+    let (a, b, c) = (alice.user_id, bob.user_id, carol.user_id);
+    ia.expect(WAIT, |m| {
+        matches!(m, Incoming::Sub(Sub::GroupUpdateMessage(g)) if g.user_ids.contains(&b) && g.user_ids.contains(&c))
+            .then_some(())
+    })
+    .await
+    .unwrap();
+
+    let confirm = |leader| M::FollowConfirmationMessage(pb::FollowConfirmationMessage { leader, follower: b });
+    let confirmed = |m: &Incoming| match m {
+        Incoming::Top(Top::FollowConfirmationMessage(msg)) => Some((msg.leader, msg.follower)),
+        _ => None,
+    };
+    let abort = |m: &Incoming| match m {
+        Incoming::Top(Top::FollowAbortMessage(msg)) => Some((msg.leader, msg.follower)),
+        _ => None,
+    };
+    bob.send(confirm(a)).await.unwrap();
+    assert_eq!(ia.expect(WAIT, confirmed).await.unwrap(), (a, b));
+    bob.send(confirm(c)).await.unwrap();
+    assert_eq!(ia.expect(WAIT, abort).await.unwrap(), (a, b));
+    assert_eq!(ic.expect(WAIT, confirmed).await.unwrap(), (c, b));
+
+    bob.send(M::FollowAbortMessage(pb::FollowAbortMessage { leader: a, follower: b })).await.unwrap();
+    // A reply on Bob's connection proves the room processed his late cancellation first.
+    let query = bob
+        .query(pb::query_message::Query::SendEventQuery(pb::SendEventQuery {
+            name: "after-switch".into(),
+            data: None,
+            target_user_ids: vec![b],
+        }))
+        .await
+        .unwrap();
+    ib.expect(WAIT, answer_to(query)).await.unwrap();
+    carol.send(M::FollowAbortMessage(pb::FollowAbortMessage { leader: c, follower: 0 })).await.unwrap();
+    assert_eq!(ib.expect(WAIT, abort).await.unwrap(), (c, b));
+    assert_eq!(ic.expect(WAIT, abort).await.unwrap(), (c, b));
+}
+
+#[tokio::test]
 async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes() {
     use pb::client_to_server_message::Message as M;
     let server = start().await;
