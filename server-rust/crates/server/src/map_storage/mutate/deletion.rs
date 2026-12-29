@@ -24,7 +24,8 @@ enum RemovedUpload {
 #[derive(Default)]
 struct Deletion {
     aliases: HashSet<String>,
-    maps: HashSet<String>,
+    removed_keys: HashSet<String>,
+    track_remote_aliases: bool,
     // A dispatched S3 DELETE can lose its response after committing.
     uncertain: Option<String>,
     files: HashMap<String, RemovedUpload>,
@@ -124,7 +125,7 @@ impl Deletion {
     }
 
     fn removed(&mut self, key: String, bytes: &[u8]) {
-        self.maps.insert(key);
+        self.removed_keys.insert(key);
         let Some(wam) = Wam::parse(bytes) else { return };
         for property in properties(&wam) {
             if property["resourceUrl"].as_str().is_none_or(str::is_empty) {
@@ -216,6 +217,9 @@ impl Deletion {
                 self.removed(key, &bytes);
             } else {
                 objects.delete(&key).await?;
+                if self.track_remote_aliases {
+                    self.removed_keys.insert(key);
+                }
             }
         }
         Ok(())
@@ -318,6 +322,9 @@ impl Deletion {
                 self.removed(rel.into_owned(), &bytes);
             } else {
                 std::fs::remove_file(file)?;
+                if self.track_remote_aliases && kind.is_file() {
+                    self.removed_keys.insert(rel.into_owned());
+                }
             }
             Ok(())
         })
@@ -462,7 +469,8 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         return (StatusCode::CONFLICT, "Map change pending. Retry the deletion.").into_response();
     };
     let guard = state.storage.write.lock().await;
-    let mut deleted = Deletion::default();
+    let mut deleted =
+        Deletion { track_remote_aliases: crate::moderation_peers::map_changes_enabled(&state), ..Default::default() };
     deleted.include_aliases(&state.storage, &tenant);
     let (mut deleted, result) = if let Some(objects) = &state.storage.objects {
         let result = deleted.objects(objects, &path, &tenant).await;
@@ -480,7 +488,7 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
     };
     // A reader may have opened an alias before the DELETE and still be validating its bytes.
     state.storage.invalidate_matching(|key| {
-        deleted.maps.contains(key)
+        deleted.removed_keys.contains(key)
             || deleted.uncertain.as_deref() == Some(key)
             || (result.is_ok() && !key.ends_with(".wam") && map_storage::concerns(&path, key))
     });
@@ -488,11 +496,11 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
     drop(guard);
     drop(reservation);
 
-    if result.is_ok() || !deleted.maps.is_empty() {
+    if result.is_ok() || !deleted.removed_keys.is_empty() {
         map_storage::web_hook(&state, &domain, None);
     }
-    if !deleted.maps.is_empty() {
-        notify(&state, MapChange::DeletedFiles(Arc::new(deleted.maps))).await;
+    if !deleted.removed_keys.is_empty() {
+        notify(&state, MapChange::DeletedFiles(Arc::new(deleted.removed_keys))).await;
     }
     let hooks = crate::room_actor::resource_url::ResourceUrl::new(state);
     stream::iter(deleted.resources.into_values())

@@ -12,3 +12,8 @@ pub mod room_api {
 }
 
 pub use prost::Message;
+
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod replica {
+    include!(concat!(env!("OUT_DIR"), "/wa.replica.v1.rs"));
+}

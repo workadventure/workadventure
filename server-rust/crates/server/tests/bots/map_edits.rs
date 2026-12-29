@@ -3334,3 +3334,126 @@ async fn copied_audio_links_preserve_literal_plus_signs_in_playback_and_storage(
     assert_eq!(saved["areas"][0]["properties"][0]["audioLink"], url);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+async fn shared_maps(root: &std::path::Path) -> (String, String, wa_server::AppState) {
+    let mut vars = vec![
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", root.to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+        ("SERVER_MODERATION_TOKEN", "read"),
+        ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+    ];
+    let (server, _, peer) = start_state(&vars).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let routes = wa_server::moderation_peers::listener(&peer).unwrap().1;
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    vars.push(("SERVER_MODERATION_PEERS", &addr));
+    let (_, maps) = start_with(&vars).await;
+    (server, maps, peer)
+}
+
+#[tokio::test]
+async fn replica_zip_refreshes_only_replaced_files_even_without_a_local_room() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("maps")).unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    for name in ["t.wam", "u.wam", "idle.wam"] {
+        std::fs::write(dir.path().join("maps").join(name), wam).unwrap();
+    }
+    std::fs::write(dir.path().join("maps/t.tmj"), TILED_MAP).unwrap();
+    let (server, maps, peer) = shared_maps(dir.path()).await;
+    let (_one, mut first) = bot(&server, "http://play.test/~/maps/u.wam", "Alice", 100, 100).await;
+    let (_two, mut alias) = bot(&server, "http://play.test/~/maps//%75.wam", "Bob", 100, 100).await;
+    let (_three, mut retained) = bot(&server, "http://play.test/~/maps/t.wam", "Carol", 100, 100).await;
+    let generation = |key: &str| peer.storage.generation(key);
+    let untouched = generation("maps/t.wam");
+    let idle = generation("maps/idle.wam");
+    let previous = generation("maps/u.wam");
+    let zip = zip_of(&[("maps/t.tmj", TILED_MAP), ("maps/u.wam", wam), ("maps/idle.wam", wam)]);
+    let mut body = b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.zip\"\r\n\r\n".to_vec();
+    body.extend_from_slice(&zip);
+    body.extend_from_slice(b"\r\n--XyZ--\r\n");
+    let response = reqwest::Client::new()
+        .post(format!("{maps}/upload"))
+        .bearer_auth("t")
+        .header("content-type", "multipart/form-data; boundary=XyZ")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_ne!(generation("maps/u.wam"), previous);
+    assert_ne!(generation("maps/idle.wam"), idle);
+    assert_eq!(generation("maps/t.wam"), untouched);
+    let refresh = |m: &Incoming| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(());
+    first.expect(WAIT, refresh).await.unwrap();
+    alias.expect(WAIT, refresh).await.unwrap();
+    assert!(retained.expect(Duration::from_millis(200), refresh).await.is_err());
+}
+
+#[tokio::test]
+async fn replica_put_patch_and_delete_follow_the_physical_wam_key() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    for folder in ["office", "office2"] {
+        std::fs::create_dir(dir.path().join(folder)).unwrap();
+        std::fs::write(dir.path().join(folder).join("room.wam"), wam).unwrap();
+        std::fs::write(dir.path().join(folder).join("t.tmj"), TILED_MAP).unwrap();
+    }
+    let (server, maps, peer) = shared_maps(dir.path()).await;
+    let (_one, mut inbox) = bot(&server, "http://play.test/~/office/room.wam", "Alice", 100, 100).await;
+    let (_two, mut sibling) = bot(&server, "http://play.test/~/office2/room.wam", "Bob", 100, 100).await;
+    let url = format!("{maps}/office/room.wam");
+    let http = reqwest::Client::new();
+    let key = "office/room.wam";
+    let sibling_key = "office2/room.wam";
+    let other = peer.storage.generation(sibling_key);
+    for request in [
+        http.put(&url).body(wam),
+        http.patch(&url).json(&json!([{"op":"add","path":"/vendor/tags","value":["office"]}])),
+    ] {
+        let before = peer.storage.generation(key);
+        assert_eq!(request.bearer_auth("t").send().await.unwrap().status(), 200);
+        assert_ne!(before, peer.storage.generation(key));
+        inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+        inbox.clear();
+    }
+    #[cfg(unix)]
+    std::fs::write(dir.path().join(r"office/old\sprite.png"), b"legacy").unwrap();
+    let before = peer.storage.generation(key);
+    assert_eq!(http.delete(format!("{maps}/office/")).bearer_auth("t").send().await.unwrap().status(), 204);
+    assert_ne!(before, peer.storage.generation(key));
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
+    assert_eq!(other, peer.storage.generation(sibling_key));
+    assert!(
+        sibling
+            .expect(Duration::from_millis(200), |m| matches!(
+                m,
+                Incoming::Top(Top::RefreshRoomMessage(_) | Top::DeleteMapMessage(_))
+            )
+            .then_some(()))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn replica_file_updates_reach_wam_aliases_known_only_to_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let wam = r#"{"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
+    std::fs::write(dir.path().join("t.tmj"), TILED_MAP).unwrap();
+    std::fs::write(dir.path().join("Café Hall"), wam).unwrap();
+    let (server, maps, peer) = shared_maps(dir.path()).await;
+    let (_owner, mut inbox) = bot(&server, "http://play.test/~/Caf%C3%A9%20Hall", "Alice", 100, 100).await;
+    let url = format!("{maps}/Caf%C3%A9%20Hall");
+    let http = reqwest::Client::new();
+    let before = peer.storage.generation("Café Hall");
+    assert_eq!(http.put(&url).body(wam).bearer_auth("t").send().await.unwrap().status(), 200);
+    assert_ne!(before, peer.storage.generation("Café Hall"));
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    assert_eq!(http.delete(&url).bearer_auth("t").send().await.unwrap().status(), 204);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
+}

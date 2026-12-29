@@ -128,17 +128,23 @@ pub(super) async fn visit<T, F: Future<Output = Option<T>>>(
     coverage: Coverage,
     call: impl Fn(RoomManagerClient<Channel>) -> F,
 ) -> Vec<Option<T>> {
+    let limit = app.config.grpc_max_message_size;
+    visit_channels(settings, coverage, |channel| {
+        call(RoomManagerClient::new(channel).max_decoding_message_size(limit).max_encoding_message_size(limit))
+    })
+    .await
+}
+
+pub(super) async fn visit_channels<T, F: Future<Output = Option<T>>>(
+    settings: &Settings,
+    coverage: Coverage,
+    call: impl Fn(Channel) -> F,
+) -> Vec<Option<T>> {
     use tokio::time::{Instant, timeout_at};
     let deadline = Instant::now() + DEADLINE;
     let Ok(Some(endpoints)) = timeout_at(deadline, settings.endpoints(coverage)).await else { return vec![None] };
     let calls = endpoints.iter().map(|endpoint| async {
-        timeout_at(deadline, async {
-            let client = connect(endpoint, app.config.grpc_max_message_size).await?;
-            call(client).await
-        })
-        .await
-        .ok()
-        .flatten()
+        timeout_at(deadline, async { call(endpoint.connect().await.ok()?).await }).await.ok().flatten()
     });
     let mut replies = join_all(calls).await;
     if settings.discovery.as_ref().is_some_and(|d| endpoints.len() + 1 < d.replicas) {

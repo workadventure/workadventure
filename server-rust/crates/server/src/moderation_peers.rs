@@ -7,8 +7,10 @@ use std::time::Duration;
 
 mod delivery;
 mod events;
+mod maps;
 pub(crate) use delivery::{Targets, announce, relay_ban};
 pub(crate) use events::{AdminEvent, remote_rooms};
+pub(crate) use maps::relay_map_change;
 use wa_proto::messages as pb;
 
 use tonic::metadata::{Ascii, MetadataValue};
@@ -29,6 +31,7 @@ const TOKEN: &str = "authorization";
 #[derive(Clone)]
 pub(crate) struct Settings {
     token: MetadataValue<Ascii>,
+    map_token: Option<MetadataValue<Ascii>>,
     event_token: Option<MetadataValue<Ascii>>,
     announcement_token: Option<MetadataValue<Ascii>>,
     ban_token: Option<MetadataValue<Ascii>>,
@@ -65,40 +68,36 @@ impl Discovery {
     }
 }
 
+pub(crate) fn map_changes_enabled(app: &AppState) -> bool {
+    app.config.moderation.as_ref().is_some_and(|settings| settings.map_token.is_some())
+}
+
 impl Settings {
     pub(crate) fn load(env: &Env) -> Result<Option<Self>, &'static str> {
         let service = env.str("SERVER_MODERATION_SERVICE");
         let local = env.str("SERVER_MODERATION_POD_IP");
         let replicas = env.str("SERVER_MODERATION_REPLICAS");
         let mut settings = Self::parse(env.str("SERVER_MODERATION_TOKEN"), env.str("SERVER_MODERATION_PEERS"))?;
-        if let Some(value) = env.str("SERVER_MODERATION_BAN_TOKEN") {
-            let settings = settings.as_mut().ok_or("SERVER_MODERATION_BAN_TOKEN requires SERVER_MODERATION_TOKEN")?;
-            let token = credential(value).ok_or("Invalid SERVER_MODERATION_BAN_TOKEN")?;
-            if token == settings.token {
-                return Err("SERVER_MODERATION_BAN_TOKEN must differ from SERVER_MODERATION_TOKEN");
+        let mut used = Vec::new();
+        let mut write_token = |key| -> Result<Option<MetadataValue<Ascii>>, &'static str> {
+            let Some(value) = env.str(key) else { return Ok(None) };
+            let reader = settings.as_ref().ok_or("Peer writes require SERVER_MODERATION_TOKEN")?;
+            let token = credential(value).ok_or("Invalid peer write credential")?;
+            if token == reader.token || used.contains(&token) {
+                return Err("Peer write credentials must differ from all other peer credentials");
             }
-            settings.ban_token = Some(token);
-        }
-        if let Some(value) = env.str("SERVER_ANNOUNCEMENT_TOKEN") {
-            let settings = settings.as_mut().ok_or("SERVER_ANNOUNCEMENT_TOKEN requires SERVER_MODERATION_TOKEN")?;
-            let token = credential(value).ok_or("Invalid SERVER_ANNOUNCEMENT_TOKEN")?;
-            if token == settings.token || Some(&token) == settings.ban_token.as_ref() {
-                return Err("SERVER_ANNOUNCEMENT_TOKEN must differ from moderation credentials");
-            }
-            settings.announcement_token = Some(token);
-        }
-        if let Some(value) = env.str("SERVER_ADMIN_EVENT_TOKEN") {
-            let settings = settings.as_mut().ok_or("SERVER_ADMIN_EVENT_TOKEN requires SERVER_MODERATION_TOKEN")?;
-            let token = credential(value).ok_or("Invalid SERVER_ADMIN_EVENT_TOKEN")?;
-            if [&settings.token]
-                .into_iter()
-                .chain(settings.ban_token.iter())
-                .chain(settings.announcement_token.iter())
-                .any(|existing| existing == token)
-            {
-                return Err("SERVER_ADMIN_EVENT_TOKEN must differ from all other peer credentials");
-            }
-            settings.event_token = Some(token);
+            used.push(token.clone());
+            Ok(Some(token))
+        };
+        let ban = write_token("SERVER_MODERATION_BAN_TOKEN")?;
+        let announce = write_token("SERVER_ANNOUNCEMENT_TOKEN")?;
+        let event = write_token("SERVER_ADMIN_EVENT_TOKEN")?;
+        let map = write_token("SERVER_MAP_CHANGE_TOKEN")?;
+        if let Some(settings) = settings.as_mut() {
+            settings.ban_token = ban;
+            settings.announcement_token = announce;
+            settings.event_token = event;
+            settings.map_token = map;
         }
         if let Some(settings) = settings.as_mut()
             && let Some(port) = env.str("SERVER_MODERATION_PORT")
@@ -160,6 +159,7 @@ impl Settings {
         }
         Ok(Some(Self {
             token,
+            map_token: None,
             event_token: None,
             announcement_token: None,
             ban_token: None,
@@ -221,8 +221,11 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
     let settings = state.config.moderation.as_ref()?;
     let host =
         settings.discovery.as_ref().map(|d| d.local.to_string()).unwrap_or_else(|| state.config.grpc_bind_host.clone());
-    let routes = tonic::service::Routes::new(settings.service(state.clone())).into_axum_router();
-    Some(((host, settings.port), routes))
+    let mut routes = tonic::service::Routes::new(settings.service(state.clone()));
+    if let Some(token) = &settings.map_token {
+        routes = routes.add_service(maps::service(state.clone(), token.clone()));
+    }
+    Some(((host, settings.port), routes.into_axum_router()))
 }
 
 struct Peer {

@@ -954,7 +954,7 @@ impl RoomActor {
         let Some(m) = self.map.as_mut().filter(|m| change.concerns(&m.rel)) else { return };
         match change {
             // The users are asked to reload: the file they have is not the one the room now uses.
-            MapChange::Replaced(_) | MapChange::Archive(_) => {
+            MapChange::Replaced(_) | MapChange::PublishedFiles(_) => {
                 let outcomes = m.submit(Pending::Load { refresh: None });
                 self.deliver_map(outcomes);
             }

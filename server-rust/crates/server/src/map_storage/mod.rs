@@ -647,8 +647,8 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub enum MapChange {
     /// handleMapStorageUploadMapDetected: reload, and ask the users to refresh.
     Replaced(String),
-    /// Exact WAM paths from a single ZIP upload, shared by all room mailboxes.
-    Archive(Arc<std::collections::HashSet<String>>),
+    /// Exact physical keys from a file or ZIP publication, shared by all room mailboxes.
+    PublishedFiles(Arc<std::collections::HashSet<String>>),
     /// handleMapStorageDeleteMapDetected: tell the users, and close their connections.
     Deleted(String),
     /// Exact files removed by a DELETE, including a partially completed batch.
@@ -668,15 +668,28 @@ impl MapChange {
     pub fn concerns(&self, wam: &str) -> bool {
         match self {
             MapChange::Replaced(prefix) | MapChange::Deleted(prefix) => concerns(prefix, wam),
-            MapChange::Archive(paths) | MapChange::DeletedFiles(paths) => paths.contains(wam),
+            MapChange::PublishedFiles(paths) | MapChange::DeletedFiles(paths) => paths.contains(wam),
         }
     }
 }
 
 async fn notify(state: &AppState, change: MapChange) {
-    for room in state.rooms.live() {
+    tokio::join!(notify_local(state, &change), crate::moderation_peers::relay_map_change(state, &change));
+}
+
+async fn notify_local(state: &AppState, change: &MapChange) {
+    let sends = state.rooms.live().into_iter().map(|room| async move {
         let _ = room.send(RoomCmd::MapFiles(change.clone())).await;
+    });
+    futures_util::future::join_all(sends).await;
+}
+
+pub(crate) async fn receive_map_change(state: &AppState, change: MapChange) {
+    {
+        let _guard = state.storage.write.lock().await;
+        state.storage.invalidate_matching(|key| change.concerns(key));
     }
+    notify_local(state, &change).await;
 }
 
 /// MapListService sends one update per cache regeneration, or a map path for a WAM PUT/PATCH.

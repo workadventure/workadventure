@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package wa.replica.v1;
+import "google/protobuf/empty.proto";
+
+// Private replica protocol. Keys are physical storage paths, already decoded
+// and tenant-qualified. Never interpret them as room URLs.
+service MapReplica {
+  rpc Invalidate(MapInvalidation) returns (google.protobuf.Empty);
+}
+
+message FileKeys {
+  repeated string keys = 1;
+}
+
+message MapInvalidation {
+  bool domain_paths = 1;
+  oneof change {
+    string replaced_prefix = 2;
+    string deleted_prefix = 3;
+    FileKeys published_files = 4;
+    FileKeys deleted_files = 5;
+  }
+}

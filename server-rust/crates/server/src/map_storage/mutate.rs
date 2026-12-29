@@ -8,7 +8,7 @@ use wa_core::wam::Wam;
 
 use super::{Objects, Refusal};
 use crate::map_storage::{MapChange, notify, validation_error};
-use crate::{AppState, json_patch, request_body::json_bytes};
+use crate::{AppState, json_patch, moderation_peers::map_changes_enabled, request_body::json_bytes};
 
 mod deletion;
 pub(super) use deletion::delete;
@@ -128,7 +128,13 @@ async fn apply_put(state: AppState, path: String, domain: String, bytes: Vec<u8>
     }
     if path.ends_with(".wam") {
         super::web_hook(&state, &domain, Some(&path));
-        notify(&state, MapChange::Replaced(path)).await;
+    }
+    // A WAM can also be served at an extensionless URL known only to a remote room.
+    if path.ends_with(".wam")
+        || map_changes_enabled(&state)
+        || state.storage.versions.lock().generations.contains_key(&key)
+    {
+        notify(&state, MapChange::PublishedFiles(std::sync::Arc::new([key].into()))).await;
     }
     "File successfully uploaded.".into_response()
 }
@@ -196,7 +202,7 @@ async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Val
         return (status, message).into_response();
     }
     super::web_hook(&state, &domain, Some(&path));
-    notify(&state, MapChange::Replaced(path)).await;
+    notify(&state, MapChange::PublishedFiles(std::sync::Arc::new([key].into()))).await;
     axum::Json(json!({"success": true})).into_response()
 }
 
@@ -328,13 +334,13 @@ async fn apply_relocation(
     }
     match done {
         Ok(has_wam) if copy => {
-            if has_wam {
+            if has_wam || map_changes_enabled(&state) {
                 notify(&state, MapChange::Replaced(destination)).await;
             }
             (StatusCode::CREATED, "Created").into_response()
         }
         Ok(has_wam) => {
-            if has_wam {
+            if has_wam || map_changes_enabled(&state) {
                 notify(&state, MapChange::Deleted(source)).await;
                 notify(&state, MapChange::Replaced(destination)).await;
             }

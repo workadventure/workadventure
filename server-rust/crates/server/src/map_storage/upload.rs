@@ -119,7 +119,7 @@ async fn apply_upload(
     }
     // A later write can fail after a WAM was already replaced.
     if !changed.is_empty() {
-        notify(&state, MapChange::Archive(std::sync::Arc::new(changed.into_iter().collect()))).await;
+        notify(&state, MapChange::PublishedFiles(std::sync::Arc::new(changed.into_iter().collect()))).await;
     }
     match result {
         Ok(()) => "File successfully uploaded.".into_response(),
@@ -312,9 +312,9 @@ async fn unpack_files(
         result
     };
     let prefix = object_prefix(directory);
-    let affected =
-        storage.invalidate_matching(|rel| rel.strip_prefix(&prefix).is_some_and(|key| changed.contains(key)));
-    (result, affected)
+    storage.invalidate_matching(|rel| rel.strip_prefix(&prefix).is_some_and(|key| changed.contains(key)));
+    // A file can have an active room or a pending save only on a different replica.
+    (result, changed.into_iter().map(|key| format!("{prefix}{key}")).collect())
 }
 
 /// Plan before pruning. An old file can be the parent of a new map, and an old directory
@@ -597,7 +597,7 @@ mod tests {
         let (result, mut changed) = unpack_files(&storage, "world", files, Template::Admin(HashMap::new())).await;
         result.unwrap();
         changed.sort();
-        assert_eq!(changed, ["world/deleted.wam", "world/replaced.wam"]);
+        assert_eq!(changed, ["world/deleted.wam", "world/desk.tmj", "world/replaced.wam"]);
         storage.save(&replaced, previous, stale, b"stale".to_vec()).await;
         assert_eq!(storage.load(&replaced).await.unwrap(), b"new");
         storage.save(retained, generation, revision, b"edited".to_vec()).await;

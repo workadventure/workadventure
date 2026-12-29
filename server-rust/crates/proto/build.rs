@@ -6,7 +6,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=WA_PROTOS_DIR");
     println!("cargo:rerun-if-changed={protos_dir}");
 
-    let mut descriptors = protox::compile(["services.proto", "room-api.proto"], [protos_dir])?;
+    println!("cargo:rerun-if-changed=private/replica.proto");
+    let mut descriptors =
+        protox::compile(["services.proto", "room-api.proto", "replica.proto"], [protos_dir.as_str(), "private"])?;
     // Keep the upstream RPC name and wire types without advertising the rest of the split back.
     for file in &mut descriptors.file {
         if file.name() == "services.proto" {
