@@ -37,6 +37,32 @@ enregistrement, persistance Redis et Room API ne sont pas `validé`.
 | Matrix : chat/matrixChat*, 7 fichiers | chat Matrix | `validé` | `matrixChatArea` 5/5 ; `matrixChatModeration` 2/2 seul sur un Synapse vierge ; les 5 autres : 26 réussis, 2 sautés | les specs Matrix demandent un Synapse vide après warm-auth (`dev/dev synapse reset`) : User1 et UserMatrix ont le même e-mail | — |
 | mobile/* (4 files) | parcours mobiles | `validé` (Chromium) | Nine cases passed on an emulated Pixel 5, including OpenID and closing Jitsi before its script arrives. | Map navigation requires `empty.wam` from `map-storage/tests/assets`. | Verify physical devices and Jitsi media separately. |
 
+### Selective port and editor contracts (2026-12-29)
+
+See the [review guide](docs/REVIEW.md) for the review order and WAM replay command.
+
+- At `3a939efe8`, the editor and Rust agreed on 5,685 generated probes including repeated inputs.
+  The 1,340 accepted cases checked pre-PATCH defaults, a Rust save and reopen, and a second editor migration.
+  The 4,345 rejected cases checked validation diagnostics. These comparisons cover the generated corpus.
+- At `13fa21b27`, invalid fields on `POST /room/refresh`, `/message` and `/external-module/event` return 400.
+  The legacy server returned 500. Delivery failures retain their server errors. The bot tests in
+  `admin_refresh.rs` cover recipient filtering, full target validation and explicit null messages.
+- At `9ff5bcce0`, PATCH and DELETE of missing WAM files return 404 with `Cache-Control: no-store` on disk
+  and S3. A failed mutation leaves the generation unchanged. This replaces the legacy 500 response.
+- At `09d28c082`, HMAC ID tokens require a configured client secret. OIDC redirects encode token and URL
+  values as JavaScript strings. At `e11fc1cde`, the bare Swagger UI path redirects to `/swagger-ui/` only
+  when OpenAPI is enabled.
+- At `d2ca892ad`, room sessions reserve a slot before authorization and hold it through disconnection
+  retention. Set `SERVER_MAX_CONNECTIONS` to a positive count to cap the number of sessions. The server
+  falls back to `MAX_CONNECTIONS` if the primary setting supplies no positive limit. The default is unlimited.
+  New upgrades receive HTTP 503 and `Retry-After: 5` at capacity or at 95% of either shared memory budget.
+  Only a validated resume can reuse a retained slot. Shutdown rejects all upgrades.
+  The startup comparison covered 3,434 probes with 86 expected differences and zero unexpected ones.
+- At `9886e8a37`, dropping a room or space releases its own registration and metrics. Tests cover panic,
+  cancellation before the first poll, overlapping successors, pending room refreshes and recording handoff.
+  The remote run passed 41 unit and 58 bot tests. After moving the test modules in `17593fda5`, 49 focused
+  unit tests passed and the desktop OIDC handoff passed separately with an isolated Redis instance.
+
 ### Map storage and test isolation (2026-12-28)
 
 Playwright 1.65.0 ran against the Linux Rust binary and compiled frontend
@@ -2805,7 +2831,7 @@ One row per TS change ported after the merge of master (`ba54d9b1c`). The behavi
 | `2682fbd0f`, `e75313907` | opt-in `OPENID_RP_INITIATED_LOGOUT` (default `false`): stores `oidc_id_token` (`HttpOnly`, `SameSite=Lax`, `Path=<pusher>/logout`, max 3000 bytes, 30d), `/logout` ignores JWT expiry and redirects to `end_session_endpoint` with `id_token_hint`, `client_id`, `post_logout_redirect_uri`, `state` (plus desktop callback handling); `/logout-callback` verifies `logoutState` and `playUri` domain | `validé` (unit) | test `rp_initiated_logout_redirects_and_checks_state_when_enabled` (`oidc/mod.rs`) | — |
 | `857d2152b` | `matrix_local_part` claim from verified OIDC `id_token` passed as `localpart` on `/matrix-callback`, forwarded as `matrixLocalPart` on the room URL | `validé` (unit) | test `matrix_callback_forwards_localpart_as_matrix_local_part` (`oidc/mod.rs`) | — |
 | `ec864ed41` (#5218) | `ROOM_API_BIND_HOST` with fallback to `GRPC_BIND_HOST` (empty treated as unset, default `[::]` dual-stack; accepts IPv6 with or without brackets, IPv4 and hostnames) used for the `ROOM_API_PORT` gRPC listener | `validé` (unit) | test `grpc_bind_host_defaults_to_ipv6_unspecified_and_accepts_ipv4_and_brackets` (`config.rs`) | — |
-| `f1d775ce4` | map-storage 404 responses (`serve` and `PATCH`) set `Cache-Control: no-store` so retrying an uploading entity image does not hit a cached 404 | `validé` (unit) | test `missing_file_returns_404_with_no_store_cache_control` (`map_storage/read.rs`) | — |
+| `f1d775ce4` | map-storage 404 responses (`serve`) set `Cache-Control: no-store` so retrying an uploading entity image does not hit a cached 404 | `validé` (unit) | test `missing_file_returns_404_with_no_store_cache_control` (`map_storage/read.rs`) | — |
 
 ## Screen annotations (`efb70df99d`)
 
