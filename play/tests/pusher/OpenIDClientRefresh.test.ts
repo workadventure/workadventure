@@ -37,6 +37,18 @@ describe("openIDClient.checkTokenAuthWithRefresh", () => {
         expect(refresh).not.toHaveBeenCalled();
     });
 
+    it.each([
+        { claim: "editor", expected: ["editor"] },
+        { claim: '["editor","member"]', expected: ["editor", "member"] },
+        { claim: "[]", expected: [] },
+        { claim: ["editor", 42], expected: undefined },
+        { claim: '["editor",42]', expected: undefined },
+    ])("normalizes provider tags before using them for room access: $claim", async ({ claim, expected }) => {
+        stubClient({ userinfo: vi.fn().mockResolvedValue({ sub: "user-1", tags: claim }) });
+        const result = await openIDClient.checkTokenAuthWithRefresh("access-1", undefined);
+        expect(result.claims.tags).toEqual(expected);
+    });
+
     it("refreshes the access token when the provider rejects the expired one", async () => {
         const encryptedRefreshToken = (openIDClient as unknown as { encrypt: (t: string) => string }).encrypt(
             "refresh-1",

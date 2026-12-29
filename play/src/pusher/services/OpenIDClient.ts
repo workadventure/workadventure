@@ -18,6 +18,7 @@ import {
     OPID_TAGS_CLAIM,
     OPID_CLIENT_REDIRECT_LOGOUT_URL,
 } from "../enums/EnvironmentVariable";
+import { AccessTokenData } from "./JWTTokenManager";
 
 const OIDC_COOKIE_OPTIONS = {
     httpOnly: true,
@@ -321,10 +322,11 @@ class OpenIDClient {
 }
 
 function userClaims(userInfo: Record<string, unknown>) {
+    const tags = AccessTokenData.shape.tags.safeParse(userInfo[OPID_TAGS_CLAIM]);
     return {
         username: userInfo[OPID_USERNAME_CLAIM] as string,
         locale: userInfo[OPID_LOCALE_CLAIM] as string,
-        tags: userInfo[OPID_TAGS_CLAIM] as string[],
+        tags: tags.success ? tags.data : undefined,
     };
 }
 

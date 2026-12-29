@@ -346,6 +346,9 @@ export class AuthenticateController extends BaseHttpController {
                       )
                     : token;
 
+                // Room access already resolved the configured claim or the Admin's tag list.
+                const profile = { ...checkResult.userInfo };
+                delete profile.tags;
                 res.json({
                     username,
                     authToken,
@@ -354,7 +357,7 @@ export class AuthenticateController extends BaseHttpController {
                     matrixServerUrl: (checkResult.userInfo.matrix_url as string | undefined) ?? MATRIX_PUBLIC_URI,
                     // TODO: replace ... with each property
                     ...resUserData,
-                    ...checkResult.userInfo,
+                    ...profile,
                 } satisfies MeResponse);
                 return;
             } catch (err) {
