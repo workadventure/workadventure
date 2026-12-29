@@ -2472,11 +2472,18 @@ round down to the same pixels. Proximity checks keep the fractional coordinates.
 `moving_a_bubble_updates_existing_observers_before_a_late_join` compares the live
 WebSocket update with the next observer's snapshot.
 
-When a player joins a bubble and shifts its center, Rust rechecks the new
-radius for stationary neighbors. Each extra pass requires a new member and a
-changed center. The search stops when the group fills. The four-player test
+Both servers query the room's player index for stationary neighbors within
+the bubble radius. Each extra pass requires a new member and a changed center.
+The search stops when the group fills. `back/tests/GameRoom.test.ts` covers
+four players near the origin and at offsets of 3,200 and −3,200 pixels.
+The Rust test
 `returning_online_reaches_neighbors_of_the_new_bubble_center_without_another_move`
 covers leaving Do Not Disturb without a position update.
+
+The shared client applies membership and lock updates as messages arrive.
+Only sprite changes wait for a frame. `ConversationGroupEvents.test.ts`
+checks that leaving a locked bubble clears the lock even in a hidden tab
+and that rendering an older snapshot cannot restore it.
 
 Both servers enforce `MAX_PER_GROUP` before creating the first proximity pair. Zero and one
 disable bubbles. Two allows a pair and excludes a third participant. See
