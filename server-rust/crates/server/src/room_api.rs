@@ -204,12 +204,12 @@ impl RoomApi for Api {
         if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
             let request = owner.request(request);
             let response = grpc::within(owner.deadline, owner.client.listen_variable(request)).await?;
-            return Ok(response.map(|stream| Box::pin(stream) as Streamed<_>));
+            return Ok(response.map(|stream| grpc::until_shutdown(&self.state, stream)));
         }
         let r = request.into_inner();
         let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenVariable { name, tx }).await?;
         let stream = subscription.map(|item| item.and_then(|value| variable_value(&value)));
-        Ok(Response::new(Box::pin(stream)))
+        Ok(Response::new(grpc::until_shutdown(&self.state, stream)))
     }
 
     async fn save_variable(&self, request: Request<api::SaveVariableRequest>) -> Result<Response<()>, Status> {
@@ -255,12 +255,12 @@ impl RoomApi for Api {
         if let Some(mut owner) = self.route(&request, &request.get_ref().room).await? {
             let request = owner.request(request);
             let response = grpc::within(owner.deadline, owner.client.listen_to_event(request)).await?;
-            return Ok(response.map(|stream| Box::pin(stream) as Streamed<_>));
+            return Ok(response.map(|stream| grpc::until_shutdown(&self.state, stream)));
         }
         let r = request.into_inner();
         let subscription = self.subscribe(&r.room, r.name, |name, tx| RoomApiCmd::ListenEvent { name, tx }).await?;
         let stream = subscription.map(|item| item.map(|(data, sender_id)| api::EventResponse { data, sender_id }));
-        Ok(Response::new(Box::pin(stream)))
+        Ok(Response::new(grpc::until_shutdown(&self.state, stream)))
     }
 }
 

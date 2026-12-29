@@ -110,7 +110,8 @@ impl SpaceReplica for Owner {
                 let _ = tokio::time::timeout(Duration::from_secs(60), peer.queue.closed()).await;
             }
         });
-        Ok(Response::new(Box::pin(ReceiverStream::new(rx).map(|(frame, _)| Ok(frame)))))
+        let frames = ReceiverStream::new(rx).map(|(frame, _)| Ok(frame));
+        Ok(Response::new(grpc::until_shutdown(&self.0, frames)))
     }
 }
 

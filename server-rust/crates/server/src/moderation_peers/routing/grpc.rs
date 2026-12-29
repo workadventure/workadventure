@@ -2,6 +2,7 @@
 //! probe could send the routing credential to a different pod.
 use super::{AppState, DEADLINE, IDENTITY, PROOF, RoomRouting, SocketAddr, TokioIo, timeout};
 use axum::http::{HeaderValue, Request, Response, header};
+use futures_util::stream::{self, BoxStream, Stream, StreamExt};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioExecutor;
 use std::time::Duration;
@@ -170,6 +171,25 @@ impl Relay {
         request.set_timeout(self.deadline.saturating_duration_since(Instant::now()));
         request
     }
+}
+
+/// A listening stream has no end of its own and would hold its listener open on shutdown.
+pub(crate) fn until_shutdown<T: Send + 'static>(
+    state: &AppState,
+    stream: impl Stream<Item = Result<T, Status>> + Send + 'static,
+) -> BoxStream<'static, Result<T, Status>> {
+    let mut shutdown = state.shutdown.subscribe();
+    let stopping = Box::pin(async move {
+        let _ = shutdown.wait_for(|stopping| *stopping).await;
+    });
+    Box::pin(stream::unfold((Box::pin(stream), Some(stopping)), |(mut stream, stopping)| async move {
+        let mut stopping = stopping?;
+        tokio::select! {
+            biased;
+            () = &mut stopping => Some((Err(Status::unavailable("Server shutting down")), (stream, None))),
+            item = stream.next() => Some((item?, (stream, Some(stopping)))),
+        }
+    }))
 }
 
 pub(crate) fn deadline<T>(request: &RpcRequest<T>) -> Instant {

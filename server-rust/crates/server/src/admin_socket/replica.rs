@@ -43,7 +43,7 @@ impl AdminReplica for Owner {
             rooms: Subscriptions::default(),
             accepting: false,
         };
-        Ok(Response::new(Box::pin(stream::try_unfold(feed, Feed::next))))
+        Ok(Response::new(grpc::until_shutdown(&self.0, stream::try_unfold(feed, Feed::next))))
     }
 }
 
