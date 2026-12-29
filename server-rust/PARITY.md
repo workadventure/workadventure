@@ -1725,12 +1725,20 @@ After an ambiguous promotion (a lost response, HTTP 408 or a server error), both
 servers retain the previous power level. Restoration rereads the room state and
 only replaces level 50. A different level set by an administrator is preserved.
 
-Without Redis, both servers keep counts and pending restores in
-one process. When the last moderator leaves and a regular tab stays, failed
-restores retry after one second, doubling the delay up to 30 seconds. Each retry
-checks that the same grant is still pending and no moderator has returned.
-Closing the last tab still triggers removal. The next entry retries any pending
-restore before inviting the account. A failed retry rejects entry.
+Without Redis, both servers track tabs and pending work in memory. A process
+restart loses this state. When the last moderator leaves, the server restores
+the previous power level. When the last tab leaves, it also removes the account.
+Failed operations retry independently after one second, doubling the delay up to
+30 seconds. A successful removal is never repeated just because restoration
+failed. A new visit supersedes the old removal and must restore any pending
+power level before admission.
+
+Both modes check membership after a failed removal and accept `leave` or `ban`
+as confirmation. The Rust test `a_failed_final_departure_is_retried_without_another_visit`
+and the Play tests in `SocketManagerChatAreas.test.ts` cover recovery without
+re-entry. In a separate run of `synapse_keeps_the_other_tab_until_its_last_area_exit`,
+a proxy returned HTTP 503 for the first removal. Rust retried and Synapse
+confirmed the departure.
 
 Rust and TypeScript replicas using the same Redis database and Matrix domain share
 visits and pending restores under `wa:matrix:v1:{<domain>}`. A room lock lasts
