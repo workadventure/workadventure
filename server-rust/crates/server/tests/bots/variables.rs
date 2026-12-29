@@ -532,6 +532,7 @@ async fn stale_map_reload_does_not_flush_retries_before_refresh_completes() {
 
     let room_url = "http://play.test/@/acme/world/lobby";
     let (mut alice, mut ia) = bot(&server, room_url, "Alice", 100, 100).await;
+    let (mut bob, mut ib) = bot(&server, room_url, "Bob", 300, 300).await;
     let actor = state.rooms.get(room_url).expect("the connected room should be active");
 
     // Let the 10-second map reload cooldown pass so a refused variable triggers map_reload.
@@ -541,6 +542,26 @@ async fn stale_map_reload_does_not_flush_retries_before_refresh_completes() {
         .await
         .unwrap();
     tokio::time::timeout(WAIT, reload_started.notified()).await.unwrap();
+    let ready = alice
+        .query(pb::query_message::Query::SendEventQuery(pb::SendEventQuery {
+            name: "ready".into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    ia.expect(WAIT, answer_to(ready)).await.unwrap();
+    // Bob has no pending writes. His broadcast must not wait on Alice's reload.
+    bob.query(pb::query_message::Query::SendEventQuery(pb::SendEventQuery {
+        name: "independent".into(),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    ia.expect(WAIT, |m| {
+        matches!(m, Incoming::Sub(Sub::ReceivedEventMessage(e)) if e.name == "independent").then_some(())
+    })
+    .await
+    .unwrap();
 
     // Start an Admin refresh to map-2 (bumping map_epoch) while map_reload for epoch 0 is in flight.
     *details.lock() = serde_json::json!({
@@ -563,6 +584,19 @@ async fn stale_map_reload_does_not_flush_retries_before_refresh_completes() {
     meta_release.add_permits(1);
 
     ia.expect(WAIT, |m| matches!(m, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    ib.expect(WAIT, |m| {
+        matches!(m, Incoming::Sub(Sub::ReceivedEventMessage(e)) if e.name == "ready" && e.sender_id == Some(alice.user_id))
+            .then_some(())
+    })
+    .await
+    .unwrap();
+    assert!(
+        ib.seen().iter().any(|m| {
+            matches!(m, Incoming::Sub(Sub::VariableMessage(v)) if v.name == "newVar" && v.value == "\"ready\"")
+        }),
+        "the event must follow the write it announces"
+    );
+    bob.close().await;
     assert!(
         ia.seen().iter().all(|m| !matches!(m, Incoming::Top(Top::ErrorMessage(_)))),
         "stale map_reload must not refuse queued retries: {:?}",

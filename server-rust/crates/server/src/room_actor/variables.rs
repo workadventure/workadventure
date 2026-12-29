@@ -5,6 +5,7 @@ use super::*;
 pub(super) enum PendingVariable {
     Join(Arc<Session>, Box<JoinRequest>, Option<Box<PendingVariables>>),
     PlayerEvent(Arc<Session>, i32, pb::SendEventQuery),
+    AcceptedEvent(UserId, pb::SendEventQuery),
     Read(String, tokio::sync::oneshot::Sender<Option<String>>),
     Write(VariableSource, String, String),
 }
@@ -131,7 +132,16 @@ impl RoomActor {
             session.push(wire::answer_error(query_id, "Not joined"));
             return;
         };
-        self.dispatch_event(Some(sender), event.name, event.data, event.target_user_ids);
+        // Acknowledge receipt now, but publish after this player's queued writes even if they leave.
+        let pending_write = self.retries.iter().any(|request| {
+            matches!(request, PendingVariable::Write(VariableSource::Player { session: writer, .. }, ..)
+                if Arc::ptr_eq(writer, &session))
+        });
+        if pending_write {
+            self.retries.push(PendingVariable::AcceptedEvent(sender, event));
+        } else {
+            self.dispatch_event(Some(sender), event.name, event.data, event.target_user_ids);
+        }
         session.push(wire::answer(query_id, pb::answer_message::Answer::SendEventAnswer(pb::SendEventAnswer {})));
     }
 
@@ -180,6 +190,9 @@ impl RoomActor {
                     self.handle_join(session, *request, player_variables);
                 }
                 PendingVariable::PlayerEvent(session, query_id, event) => self.player_event(session, query_id, event),
+                PendingVariable::AcceptedEvent(sender, event) => {
+                    self.dispatch_event(Some(sender), event.name, event.data, event.target_user_ids);
+                }
                 PendingVariable::Read(name, reply) => self.read_variable(name, reply),
                 PendingVariable::Write(source, name, value) => {
                     let result = self.try_write_variable(&source, &name, &value);
