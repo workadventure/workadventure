@@ -175,8 +175,9 @@ fn writes_use_the_first_of_each_rights_type_across_all_overlapping_areas() {
     let builder = Editor { uuid: "ben", tags: &["builder".into()], ..carl };
     let designer = Editor { uuid: "dan", tags: &["designer".into()], ..carl };
     let chair = place("chair", 50.0, 50.0);
+    assert!(w.has_editor_access(builder));
+    assert!(!w.has_editor_access(carl));
     for editor in [builder, carl] {
-        assert!(w.has_editor_access(editor));
         assert!(w.authorize(&chair, editor).is_ok());
     }
     for editor in [designer, eve] {
@@ -188,6 +189,23 @@ fn writes_use_the_first_of_each_rights_type_across_all_overlapping_areas() {
     assert!(w.has_editor_access(designer));
     assert!(w.authorize(&chair, designer).is_err());
     assert!(w.authorize(&place("overlap", 150.0, 50.0), designer).is_ok());
+}
+
+#[test]
+fn uploads_require_write_tags_even_for_the_owner_of_a_restricted_desk() {
+    let mut map = doc(&office());
+    let owner = Editor { uuid: "carl", tags: &["member".into()], can_edit: false };
+    let desk = json!({"id":"p","type":"personalAreaPropertyData","accessClaimMode":"dynamic","ownerId":"carl"});
+    let rights = json!({"id":"r","type":"restrictedRightsPropertyData","readTags":["member"],"writeTags":[]});
+    map["areas"][0]["properties"] = json!([desk, rights]);
+    let parse = |map: &serde_json::Value| Wam::parse(&serde_json::to_vec(map).unwrap()).unwrap();
+    assert!(!parse(&map).has_editor_access(owner));
+    map["areas"][0]["properties"][1]["readTags"] = json!([]);
+    assert!(parse(&map).has_editor_access(owner));
+    map["areas"][0]["properties"][1]["writeTags"] = json!(["builder"]);
+    assert!(!parse(&map).has_editor_access(owner));
+    map["areas"][1]["properties"] = json!([desk]);
+    assert!(parse(&map).has_editor_access(owner));
 }
 
 #[test]

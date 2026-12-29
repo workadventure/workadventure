@@ -178,13 +178,19 @@ fn first_property<'a>(properties: &'a [Value], kind: &str) -> Option<&'a Value> 
     properties.iter().find(|p| p["type"] == kind)
 }
 
-/// GameMapAreas checks the first property of each rights type independently in each area.
-fn writes(area: &Value, editor: Editor<'_>) -> bool {
-    let properties = props(area);
-    first_property(properties, "restrictedRightsPropertyData")
-        .and_then(|p| p["writeTags"].as_array())
-        .is_some_and(|tags| tags.iter().any(|t| editor.tags.iter().any(|u| t == u)))
-        || first_property(properties, "personalAreaPropertyData").is_some_and(|p| p["ownerId"] == editor.uuid)
+/// An empty rights property leaves uploads to the personal desk owner. Read-only tags still restrict uploads.
+fn tag_write_access(area: &Value, editor: Editor<'_>) -> Option<bool> {
+    let rights = first_property(props(area), "restrictedRightsPropertyData")?;
+    let write = rights["writeTags"].as_array().map_or(&[][..], Vec::as_slice);
+    if write.is_empty() && rights["readTags"].as_array().is_none_or(Vec::is_empty) {
+        return None;
+    }
+    Some(write.iter().any(|tag| editor.tags.iter().any(|user_tag| tag == user_tag)))
+}
+
+fn owns_desk(area: &Value, editor: Editor<'_>) -> bool {
+    !editor.uuid.is_empty()
+        && first_property(props(area), "personalAreaPropertyData").is_some_and(|p| p["ownerId"] == editor.uuid)
 }
 
 /// `isModifyAreaMessageOnlyClaim`: someone who may not edit can still take a free personal area, or give
@@ -699,13 +705,17 @@ impl Wam {
     /// EntityPermissions at an entity's top-left corner: the editor edits the map, or the point lies in an area
     /// they write to.
     pub fn can_write_at(&self, x: f64, y: f64, editor: Editor<'_>) -> bool {
-        editor.can_edit || self.areas().iter().any(|a| inside(x, y, a) && writes(a, editor))
+        editor.can_edit
+            || self
+                .areas()
+                .iter()
+                .any(|a| inside(x, y, a) && (owns_desk(a, editor) || tag_write_access(a, editor) == Some(true)))
     }
 
-    /// isGameMapContainsSpecificAreas: the editor edits the map, or there is an area they write to. Uploads are
-    /// tied to no position, so this is what they need.
+    /// For uploads, a restricted area's tags take precedence over desk ownership.
     pub fn has_editor_access(&self, editor: Editor<'_>) -> bool {
-        editor.can_edit || self.areas().iter().any(|a| writes(a, editor))
+        editor.can_edit
+            || self.areas().iter().any(|area| tag_write_access(area, editor).unwrap_or_else(|| owns_desk(area, editor)))
     }
 
     /// WAMFileFormat, structurally: the fields the server and the front rely on, with their types. Unknown
