@@ -1294,7 +1294,7 @@ describe("CommunicationManager", () => {
             }
             expect(space.dispatchPrivateEvent).toHaveBeenCalledTimes(1);
             if (status === "EGRESS_COMPLETE") {
-                expect(vi.mocked(space.updateState)).toHaveBeenCalledBefore(space.dispatchPrivateEvent);
+                expect(space.updateState).toHaveBeenCalledBefore(vi.mocked(space.dispatchPrivateEvent));
             } else {
                 expect(space.dispatchPrivateEvent).toHaveBeenCalledBefore(vi.mocked(space.updateState));
             }
