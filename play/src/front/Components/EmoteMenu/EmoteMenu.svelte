@@ -1,5 +1,6 @@
 <script lang="ts">
     import "emoji-picker-element";
+    import emojiDataUrl from "emoji-picker-element-data/en/emojibase/data.json?url";
     import type { Picker } from "emoji-picker-element";
     import { clickOutside } from "svelte-outside";
     import { onDestroy, onMount } from "svelte";
@@ -213,6 +214,7 @@
 />
 <emoji-picker
     id="emoji-picker"
+    data-source={emojiDataUrl}
     class="pointer-events-auto"
     use:clickOutside={close}
     bind:this={emojiPicker}
