@@ -278,7 +278,7 @@ describe("SpaceToBackForwarder", () => {
                 return mock<PusherWebSocket>({ getUserData: vi.fn().mockReturnValue(data) });
             };
             const queries = () =>
-                sent.flatMap((message) => {
+                sent.flatMap((message): { id: number; add?: string; remove?: string }[] => {
                     const query = message?.$case === "spaceQueryMessage" ? message.spaceQueryMessage : undefined;
                     switch (query?.query?.$case) {
                         case "addSpaceUserQuery":
