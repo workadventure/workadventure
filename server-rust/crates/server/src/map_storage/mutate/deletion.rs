@@ -26,7 +26,6 @@ enum RemovedUpload {
 struct Deletion {
     aliases: HashSet<String>,
     removed_keys: HashSet<String>,
-    track_remote_aliases: bool,
     // A dispatched S3 DELETE can lose its response after committing.
     uncertain: Option<String>,
     files: HashMap<String, RemovedUpload>,
@@ -193,12 +192,12 @@ impl Deletion {
 
     async fn objects(&mut self, objects: &Objects, path: &str, tenant: &str) -> io::Result<()> {
         let target = object_key(path);
-        let keys = if path.ends_with(".wam") {
-            vec![target]
+        let result = if path.ends_with(".wam") {
+            self.remove_object(objects, target, None).await
         } else {
-            matching_keys(objects.list(&target).await?, &target, path.ends_with('/'))
+            let keys = matching_keys(objects.list_versions(&target).await?, &target, path.ends_with('/'));
+            self.remove_keys(objects, keys).await
         };
-        let result = self.remove_keys(objects, keys).await;
         if self.has_candidates() {
             let checked = self.check_objects(objects, tenant).await;
             self.checked_references(checked);
@@ -206,26 +205,46 @@ impl Deletion {
         result
     }
 
-    async fn remove_keys(&mut self, objects: &Objects, keys: Vec<String>) -> io::Result<()> {
-        for key in keys {
-            if self.is_map(&key) {
-                let bytes = objects.get(&key).await?;
-                let before = objects.writes();
-                if let Err(error) = objects.delete(&key).await {
-                    if before != objects.writes() {
-                        self.uncertain = Some(key);
-                    }
-                    return Err(error);
-                }
-                self.removed(key, &bytes);
-            } else {
-                objects.delete(&key).await?;
-                if self.track_remote_aliases {
-                    self.removed_keys.insert(key);
-                }
-            }
+    async fn remove_keys(&mut self, objects: &Objects, keys: Vec<super::ListedObject>) -> io::Result<()> {
+        for (key, tag) in keys {
+            self.remove_object(objects, key, objects.verified_tag(tag)?).await?;
         }
         Ok(())
+    }
+
+    async fn remove_object(&mut self, objects: &Objects, key: String, listed: Option<String>) -> io::Result<()> {
+        let (map, tag) = if self.is_map(&key) {
+            let (bytes, observed) = objects.get_versioned(&key, None).await?;
+            let observed = objects.verified_tag(observed)?;
+            if listed.is_some() && listed != observed {
+                return Err(io::ErrorKind::ResourceBusy.into());
+            }
+            (Some(bytes), observed)
+        } else {
+            (None, listed)
+        };
+        let result = match tag {
+            Some(tag) => objects.delete_matching(&key, tag).await,
+            None => objects.delete(&key).await,
+        };
+        if let Err(error) = &result {
+            if error.kind() == io::ErrorKind::ResourceBusy {
+                return result;
+            }
+            // A missing reply can follow a committed deletion. Only notify peers of a
+            // removal when an independent read confirms that the key is gone.
+            if !matches!(objects.head(&key).await, Err(StatusCode::NOT_FOUND)) {
+                self.uncertain = Some(key);
+                return result;
+            }
+        }
+        if let Some(bytes) = map {
+            self.removed(key, &bytes);
+        } else {
+            // A reader may still be registering an extensionless WAM alias.
+            self.removed_keys.insert(key);
+        }
+        result
     }
 
     async fn check_objects(&mut self, objects: &Objects, tenant: &str) -> io::Result<()> {
@@ -325,7 +344,7 @@ impl Deletion {
                 self.removed(rel.into_owned(), &bytes);
             } else {
                 std::fs::remove_file(file)?;
-                if self.track_remote_aliases && kind.is_file() {
+                if kind.is_file() {
                     self.removed_keys.insert(rel.into_owned());
                 }
             }
@@ -502,8 +521,7 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         return (StatusCode::CONFLICT, "Map change pending. Retry the deletion.").into_response();
     };
     let guard = state.storage.write.lock().await;
-    let mut deleted =
-        Deletion { track_remote_aliases: crate::moderation_peers::map_changes_enabled(&state), ..Default::default() };
+    let mut deleted = Deletion::default();
     deleted.include_aliases(&state.storage, &tenant);
     let (mut deleted, result) = if let Some(objects) = &state.storage.objects {
         let result = deleted.objects(objects, &path, &tenant).await;

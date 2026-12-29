@@ -272,7 +272,7 @@ impl Objects {
         )
     }
 
-    fn verified_tag(&self, tag: Option<String>) -> io::Result<Option<String>> {
+    pub(super) fn verified_tag(&self, tag: Option<String>) -> io::Result<Option<String>> {
         if self.coordinated && tag.as_deref().is_none_or(str::is_empty) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "missing S3 object ETag"));
         }

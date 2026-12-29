@@ -103,6 +103,10 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
             }
             (metadata, bytes.clone()).into_response()
         }
+        Method::DELETE if key == "partial/lost.wam" => {
+            objects.remove(key);
+            (StatusCode::BAD_REQUEST, "<Error><Code>InvalidRequest</Code></Error>").into_response()
+        }
         Method::DELETE if key == "partial/z.wam" => StatusCode::FORBIDDEN.into_response(),
         Method::DELETE => {
             objects.remove(key);
@@ -251,9 +255,54 @@ async fn s3_deletion_releases_matrix_and_external_resources_once_per_tenant() {
 }
 
 #[tokio::test]
-async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
-    use crate::harness::bot;
-    use wa_bot::{Incoming, Top};
+async fn shared_deletion_rejects_stale_maps_and_assets() {
+    let (sent, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
+        let sent = sent.clone();
+        async move {
+            match method {
+                Method::GET if uri.path().trim_end_matches('/') == "/maps" => {
+                    let key = if uri.query().unwrap_or_default().contains("folder") { "folder/a.wam" } else { "image.png" };
+                    format!(r#"<ListBucketResult><Contents><Key>{key}</Key><ETag>"listed"</ETag></Contents></ListBucketResult>"#).into_response()
+                }
+                Method::GET => ([(header::ETAG, r#""read""#)], WAM).into_response(),
+                Method::DELETE => {
+                    sent.send((uri.path().to_owned(),headers.get(header::IF_MATCH).cloned())).unwrap();
+                    (StatusCode::PRECONDITION_FAILED, "<Error><Code>PreconditionFailed</Code></Error>").into_response()
+                }
+                _ => StatusCode::BAD_REQUEST.into_response(),
+            }
+        }
+    });
+    let endpoint = serve_test_app(app).await;
+    let (_, maps, _) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("SERVER_MODERATION_TOKEN", "reader"),
+        ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "token"),
+        ("USE_DOMAIN_NAME_IN_PATH", "false"),
+        ("AWS_BUCKET", "maps"),
+        ("AWS_ACCESS_KEY_ID", "fixture"),
+        ("AWS_SECRET_ACCESS_KEY", "fixture"),
+        ("AWS_URL", &endpoint),
+    ])
+    .await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    for name in ["office.wam", "image.png", "folder/"] {
+        let response = http.delete(format!("{maps}/{name}")).bearer_auth("token").send().await.unwrap();
+        assert_eq!(response.status(), 409, "{name}");
+    }
+    for (key, tag) in [("/maps/office.wam", r#""read""#), ("/maps/image.png", r#""listed""#)] {
+        let (path, observed) = calls.try_recv().unwrap();
+        assert_eq!(path, key);
+        assert_eq!(observed.unwrap(), tag);
+    }
+    // The folder entry changed between LIST and GET. No DELETE should be sent.
+    assert!(calls.try_recv().is_err());
+}
+
+async fn deletion_server() -> (String, String, wa_server::AppState, Bucket) {
     let (endpoint, bucket) = serve_bucket().await;
     let (server, maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
@@ -265,17 +314,44 @@ async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
         ("AWS_URL", &endpoint),
     ])
     .await;
+    (server, maps, state, bucket)
+}
+
+#[tokio::test]
+async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
+    use crate::harness::bot;
+    use wa_bot::{Incoming, Top};
+    let (server, maps, state, bucket) = deletion_server().await;
     for key in ["partial/a.wam", "partial/z.wam", "partial/zz.wam"] {
         bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
     }
     bucket.lock().insert("partial/a.tmj".into(), TILED_MAP.as_bytes().to_vec());
     let (_bot, mut inbox) = bot(&server, "http://play.test/~/partial/a.wam", "Alice", 100, 100).await;
+    bucket.lock().insert("partial/alias".into(), WAM.as_bytes().to_vec());
+    let alias = state.storage.generation("partial/alias");
     let untouched = state.storage.generation("partial/zz.wam");
     let result = reqwest::Client::new().delete(format!("{maps}/partial")).bearer_auth("token").send().await.unwrap();
     assert_eq!(result.status(), 500);
     assert!(!bucket.lock().contains_key("partial/a.wam"));
     assert!(bucket.lock().contains_key("partial/z.wam"));
+    assert!(!bucket.lock().contains_key("partial/alias"));
+    assert!(state.storage.generation("partial/alias") > alias);
     assert_eq!(state.storage.generation("partial/zz.wam"), untouched);
+    inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
+}
+
+#[tokio::test]
+async fn committed_deletion_with_an_error_reply_still_closes_the_room() {
+    use crate::harness::bot;
+    use wa_bot::{Incoming, Top};
+    let (server, maps, _, bucket) = deletion_server().await;
+    bucket.lock().insert("partial/lost.wam".into(), WAM.as_bytes().to_vec());
+    bucket.lock().insert("partial/a.tmj".into(), TILED_MAP.as_bytes().to_vec());
+    let (_bot, mut inbox) = bot(&server, "http://play.test/~/partial/lost.wam", "Alice", 100, 100).await;
+    let result =
+        reqwest::Client::new().delete(format!("{maps}/partial/lost.wam")).bearer_auth("token").send().await.unwrap();
+    assert_eq!(result.status(), 500);
+    assert!(!bucket.lock().contains_key("partial/lost.wam"));
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
 }
 

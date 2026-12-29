@@ -224,16 +224,18 @@ async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Val
     axum::Json(json!({"success": true})).into_response()
 }
 
+type ListedObject = (String, Option<String>);
+
 /// A key and a folder can coexist in S3. A file takes priority on DELETE.
-fn matching_keys(mut keys: Vec<String>, path: &str, directory_only: bool) -> Vec<String> {
+fn matching_keys(mut keys: Vec<ListedObject>, path: &str, directory_only: bool) -> Vec<ListedObject> {
     if path.is_empty() {
         return keys;
     }
-    if !directory_only && keys.iter().any(|key| key == path) {
-        return vec![path.to_owned()];
+    if !directory_only && let Some(index) = keys.iter().position(|(key, _)| key == path) {
+        return vec![keys.swap_remove(index)];
     }
     let prefix = format!("{path}/");
-    keys.retain(|key| key.starts_with(&prefix));
+    keys.retain(|(key, _)| key.starts_with(&prefix));
     keys
 }
 
@@ -244,21 +246,21 @@ pub(in crate::map_storage) struct SourceDestination {
 }
 
 async fn relocate_objects(objects: &Objects, source: &str, destination: &str, copy: bool) -> Result<bool, Refusal> {
-    let existing = objects.list(destination).await.map_err(io_failure)?;
+    let existing = objects.list_versions(destination).await.map_err(io_failure)?;
     if !matching_keys(existing, destination, false).is_empty() {
         return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
     }
     let directory_only = source.ends_with('/');
     let source = source.trim_end_matches('/');
     let entries = objects.list_versions(source).await.map_err(io_failure)?;
-    let keys = matching_keys(entries.iter().map(|(key, _)| key.clone()).collect(), source, directory_only);
-    let versions = entries.into_iter().collect();
+    let keys = matching_keys(entries, source, directory_only);
+    let versions = keys.iter().cloned().collect();
     if keys.is_empty() {
         return Err((StatusCode::NOT_FOUND, "Source not found".into()));
     }
     let paths: Vec<_> = keys
         .into_iter()
-        .map(|key| {
+        .map(|(key, _)| {
             let target = format!("{destination}{}", &key[source.len()..]);
             (key, target)
         })
@@ -419,10 +421,12 @@ mod tests {
     #[test]
     fn object_mutations_respect_component_and_tenant_boundaries() {
         let path = object_key("host//./maps/");
-        let keys = ["host/maps", "host/maps/a.wam", "host/maps2/b.wam", "host/maps/c/a.tmj"].map(str::to_owned);
-        assert_eq!(matching_keys(keys.to_vec(), &path, false), ["host/maps"]);
-        assert_eq!(matching_keys(keys.to_vec(), &path, true), ["host/maps/a.wam", "host/maps/c/a.tmj"]);
-        assert_eq!(matching_keys(vec!["host2/a.wam".into(), "host/a.wam".into()], "host", true), ["host/a.wam"]);
+        let keys = ["host/maps", "host/maps/a.wam", "host/maps2/b.wam", "host/maps/c/a.tmj"]
+            .map(|key| (key.to_owned(), Some(format!("version-{key}"))));
+        assert_eq!(matching_keys(keys.to_vec(), &path, false), keys[..1]);
+        assert_eq!(matching_keys(keys.to_vec(), &path, true), [keys[1].clone(), keys[3].clone()]);
+        let tenants = ["host2/a.wam", "host/a.wam"].map(|key| (key.to_owned(), None));
+        assert_eq!(matching_keys(tenants.to_vec(), "host", true), tenants[1..]);
         assert_eq!(matching_keys(keys.to_vec(), "", true), keys);
     }
 

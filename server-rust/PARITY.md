@@ -2015,6 +2015,13 @@ SeaweedFS 4.59 on loopback accepted PUT, GET, copy, move and delete with literal
 
 S3 lists exclude keys whose normalized form would address a different object. For example, a legacy `world//a.tmj` stays untouched when the server replaces `world/a.tmj`. A missing copy or move source returns 404 on disk and S3. An exact object takes priority over a same-named folder. A trailing slash on a DELETE target or a copy or move source selects only the directory. A same-named S3 object keeps its contents and generation.
 
+With map coordination enabled, direct S3 deletion uses the ETag from the WAM read.
+Directory deletion also checks that the WAM still matches the listing and deletes
+other files using their listed ETags. A version conflict stops the operation with
+HTTP 409. Completed removals still invalidate cached aliases. If a DELETE returns
+an error but HEAD confirms the key is gone, the server also notifies the affected
+room and keeps the HTTP error for the caller.
+
 ### LiveKit signaling and recording
 
 Removing a WebRTC filter disconnects active peers so a new subscription starts fresh links.
