@@ -413,7 +413,7 @@ test simulates the install prompt. It does not install an app on a physical devi
 | `GET /openapi/pusher`, `/openapi/admin`, `/swagger-ui/` (`ENABLE_OPENAPI_ENDPOINT`) | documentation | `validé` | `swagger_doc` 1/1 | The binary embeds both documents and the local Swagger UI distribution. The HTTP test checks the feature flag. Chromium rendered both documents with external requests blocked. Rust and TypeScript HTTP tests check the public Admin host, scheme and base path for absolute and relative URLs. | Run `tools/gen-openapi.sh` when the sources or `swagger-ui-dist` change. |
 | map-storage : `GET *.wam`, `PUT`, `PATCH *.wam`, `DELETE`, `/move`, `/copy`, `/upload`, `/download`, `/upload-endpoint`, `/maps`, `/private/files/*`, fichiers servis | map-storage | `validé` | `map_storage_upload` 21/21 | Loopback Admin tests cover the validator (A26), webhooks (A27) and WAM templates (A28). `map_digest` covers Digest over HTTP. `map_edits` checks the JSON size limit before copying or moving files. `s3_maps` covers consecutive dots in object names on GET and HEAD. Individual S3 read failures no longer hide readable maps. A failed bucket listing still returns 502. | parcours SaaS et fournisseur S3 réel |
 | `GET /health/live`, `GET /`, `GET /ui/*`, `GET /validate` | map-storage | `partiel` | `map_storage` tests | Readiness and liveness distinguish a stuck S3 pool from a bucket outage. The production image bundles the UI. Chromium verified authenticated redirects, nested WAM and Tiled links and the upload action with and without `/map-storage`. The validation endpoint, ZIP and PUT share nested Tiled checks. After authentication, `/validate` distinguishes missing, empty and repeated `mapUrl` parameters. The updated TypeScript and Rust validators returned identical issue objects for 369 inputs in both diagnostic and upload modes (738 comparisons with simulated asset availability). A separate comparison against `EntityData` at `4db52edbb` matched validation results and exact error strings in 1,936 Tiled entity cases, including multiple errors in one property. The Rust HTTP test `invalid_tiled_entities_keep_field_paths_in_put_and_zip_errors` checks indexed errors down to individual Jitsi and LiveKit settings and unchanged storage. Authenticated Express and Axum routes matched on status and JSON in 23 cases. These covered the 15 public JSON files in `maps/tests/Validation`, `StartExit/start_in_group.json`, a TSX file and a missing map at `4db52edbb`, plus relative, non-HTTP, credential-bearing and local URLs and a GitHub redirect to the raw map. Both rejected unauthenticated access. With an injected stall checking a real tileset, both returned the same HTTP 400 timeout after 30 seconds. TypeScript public validation uses direct connections to checked addresses, with up to ten requests per redirect chain. | Nested property errors outside the corpus may still differ from Zod. Proxy-only deployments remain unverified. |
-| `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | The pending transaction uses a sealed cookie. | A code issued by `DesktopAuthService.ts` through Redis 7.0.15 was redeemed once over Rust HTTP. Both servers rejected reuse. The OIDC callback was tested with a loopback provider. Live redirects remain unverified. |
+| `POST /desktop-auth/exchange` | OIDC and Matrix desktop login | `partiel` | `exchange_returns_the_target_once_and_never_caches`, `desktop_matrix_callback_keeps_the_loopback_state_and_code` | A sealed browser marker binds a single-use server-side transaction. | A code issued by `DesktopAuthService.ts` through Redis 7.0.15 was redeemed once over Rust HTTP. Both servers rejected reuse. Chromium followed redirects from an isolated OIDC provider to a loopback desktop listener. A packaged Electron client and external identity provider remain unverified. |
 | uploader retiré (port 3003 et ses routes `/upload-audio-message`, `/download-audio-message/:id`, `/upload-file`, `/upload-file/:id`, `/ping`) : messages audio globaux et fichiers du chat supprimés côté TS (master `b6ada89c9f`, #7002) | `uploader.rs` supprimé ; `iso_now`/`iso_at` déplacés dans `clock.rs` | retiré | `front.rs` : `window_env_has_real_types_and_no_undefined_keys` (pas de `UPLOADER_URL` côté front) | `SERVER_UPLOADER_PORT`, `UPLOADER_URL`, `UPLOAD_MAX_FILESIZE` ne sont plus lus ; `REDIS_DB_NUMBER` n'est plus lu | — |
 
 ### Frontend and login
@@ -484,6 +484,21 @@ It shares gzip, deflate, Brotli and UTF-8 BOM handling with map storage. The Liv
 webhook still uses the original signed bytes. See
 `posted_room_tokens_disable_compression_and_logrocket_for_json_and_forms` and
 `form_exchange_accepts_a_single_code_and_never_caches_parser_errors`.
+
+Desktop sign-in stores the room URL and validated callback for ten minutes.
+The server checks both the browser's sealed marker and its state cookie before
+consuming the transaction. The PKCE verifier and nonce remain in a sealed cookie.
+Redis shares login transactions between Rust instances under `desktop-oidc-rust:`.
+Without Redis, the same instance must handle the callback and exchange. The two
+in-memory stores hold up to 10,000 entries each. The final code retains the
+TypeScript `desktop-auth:` format and five-minute lifetime. In-flight cookies
+from the preceding Rust build remain bound to their original room and state.
+
+Chromium on an isolated network signed in with a 3,200-character ASCII room
+parameter and a second parameter containing 900 accented characters. Both
+returned the exact target including the fragment. The first exchange returned
+HTTP 200 and replay returned 410. The HTTP regression also rejects callback
+replay and a missing state cookie.
 
 The OIDC userinfo endpoint can refuse a token with HTTP 401 or an OAuth `invalid_token` or
 `invalid_grant` error. A session with a refresh token retries once. Empty legacy settings
@@ -929,6 +944,12 @@ Players gaining read access receive the current value. A permission-only change
 does not notify the Room API. The tests cover both explicit refreshes and
 reloads triggered by a refused write.
 
+The exploration list counts an area or entity once when a description has
+`searchable: true`. Other property types cannot contribute to the counts or
+trigger a search notification with an extra `searchable` field. See
+`map_listing_counts_only_searchable_descriptions_after_put` and
+`search_notifications_follow_description_counts_only`.
+
 WAM edits recalculate area capacity for stationary occupants. Numeric limits
 such as `1.0` and `1.5` use the same entry and exit thresholds as the TypeScript
 manager. Removing a limit drops its full flag from subsequent join snapshots.
@@ -1152,6 +1173,10 @@ the reads. Cleanup removes an expired field only if its encoded value still matc
 A negative or omitted limit leaves the requested TTL unchanged. The Redis test
 `fractional_ttl_caps_both_scopes_on_a_fresh_login` verifies expiry across logins.
 The isolated Redis tests exercise a failed read of either hash, recovery and mixed deadlines.
+When an authenticated tab removes a room override, each sibling checks the same
+world expiry before restoring the fallback. This includes the configured TTL cap.
+`deleting_a_room_override_never_republishes_an_expired_world_value` verifies both
+owner tabs, an observer already in the room and a later arrival.
 
 If a same-map refresh cannot read Redis, unchanged persisted declarations retain their last
 known values. Recovery applies newer saved values and resets deleted fields to the map
@@ -2058,7 +2083,11 @@ with HTTPS and no embedded credentials. Invalid settings stop startup.
   With `ENABLE_TELEMETRY=true` and a non-loopback `PLAY_URL`, the server posts the version and play URL
   at startup and every 24 hours. It includes `ADMIN_API_URL` and `SECURITY_EMAIL` when configured.
   The destination is `/api/telemetry` on `TELEMETRY_URL` (default `https://stats.workadventu.re`).
-  A loopback HTTP fixture checks the startup payload. No external collector is needed for tests.
+  An empty or invalid collector override disables the post instead of selecting the default.
+  Loopback play hosts, including IPv4-mapped loopback addresses, are excluded.
+  Delivery failures go to backend Sentry with a fixed description and HTTP status
+  when available. A loopback HTTP fixture checks the startup payload and a second
+  fixture verifies that the event excludes the email, URLs and collector response.
 
 ### Runtime checks
 

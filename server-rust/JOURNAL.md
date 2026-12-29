@@ -959,3 +959,22 @@ Synapse and LiveKit, including the two deferred Admin cases. Formatting and
 Clippy with warnings denied passed. Checksums matched all nine Rust files.
 Admin HTTP tests used loopback providers. The separate BBB-Web test in
 PARITY.md reached real HTML5 session redirects but did not exercise media.
+
+### Exploration counts, player expiry, desktop login and installation statistics
+
+- At `a5452e6e5`, an authenticated PUT and map listing stopped counting unrelated
+  properties as descriptions. All 22 WAM and 69 map storage and editor checks passed.
+- At `e36bba67f`, a two-tab Redis regression previously returned an expired badge
+  when the private room value was deleted. All eight Redis player variable cases
+  and 22 focused unit and bot tests passed after the fix.
+- At `bafda5541`, 26 OIDC unit tests, 14 authentication bot tests and 27 service
+  tests passed. The latter include Redis transaction transfer and player expiry.
+  The original long URL case redirected to the browser instead of the desktop.
+- At `eac6bc302`, 37 installation, shutdown and observability tests passed.
+  The standalone binary delivered one startup report to a local collector. After
+  HTTP 422 it emitted one sanitized backend Sentry event and shut down cleanly.
+  The test runtime required CA certificates, which the production image installs.
+
+The final executable passed both Chromium long URL checks against an isolated
+provider and desktop listener. Rust formatting and Clippy passed with warnings
+denied. The remote checksums matched all 13 changed Rust files.
