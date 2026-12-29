@@ -2,7 +2,7 @@ import fs from "fs";
 import process from "process";
 import * as Sentry from "@sentry/node";
 import { Server, ServerCredentials } from "@grpc/grpc-js";
-import { RoomApiService } from "@workadventure/messages/src/ts-proto-generated/room-api";
+import { roomApiService } from "@workadventure/messages/src/VariableStream";
 import { setErrorHandler } from "@workadventure/shared-utils";
 import { registerDrainableService, runDrains } from "@workadventure/shared-utils";
 import { matrixProvider } from "./pusher/services/MatrixProvider";
@@ -151,7 +151,7 @@ if (!ADMIN_API_URL && !ROOM_API_SECRET_KEY) {
 } else {
     const RoomAPI = new Server();
 
-    RoomAPI.addService(RoomApiService, RoomApiServer);
+    RoomAPI.addService(roomApiService, RoomApiServer);
 
     RoomAPI.bindAsync(`${ROOM_API_BIND_HOST}:${ROOM_API_PORT}`, ServerCredentials.createInsecure(), (err, port) => {
         if (err) {

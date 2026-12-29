@@ -1,3 +1,4 @@
+import { roomManagerService } from "@workadventure/messages/src/VariableStream";
 import type { RoomApiServer as RoomApiServerInterface } from "@workadventure/messages/src/ts-proto-generated/room-api";
 import { Status } from "@grpc/grpc-js/build/src/constants";
 import * as Sentry from "@sentry/node";
@@ -56,7 +57,13 @@ export default {
                 apiClientRepository
                     .getClient(call.request.room, GRPC_MAX_MESSAGE_SIZE)
                     .then((apiClient) => {
-                        const variableListener = apiClient.listenVariable(call.request);
+                        const method = roomManagerService.listenVariable;
+                        const variableListener = apiClient.makeServerStreamRequest(
+                            method.path,
+                            method.requestSerialize,
+                            method.responseDeserialize,
+                            call.request,
+                        );
 
                         // Event listeners are valid for the lifetime of the listener
                         /* eslint-disable listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener */
@@ -64,7 +71,7 @@ export default {
                             call.write(response);
                         });
 
-                        variableListener.on("cancelled", () => {
+                        variableListener.on("end", () => {
                             call.end();
                         });
 

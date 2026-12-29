@@ -46,7 +46,7 @@ const debug = Debug("roommanager");
 
 export type AdminSocket = ServerDuplexStream<AdminPusherToBackMessage, ServerToAdminClientMessage>;
 export type RoomSocket = ServerDuplexStream<PusherToBackRoomMessage, BatchToPusherRoomMessage>;
-export type VariableSocket = ServerWritableStream<VariableRequest, unknown>;
+export type VariableSocket = ServerWritableStream<VariableRequest, Buffer>;
 export type EventSocket = ServerWritableStream<EventRequest, EventResponse>;
 
 // Maximum time to wait for a pong answer to a ping before closing connection.

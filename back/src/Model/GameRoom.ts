@@ -1,4 +1,5 @@
 import path from "path";
+import { encodeVariableUpdate } from "@workadventure/messages/src/VariableStream";
 import { localStorageRoomPath } from "@workadventure/shared-utils/src/localStorageRoomPath";
 import * as Sentry from "@sentry/node";
 import { Metadata } from "@grpc/grpc-js";
@@ -654,8 +655,9 @@ export class GameRoom implements BrothersFinder {
 
             // Dispatch the variable update to variable listeners
             const listeners = this.variableListeners.get(name);
-            for (const listener of listeners ?? []) {
-                listener.write(decodeRoomVariable(value));
+            if (listeners?.size) {
+                const update = encodeVariableUpdate(decodeRoomVariable(value));
+                for (const listener of listeners) listener.write(update);
             }
         } catch (e) {
             if (e instanceof VariableError) {

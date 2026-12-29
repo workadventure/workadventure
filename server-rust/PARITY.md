@@ -1179,6 +1179,12 @@ one deletion and the next update. It also checks that a reordered object keeps i
 original stored JSON while a reordered array triggers an update, alongside Rust's
 `reading_and_saving_a_structured_variable_does_not_echo_an_update`.
 
+The TypeScript back and Room API proxy keep streamed protobuf values encoded while
+they cross Node streams, where a JavaScript null would signal EOF.
+`play/tests/room-api/VariableStream.test.ts` sends false, null, deletion, an empty
+string and an object through two loopback gRPC servers and checks graceful completion.
+The JavaScript Room API SDK also received all five updates in a separate remote run.
+
 Public events reach WebSocket clients after `RoomConnectedMessage`, including while
 they load the map. Targeted events require a joined player ID. The WebSocket regression
 test covers both player and Room API broadcasts across the join boundary.

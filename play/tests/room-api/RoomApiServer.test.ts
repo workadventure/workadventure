@@ -85,7 +85,7 @@ describe("RoomApiServer", () => {
                                     null,
                                 );
                             },
-                            listenVariable: (request: VariableRequest) => {
+                            makeServerStreamRequest: () => {
                                 return readableResponse;
                             },
                         });

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { RoomManagerService } from "@workadventure/messages/src/ts-proto-generated/services";
 import { describe, expect, it, vi } from "vitest";
 import {
     AvailabilityStatus,
@@ -81,13 +82,13 @@ const emote: EmoteCallback = (emoteEventMessage, listener): void => {};
 const ROOM_URL = "https://play.workadventu.re/_/global/localhost/test.json";
 
 function createMockVariableSocket(name: string) {
-    const write = vi.fn().mockReturnValue(true);
+    const write = vi.fn<(value: unknown) => boolean>().mockReturnValue(true);
     const end = vi.fn();
 
     return {
         socket: {
             request: { name, room: ROOM_URL },
-            write,
+            write: (bytes: Buffer) => write(RoomManagerService.listenVariable.responseDeserialize(bytes)),
             end,
         } as unknown as VariableSocket,
         write,
@@ -806,10 +807,11 @@ describe("GameRoom", () => {
             const listener = createMockVariableSocket("state");
             world.addVariableListener(listener.socket);
             await world.setVariable("state", "1", "RoomApi");
+            await world.setVariable("state", "null", "RoomApi");
             await world.setVariable("state", "", "RoomApi");
             await world.setVariable("state", "", "RoomApi");
             await world.setVariable("state", '""', "RoomApi");
-            expect(listener.write.mock.calls).toEqual([[1], [undefined], [""]]);
+            expect(listener.write.mock.calls).toEqual([[1], [null], [undefined], [""]]);
         });
 
         it("keeps the stored JSON and skips Room API echoes when only object key order changes", async () => {

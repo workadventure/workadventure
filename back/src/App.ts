@@ -2,7 +2,8 @@
 import type { Express } from "express";
 import express from "express";
 import { Server, ServerCredentials } from "@grpc/grpc-js";
-import { RoomManagerService, SpaceManagerService } from "@workadventure/messages/src/ts-proto-generated/services";
+import { roomManagerService } from "@workadventure/messages/src/VariableStream";
+import { SpaceManagerService } from "@workadventure/messages/src/ts-proto-generated/services";
 import { SharedAdminApi } from "@workadventure/shared-utils/src/SharedAdminApi";
 import { DebugController } from "./Controller/DebugController";
 import { PrometheusController } from "./Controller/PrometheusController";
@@ -81,7 +82,7 @@ class App {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         server.commonServerOptions.streamResetRate = 1000;
 
-        server.addService(RoomManagerService, roomManager);
+        server.addService(roomManagerService, roomManager);
         server.addService(SpaceManagerService, spaceManager);
 
         server.bindAsync(`${GRPC_BIND_HOST}:${GRPC_PORT}`, ServerCredentials.createInsecure(), (err) => {
