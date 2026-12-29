@@ -199,6 +199,8 @@ server:
     relayAdminEvents: false
     # Shared map storage, one writer per map. Requires SERVER_MAP_CHANGE_TOKEN.
     relayMapChanges: false
+    # Route room sockets to one owner. Requires SERVER_ROOM_ROUTING_TOKEN and encrypted pod traffic.
+    routeRooms: false
 
 # #########################################################
 # play service

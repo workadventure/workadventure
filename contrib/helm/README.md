@@ -18,7 +18,7 @@ submissions include sessions from every replica. The default is off. Supply
 a Kubernetes Secret in the release namespace with a dedicated, nonempty
 `SERVER_MODERATION_TOKEN` key. Use printable ASCII without spaces. Keep TCP
 50053 private to the play pods and encrypt pod traffic at the network layer.
-The internal gRPC connection carries credentials and IP addresses in plaintext.
+The private listener carries credentials and IP addresses in plaintext.
 
 ```yaml
 server:
@@ -63,15 +63,41 @@ and enforce If-Match and If-None-Match on writes. Route editor sessions and mult
 operations for a physical map to one writer. A failed notification leaves
 the committed file in place and logs a warning. Reload affected replicas before serving stale cached maps.
 
-All four relay options are independent and default to false. With discovery
+All relay options and room routing are independent and default to false. With discovery
 enabled, disabled write credentials override inherited environment values
 with empty strings. Use distinct keys and values for each permission.
 
-**Upgrades interrupt active sessions.** Discovery uses `Recreate` to prevent
+**Upgrades interrupt active sessions.** With room routing disabled, discovery uses `Recreate` to prevent
 old and new replica groups from serving at once. DNS can lag pod replacements.
 The expected count detects incomplete responses but cannot prove freshness
 when one address replaces another. To return to local moderation, disable
 `server.moderation.enabled` and run a single replica.
+
+### Route Rust room sockets by room ID
+
+With the fixed group above, set `server.moderation.routeRooms: true` and
+add a distinct `SERVER_ROOM_ROUTING_TOKEN` to the same Secret. Use a random
+high-entropy value. Restrict port 50053 to the play pods and use encrypted
+pod networking. The private listener must support both HTTP/1.1 WebSocket
+upgrades and HTTP/2 gRPC. The socket carries the browser token and room data.
+
+This option replaces the play Deployment with a StatefulSet. Each room URL
+selects a stable ordinal. Every public pod can accept the browser connection.
+When necessary, it tunnels the socket to that ordinal through the headless
+Service. The receiving pod verifies ownership and performs normal admission.
+The ingress needs no special hashing or cookie affinity for these sockets.
+
+Drain the old group before enabling or disabling routing, changing the
+replica count or rotating the routing token. Avoid serving two groups at
+once. For rollback, drain the StatefulSet, disable `routeRooms` and restore
+one play replica. A restart of an owner loses its in-memory sessions.
+Connections for an unavailable owner receive HTTP 503 until it returns.
+A new address for the same ordinal does not reassign other rooms.
+
+This setting covers `/ws/room`. Room API gRPC calls, shared spaces across
+different rooms, admin sockets and storage writes still need their own
+coordination. Different URLs for one physical map can select different
+owners. Use one replica when those operations require process-local state.
 
 ## Version numbering and upgrading
 

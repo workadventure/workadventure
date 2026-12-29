@@ -7,7 +7,7 @@
 {{- end -}}
 {{- end -}}
 apiVersion: apps/v1
-kind: Deployment
+kind: {{ ternary "StatefulSet" "Deployment" .Values.server.moderation.routeRooms }}
 metadata:
   name: {{ include "workadventure.fullname" . }}-play
   labels:
@@ -17,7 +17,10 @@ spec:
   {{- if not .Values.play.autoscaling.enabled }}
   replicas: {{ .Values.play.replicaCount }}
   {{- end }}
-  {{- if or $mountMaps .Values.server.moderation.enabled }}
+  {{- if .Values.server.moderation.routeRooms }}
+  serviceName: {{ include "workadventure.fullname" . }}-moderation
+  podManagementPolicy: Parallel
+  {{- else if or $mountMaps .Values.server.moderation.enabled }}
   strategy:
     type: Recreate
   {{- end }}
@@ -123,6 +126,7 @@ spec:
                  "SERVER_MODERATION_BAN_TOKEN" .Values.server.moderation.relayBans
                  "SERVER_ANNOUNCEMENT_TOKEN" .Values.server.moderation.relayAnnouncements
                  "SERVER_ADMIN_EVENT_TOKEN" .Values.server.moderation.relayAdminEvents
+                 "SERVER_ROOM_ROUTING_TOKEN" .Values.server.moderation.routeRooms
                  "SERVER_MAP_CHANGE_TOKEN" .Values.server.moderation.relayMapChanges }}
             {{- range $key, $enabled := $permissions }}
             - name: {{ $key }}
@@ -136,6 +140,14 @@ spec:
               value: ""
               {{- end }}
             {{- end }}
+            - name: SERVER_ROOM_ROUTING_POD
+              {{- if .Values.server.moderation.routeRooms }}
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+              {{- else }}
+              value: ""
+              {{- end }}
             - name: SERVER_MODERATION_SERVICE
               value: {{ include "workadventure.fullname" . }}-moderation
             - name: SERVER_MODERATION_POD_IP

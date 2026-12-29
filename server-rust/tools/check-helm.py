@@ -126,24 +126,38 @@ def check_moderation():
     assert env["SERVER_MODERATION_TOKEN"]["valueFrom"]["secretKeyRef"] == {
         "name": "peer-auth", "key": "SERVER_MODERATION_TOKEN",
     }
-    for bans, announcements, events, maps in product((False, True), repeat=4):
+    for bans, announcements, events, maps, rooms in product((False, True), repeat=5):
         relay_values = {
             **values,
             "server.moderation.relayBans": bans,
             "server.moderation.relayAnnouncements": announcements,
             "server.moderation.relayAdminEvents": events,
             "server.moderation.relayMapChanges": maps,
+            "server.moderation.routeRooms": rooms,
         }
         relay = render(**relay_values)
-        relay_pod = relay["Deployment", PREFIX + "play"]["spec"]["template"]["spec"]
+        kind = "StatefulSet" if rooms else "Deployment"
+        workload = relay[kind, PREFIX + "play"]["spec"]
+        if rooms:
+            assert ("Deployment", PREFIX + "play") not in relay
+            assert workload["serviceName"] == PREFIX + "moderation"
+            assert workload["podManagementPolicy"] == "Parallel" and "strategy" not in workload
+            assert workload["selector"]["matchLabels"] == relay["Service", PREFIX + "moderation"]["spec"]["selector"]
+        relay_pod = workload["template"]["spec"]
         entries = relay_pod["containers"][0]["env"]
         relay_env = {e["name"]: e for e in entries}
         assert len(relay_env) == len(entries)
+        pod = relay_env["SERVER_ROOM_ROUTING_POD"]
+        if rooms:
+            assert pod["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.name"
+        else:
+            assert pod["value"] == ""
         for key, enabled in [
             ("SERVER_MODERATION_BAN_TOKEN", bans),
             ("SERVER_ANNOUNCEMENT_TOKEN", announcements),
             ("SERVER_ADMIN_EVENT_TOKEN", events),
             ("SERVER_MAP_CHANGE_TOKEN", maps),
+            ("SERVER_ROOM_ROUTING_TOKEN", rooms),
         ]:
             if enabled:
                 assert relay_env[key]["valueFrom"]["secretKeyRef"] == {"name": "peer-auth", "key": key}
@@ -167,6 +181,7 @@ def check_moderation():
         ("play.replicaCount", 0, "fixed positive"),
         ("server.moderation.existingSecret", "", "existingSecret is required"),
         ("play.extraEnvVars[0].name", "SERVER_MODERATION_TOKEN", "overrides"),
+        ("play.extraEnvVars[0].name", "SERVER_ROOM_ROUTING_TOKEN", "overrides"),
         ("mapstorage.extraEnvVars[0].name", 'SERVER_{{ "MAP_CHANGE" }}_TOKEN', "overrides"),
         ("back.extraEnvVars[0].name", 'SERVER_{{ "ADMIN_EVENT" }}_TOKEN', "overrides"),
         *((f"{component}.extraEnvVars[0].name", 'SERVER_{{ "ANNOUNCEMENT" }}_TOKEN', "overrides")
@@ -178,7 +193,7 @@ def check_moderation():
             assert message in error.stderr.decode(), key
         else:
             raise AssertionError(f"accepted invalid moderation setting {key}")
-    for option in ("relayAnnouncements", "relayAdminEvents", "relayMapChanges"):
+    for option in ("relayAnnouncements", "relayAdminEvents", "relayMapChanges", "routeRooms"):
         try:
             render(stderr=PIPE, **{"server.enabled": True, f"server.moderation.{option}": True})
         except CalledProcessError as error:
