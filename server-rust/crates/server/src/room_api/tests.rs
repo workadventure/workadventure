@@ -535,7 +535,7 @@ async fn grpc_response_limit_applies_to_room_variable_values() {
     let Some(RoomCmd::Api(RoomApiCmd::Read { reply, .. })) = timeout(WAIT, mailbox.recv()).await.unwrap() else {
         panic!("expected variable read");
     };
-    reply.send(Some(json!("x".repeat(128)).to_string())).unwrap();
+    reply.send(Ok(Some(json!("x".repeat(128)).to_string()))).unwrap();
     assert_eq!(task.await.unwrap(), tonic::Code::OutOfRange);
 }
 

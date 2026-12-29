@@ -214,7 +214,8 @@ async fn room_variables_follow_the_map_rights_and_reach_who_may_read_them() {
 #[tokio::test]
 async fn entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_room() {
     use pb::client_to_server_message::Message as M;
-    let server = start().await;
+    let storage = storage_with(&["maps/sounds.wam", "maps/other.wam"]);
+    let server = start_with(&[("SECRET_KEY", "test"), ("STORAGE_DIRECTORY", &storage)]).await.0;
     let room = "http://play.test/~/maps/sounds.wam";
     let (mut alice, mut sender) = bot(&server, room, "Alice", 9000, 9000).await;
     let (_bob, mut distant) = bot(&server, room, "Bob", 100, 100).await;
@@ -657,7 +658,7 @@ async fn stale_map_reload_does_not_flush_retries_before_refresh_completes() {
         }))
         .await
         .unwrap();
-    assert_eq!(answer.await.unwrap().as_deref(), Some("\"ready\""));
+    assert_eq!(answer.await.unwrap().unwrap().as_deref(), Some("\"ready\""));
 
     drop(actor);
     alice.close().await;
@@ -834,7 +835,7 @@ async fn refreshing_the_same_map_preserves_transient_room_variables() {
 
     let (reply, answer) = tokio::sync::oneshot::channel();
     actor.send(RoomCmd::Api(RoomApiCmd::Read { name: "score".into(), reply })).await.unwrap();
-    assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().as_deref(), Some("7"));
+    assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().unwrap().as_deref(), Some("7"));
     let (bob, _) = bot(&server, &room, "Bob", 200, 200).await;
     assert_eq!(bob.joined.variable.iter().find(|v| v.name == "score").map(|v| v.value.as_str()), Some("7"));
 
@@ -960,7 +961,7 @@ async fn check_updated_map_write(via_api: bool) {
         assert_eq!(joined("version"), Some("2"));
         assert_eq!(joined("myvar"), Some(value));
         assert_eq!(joined("old"), None);
-        assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().as_deref(), Some("2"));
+        assert_eq!(tokio::time::timeout(WAIT, answer).await.unwrap().unwrap().unwrap().as_deref(), Some("2"));
     }
     assert!(matches!(updates.try_recv(), Ok(wa_server::room_actor::ListenerItem::Update(value)) if value == "2"));
     for inbox in [&mut ia, &mut ib] {

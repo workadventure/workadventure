@@ -18,6 +18,17 @@ pub(crate) async fn start() -> String {
     start_with(&[("SECRET_KEY", "test")]).await.0
 }
 
+/// A storage directory with a valid WAM for each of these paths, and no Tiled map.
+pub(crate) fn storage_with(wams: &[&str]) -> String {
+    let dir = std::env::temp_dir().join(format!("wa-stored-rooms-{}", uuid::Uuid::new_v4()));
+    for wam in wams {
+        let path = dir.join(wam);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, wa_core::wam::Wam::fresh("./map.tmj", b"{}").to_json()).unwrap();
+    }
+    dir.to_str().unwrap().to_owned()
+}
+
 /// The server and its map-storage listener.
 pub(crate) async fn start_with(vars: &[(&str, &str)]) -> (String, String) {
     let (play, maps, _) = start_state(vars).await;

@@ -932,8 +932,8 @@ async fn deleting_a_directory_notifies_nested_rooms_and_cleans_up_only_removed_r
     let dir = std::env::temp_dir().join(format!("wa-delete-{}", uuid::Uuid::new_v4()));
     for (folder, room) in [("office/nested", "!gone:d"), ("office/other", "!shared:d"), ("office2", "!shared:d")] {
         let mut wam = wa_core::wam::Wam::fresh("./a.tmj", b"{}").into_document();
-        wam["areas"] = serde_json::json!([{"id":"area","properties":[{
-            "id":"chat","type":"matrixRoomPropertyData","resourceUrl":format!("{endpoint}/hook"),
+        wam["areas"] = serde_json::json!([{"id":"area","name":"","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":[{
+            "id":"chat","type":"matrixRoomPropertyData","displayName":"","shouldOpenAutomatically":false,"resourceUrl":format!("{endpoint}/hook"),
             "serverData":{"matrixRoomId":room}
         }]}]);
         std::fs::create_dir_all(dir.join(folder)).unwrap();
@@ -979,6 +979,8 @@ async fn moving_a_wam_ends_source_rooms_and_refreshes_destination_rooms() {
         r#"{"version":"2.1.0","mapUrl":"./source.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
     )
     .unwrap();
+    // The destination is open when its file disappears from the storage.
+    std::fs::copy(dir.join("maps/source.wam"), dir.join("maps/destination.wam")).unwrap();
     std::fs::write(dir.join("maps/source.tmj"), r#"{"properties":[]}"#).unwrap();
     let (server, maps) = start_with(&[
         ("SECRET_KEY", "test"),
@@ -990,11 +992,7 @@ async fn moving_a_wam_ends_source_rooms_and_refreshes_destination_rooms() {
     let (_source, mut source_inbox) = bot(&server, "http://play.test/~/maps/source.wam", "Source", 100, 100).await;
     let (_destination, mut destination_inbox) =
         bot(&server, "http://play.test/~/maps/destination.wam", "Destination", 100, 100).await;
-    destination_inbox
-        .expect(WAIT, |message| matches!(message, Incoming::Sub(Sub::ErrorMessage(_))).then_some(()))
-        .await
-        .unwrap();
-
+    std::fs::remove_file(dir.join("maps/destination.wam")).unwrap();
     let moved = reqwest::Client::new()
         .post(format!("{maps}/move"))
         .bearer_auth("t")
@@ -1026,6 +1024,8 @@ async fn copying_a_wam_refreshes_an_active_destination_room() {
         r#"{"version":"2.1.0","mapUrl":"./source.tmj","areas":[],"entities":{},"entityCollections":[]}"#,
     )
     .unwrap();
+    // The destination is open when its file disappears from the storage.
+    std::fs::copy(dir.join("maps/source.wam"), dir.join("maps/destination.wam")).unwrap();
     std::fs::write(dir.join("maps/source.tmj"), r#"{"properties":[]}"#).unwrap();
     let (server, maps) = start_with(&[
         ("SECRET_KEY", "test"),
@@ -1038,11 +1038,7 @@ async fn copying_a_wam_refreshes_an_active_destination_room() {
     let (mut source, mut source_inbox) = bot(&server, "http://play.test/~/maps/source.wam", "Source", 100, 100).await;
     let (destination, mut destination_inbox) =
         bot(&server, "http://play.test/~/maps/destination.wam", "Destination", 100, 100).await;
-    destination_inbox
-        .expect(WAIT, |message| matches!(message, Incoming::Sub(Sub::ErrorMessage(_))).then_some(()))
-        .await
-        .unwrap();
-
+    std::fs::remove_file(dir.join("maps/destination.wam")).unwrap();
     let copied = reqwest::Client::new()
         .post(format!("{maps}/copy"))
         .bearer_auth("t")
