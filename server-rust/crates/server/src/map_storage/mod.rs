@@ -492,6 +492,8 @@ impl Storage {
                     }
                 }
             }
+            // Match the TypeScript depth-first directory walk. New exits default to the first room.
+            maps.sort_unstable_by(|(a, _), (b, _)| a.split('/').cmp(b.split('/')));
             maps
         })
         .await

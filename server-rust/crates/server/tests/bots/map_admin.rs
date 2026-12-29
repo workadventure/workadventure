@@ -676,6 +676,7 @@ async fn public_map_list_and_room_picker_skip_links_and_private_maps() {
     std::fs::create_dir_all(root.join("office")).unwrap();
     std::fs::write(root.join("office/main.wam"), WAM).unwrap();
     std::fs::write(root.join("office/old.tmj"), TILED_MAP).unwrap();
+    std::fs::write(root.join("office.wam"), WAM).unwrap();
     symlink("office/main.wam", root.join("alias.wam")).unwrap();
     symlink("office", root.join("duplicate")).unwrap();
     std::fs::create_dir(root.join("Private")).unwrap();
@@ -687,14 +688,14 @@ async fn public_map_list_and_room_picker_skip_links_and_private_maps() {
 
     let listing = fixture.list().await;
     let keys: Vec<_> = listing["maps"].as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["office/main.wam"]);
+    assert_eq!(keys, ["office/main.wam", "office.wam"]);
     let (mut client, mut inbox) = bot(&fixture.play, "https://play.test/~/office/main.wam", "Alice", 100, 100).await;
     let id = client.query(Query::RoomsFromSameWorldQuery(RoomsFromSameWorldQuery {})).await.unwrap();
     let Answer::RoomsFromSameWorldAnswer(answer) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
         panic!("expected local room list")
     };
-    let [entry] = answer.room_descriptions.as_slice() else { panic!("expected only the original map") };
-    assert_eq!(entry.room_url, "/~/office/main.wam");
+    let urls: Vec<_> = answer.room_descriptions.iter().map(|entry| entry.room_url.as_str()).collect();
+    assert_eq!(urls, ["/~/office/main.wam", "/~/office.wam"]);
 }
 
 #[tokio::test]
