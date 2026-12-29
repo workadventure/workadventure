@@ -23,9 +23,18 @@ impl RoomActor {
         let others_in_group =
             |room: &Room| -> Vec<UserId> { room.group_members(me).into_iter().filter(|u| *u != me).collect() };
         match act {
-            Social::FollowRequest(m) => {
-                for to in others_in_group(&self.room) {
+            Social::FollowRequest(mut m) => {
+                m.leader = me;
+                let user_ids = others_in_group(&self.room);
+                for &to in &user_ids {
                     direct(to, &self.sessions, Top::FollowRequestMessage(m));
+                }
+                if !m.force_follow {
+                    direct(
+                        me,
+                        &self.sessions,
+                        Top::FollowRequestSentMessage(pb::FollowRequestSentMessage { user_ids }),
+                    );
                 }
             }
             Social::FollowConfirmation(m) => {

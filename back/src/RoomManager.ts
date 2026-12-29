@@ -178,7 +178,7 @@ const roomManager = {
                             break;
                         }
                         case "followRequestMessage": {
-                            socketManager.handleFollowRequestMessage(room, user, message.message.followRequestMessage);
+                            socketManager.handleFollowRequestMessage(user, message.message.followRequestMessage);
                             break;
                         }
                         case "followConfirmationMessage": {

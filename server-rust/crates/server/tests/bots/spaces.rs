@@ -1507,6 +1507,11 @@ async fn following_respects_silence_and_stops_distant_audio_on_abort() {
     let original = joined(&mut a).await;
     assert_eq!(joined(&mut b).await, original);
     alice.send(M::FollowRequestMessage(pb::FollowRequestMessage { leader, force_follow: false })).await.unwrap();
+    let recipients = |m: &Incoming| match m {
+        Incoming::Top(Top::FollowRequestSentMessage(sent)) => Some(sent.user_ids.clone()),
+        _ => None,
+    };
+    assert_eq!(a.expect(WAIT, recipients).await.unwrap(), [follower]);
     b.expect(WAIT, |m| matches!(m, Incoming::Top(Top::FollowRequestMessage(r)) if r.leader == leader).then_some(()))
         .await
         .unwrap();

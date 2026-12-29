@@ -1228,13 +1228,20 @@ export class SocketManager {
         });
     }
 
-    handleFollowRequestMessage(room: GameRoom, user: User, message: FollowRequestMessage) {
-        room.sendToOthersInGroupIncludingUser(user, {
-            message: {
+    handleFollowRequestMessage(user: User, { forceFollow }: FollowRequestMessage) {
+        const recipients = user.group?.getUsers().filter((member) => member !== user) ?? [];
+        for (const recipient of recipients) {
+            recipient.write({
                 $case: "followRequestMessage",
-                followRequestMessage: message,
-            },
-        });
+                followRequestMessage: { leader: user.id, forceFollow },
+            });
+        }
+        if (!forceFollow) {
+            user.write({
+                $case: "followRequestSentMessage",
+                followRequestSentMessage: { userIds: recipients.map((member) => member.id) },
+            });
+        }
     }
 
     handleFollowConfirmationMessage(room: GameRoom, user: User, message: FollowConfirmationMessage) {

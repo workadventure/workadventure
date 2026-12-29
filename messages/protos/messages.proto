@@ -323,6 +323,11 @@ message FollowRequestMessage {
   bool forceFollow = 2;
 }
 
+// Sent only to the leader of a manual request. Group updates can still be in transit.
+message FollowRequestSentMessage {
+  repeated int32 userIds = 1;
+}
+
 message FollowConfirmationMessage {
   int32 leader = 1;
   int32 follower = 2;
@@ -1805,6 +1810,7 @@ message ServerToClientMessage {
     MeetingInvitationRequestClosedMessage meetingInvitationRequestClosedMessage = 40;
     DuplicateUserConnectedMessage duplicateUserConnectedMessage = 41;
     BackConnectionCloseReasonMessage backConnectionCloseReasonMessage = 42;
+    FollowRequestSentMessage followRequestSentMessage = 43;
   }
 }
 

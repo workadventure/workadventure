@@ -225,6 +225,29 @@ describe("GameRoom", () => {
         expect(follower.group?.getPosition()).toEqual({ x: 150, y: 100 });
     });
 
+    it("reports the manual follow recipients to the leader only", async () => {
+        const world = await createWorld();
+        const sender = createMockUserSocket();
+        const recipient = createMockUserSocket();
+        const leader = await world.join(sender.socket, createJoinRoomMessage("1", 100, 100));
+        flushPendingMessages(leader);
+        const request = { leader: leader.id, forceFollow: false };
+        socketManager.handleFollowRequestMessage(leader, request);
+        expect(sender.write.mock.calls.map((call): unknown => call[0])).toContainEqual({
+            message: { $case: "followRequestSentMessage", followRequestSentMessage: { userIds: [] } },
+        });
+        const follower = await world.join(recipient.socket, createJoinRoomMessage("2", 130, 100));
+        flushPendingMessages(follower);
+        socketManager.handleFollowRequestMessage(leader, request);
+        expect(sender.write.mock.calls.map((call): unknown => call[0])).toContainEqual({
+            message: { $case: "followRequestSentMessage", followRequestSentMessage: { userIds: [follower.id] } },
+        });
+        expect(getWrittenMessageCases(recipient)).toContain("followRequestMessage");
+        expect(getWrittenMessageCases(recipient)).not.toContain("followRequestSentMessage");
+        socketManager.handleFollowRequestMessage(leader, { ...request, forceFollow: true });
+        expect(getWrittenMessageCases(sender).filter((kind) => kind === "followRequestSentMessage")).toHaveLength(2);
+    });
+
     it("confirms the same follower once", async () => {
         const world = await createWorld();
         const socket = createMockUserSocket();

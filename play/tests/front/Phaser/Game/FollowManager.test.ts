@@ -24,6 +24,7 @@ vi.mock("../../../../src/front/Api/IframeListener", () => ({
 
 const connection = {
     followRequestMessageStream: new Subject<{ leader: number; forceFollow?: boolean }>(),
+    followRequestSentMessageStream: new Subject<{ userIds: number[] }>(),
     followConfirmationMessageStream: new Subject(),
     followAbortMessageStream: new Subject<{ leader: number; follower: number }>(),
     emitFollowRequest: vi.fn(),
@@ -54,6 +55,25 @@ describe("follow invitations", () => {
     afterEach(() => {
         groups.reset();
         manager.close();
+    });
+
+    it("uses the actual recipients when a player joins before their group update arrives", () => {
+        joinGroup();
+        manager.inviteGroup();
+        connection.followRequestSentMessageStream.next({ userIds: [2, 3, 4] });
+        groups.receive({ type: "GroupUsersUpdatedEvent", event: { groupId: 7, userIds: [1, 2, 3, 4] } }, 1);
+        connection.followAbortMessageStream.next({ leader: 1, follower: 2 });
+        connection.followAbortMessageStream.next({ leader: 1, follower: 3 });
+        expect(get(followStateStore)).toBe("active");
+        connection.followAbortMessageStream.next({ leader: 1, follower: 4 });
+        expect(get(followStateStore)).toBe("off");
+    });
+
+    it("stops waiting when nobody received the request", () => {
+        joinGroup();
+        manager.inviteGroup();
+        connection.followRequestSentMessageStream.next({ userIds: [] });
+        expect(get(followStateStore)).toBe("off");
     });
 
     it("stops waiting once the original invitees decline or leave, even if a new player joins", () => {

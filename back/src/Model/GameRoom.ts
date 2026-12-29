@@ -15,7 +15,6 @@ import type {
     MapDetailsData,
     MapJitsiData,
     MapThirdPartyData,
-    ServerToClientMessage,
     SetPlayerDetailsMessage,
     SubToPusherRoomMessage,
 } from "@workadventure/messages";
@@ -531,14 +530,6 @@ export class GameRoom implements BrothersFinder {
             if (follower.group === group) this.leaveGroup(follower);
         }
         this.createGroup([user, ...followers]);
-    }
-
-    public sendToOthersInGroupIncludingUser(user: User, message: ServerToClientMessage): void {
-        user.group?.getUsers().forEach((currentUser: User) => {
-            if (currentUser.id !== user.id) {
-                currentUser.socket.write(message);
-            }
-        });
     }
 
     /**

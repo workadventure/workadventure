@@ -32,6 +32,15 @@ export class FollowManager {
         );
 
         this.subscriptions.push(
+            this.connection.followRequestSentMessageStream.subscribe(({ userIds }) => {
+                if (get(followRoleStore) !== "leader" || get(followStateStore) !== "active") return;
+                // The server can invite a player before their batched group update reaches us.
+                this.pending = new Set(userIds);
+                this.stopIfNobodyRemains();
+            }),
+        );
+
+        this.subscriptions.push(
             this.connection.followConfirmationMessageStream.subscribe((followConfirmationMessage) => {
                 // Scripted follows can start after a manual invitation was cancelled.
                 if (get(followStateStore) === "off") this.pending.clear();
