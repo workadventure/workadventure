@@ -777,6 +777,20 @@ The space tests cover both boundaries.
 | `jitsiJwtQuery`, `joinBBBMeetingQuery` | `partiel` | `tests/bots/meetings.rs` and `core/tests/wam.rs` | Active rooms use their last loaded settings through Admin outages. When moderator rules are unreadable, Rust warns the room and withholds map-based moderator rights, including on BBB. |
 | `banIpPreviewQuery` | `partiel` | `an_admin_speaks_to_the_room_and_previews_a_ban_by_ip` and `recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifications` | A disconnected target returns `ipKnown: false`. A connected account with conflicting or unavailable addresses returns a query error so the client disables IP selection without reporting a disconnect. Preview and submission each check the current sessions. Only an exact world URL or a child path participates. An empty or unparseable world URL selects no rooms. `world_user_queries_stop_at_host_and_path_boundaries` checks sibling hostnames, ports and paths. Rust checks local rooms and all configured moderation peers, filtering replies from older backends. See the replica configuration below. Confirm world URLs with the SaaS Admin. |
 
+### Local TURN renewal
+
+Two Chromium contexts running Play at `45d84642e` entered the same proximity
+conversation through the Rust server at `2bfa1455a` and Coturn 4.18.0.
+The isolated test forced relay candidates and used a three-second renewal
+interval. Both clients selected relay candidates on both ends. Audio and
+video byte counts increased in both directions over four seconds. After one
+player walked away and returned, both clients used new TURN usernames and
+passed the same media checks again. This used the local credential provider.
+
+`IceServersManager.test.ts` covers replacing a room during its initial lookup,
+aborting an old scene and receiving a late success or failure after cleanup.
+Only the current scene can schedule another renewal.
+
 ### IP moderation across replicas
 
 Standalone servers query local rooms. A room waiting for its initial map cannot
@@ -1350,6 +1364,13 @@ and map listing checks through two loopback HTTP proxies forwarding HTTPS on
 port 8443. This test used local disk, a real map cache and stubbed authentication
 and room delivery. A separate signed-token test covered linked private files.
 
+With local Admin, `USE_DOMAIN_NAME_IN_PATH=true` and no `PUBLIC_MAP_STORAGE_URL`,
+a room matching the configured `PLAY_URL` origin uses that origin for map
+links. The HTTP response and room picker preserve the port. The storage key
+uses only the hostname and relative file path. Changing the scheme, port or
+host cannot select a tenant through this fallback. See
+`same_origin_storage_uses_only_the_configured_play_tenant`.
+
 With `USE_DOMAIN_NAME_IN_PATH`, both servers use the lowercase hostname without
 the port for storage. The TypeScript cache serializes updates to the same file
 even when callers use different ports. Before upgrading, check for old directories
@@ -1472,6 +1493,10 @@ When an authenticated tab removes a room override, each sibling checks the same
 world expiry before restoring the fallback. This includes the configured TTL cap.
 `deleting_a_room_override_never_republishes_an_expired_world_value` verifies both
 owner tabs, an observer already in the room and a later arrival.
+The TypeScript backend keeps the same absolute deadline on sibling tabs
+and on Redis reload. `PlayerVariableTabs.test.ts` exercises both directions
+of the override. `RedisPlayersVariablesRepository.test.ts` checks expiration
+after a reload and exchanged variables with the Rust server on Redis 7.
 
 If a same-map refresh cannot read Redis, unchanged persisted declarations retain their last
 known values. Recovery applies newer saved values and resets deleted fields to the map
@@ -2317,6 +2342,13 @@ An explicit empty string fails startup, as in the pusher. Rust accepts `*` or a 
 the trailing slash and default port. The TypeScript URL validator accepts paths,
 but browsers omit them from the Origin header. Rust rejects those configurations.
 See `cors_distinguishes_unset_wildcard_and_fixed_origins`.
+
+When an editor moves a locked area, Rust unlocks it if all previous occupants
+leave, even when the edit places it over new players. This decision is
+independent of join order. A player remaining on the shared boundary keeps
+the lock. Capacity uses the final headcount. See
+`a_moved_area_keeps_its_lock_only_if_an_original_occupant_stays` and
+`deleting_a_locked_area_unlocks_live_clients_and_undo_starts_without_a_stale_lock`.
 
 Both servers wait for both players to stop before opening a proximity conversation.
 A player stopping next to someone walking by no longer starts audio for either player.
