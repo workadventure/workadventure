@@ -936,11 +936,15 @@ L'admin appelle ces routes depuis `saas: admin/app/Services/PusherApiClient.php`
 
 | Route (`play/src/pusher/controllers/AdminController.ts`) | Corps | Effet | Réponse | Appelant côté admin |
 |---|---|---|---|---|
-| `POST /room/refresh` (`:53`) | `{roomId}` | gRPC `sendRefreshRoomPrompt` vers le back de la salle ; le back rappelle A2 (`incrementVersion`) et demande aux clients de rafraîchir | `"ok"` ; `roomId` non chaîne → exception (500) | `WorldController` (marqué `@deprecated`, remplacé par A27) |
+| `POST /room/refresh` | `{roomId}` | `sendRefreshRoomPrompt` refreshes the specified room through A2 | `"ok"` on acceptance, 400 for an invalid room ID, 503 for a failed relay | `WorldController` (deprecated in favor of A27) |
 | `POST /message` | `{text, type: "message" \| "capacity", targets: string[]}` | `sendAdminMessageToRoom` or `sendWorldFullWarningToRoom` once per distinct room ID per request | `"ok"` ; invalid body → 400 before dispatch | `CustomKioskController`, `GameCommandsController` |
 | `GET /rooms` | — | `getRooms` sur tous les backs, échéance 1 s | `{ "<roomUrl>": nbUsers }` | `PusherApiClient::getRooms` |
 | `POST /global/event` | `{name, data?}` | `dispatchGlobalEvent` sur tous les backs, échéance 1 s (scripts `WA.event`) | `"ok"` | `Headband` (`headband:update`, `headband:delete`) |
-| `POST /external-module/event` | `{data: {roomId, moduleId, recipientUuid, message}}` | `dispatchExternalModuleMessage` vers le back de la salle | `"ok"` ; erreur → `500 {cause}` | `GoogleApiWebhookController` |
+| `POST /external-module/event` | `{data: {roomId, moduleId, recipientUuid, message}}` | `dispatchExternalModuleMessage` targets every tab of that recipient in the room | `"ok"` on acceptance, 400 for invalid parameters, 500 for incomplete delivery, 503 on Rust timeout | `GoogleApiWebhookController` |
+
+Room IDs, module IDs and recipient UUIDs on these targeted routes must be nonempty strings.
+The pusher validates all targets before sending any command. An external event requires a
+`message` key. Its value may be an object, an array or explicit JSON `null`.
 
 `POST /chat/message` est encore appelé par `PusherApiClient::sendChatMessagePrompt` côté admin, mais la route n'existe
 plus côté pusher (404), et ses appelants côté admin ne sont plus utilisés.

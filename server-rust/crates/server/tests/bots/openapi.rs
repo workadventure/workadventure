@@ -63,7 +63,14 @@ async fn swagger_ui_and_its_local_assets_require_the_openapi_flag() {
             let schema = &post["requestBody"]["content"]["application/json"]["schema"];
             assert_eq!(schema["properties"]["targets"]["items"]["type"], "string");
             assert_eq!(schema["properties"]["type"]["enum"], serde_json::json!(["message", "capacity"]));
-            assert!(post["responses"]["400"].is_object());
+            assert_eq!(schema["properties"]["targets"]["items"]["minLength"], 1);
+            for path in ["/message", "/room/refresh", "/external-module/event"] {
+                assert!(spec["paths"][path]["post"]["responses"]["400"].is_object());
+            }
+            let event = &spec["paths"]["/external-module/event"]["post"];
+            let data = &event["requestBody"]["content"]["application/json"]["schema"]["properties"]["data"];
+            assert_eq!(data["required"], serde_json::json!(["roomId", "moduleId", "recipientUuid", "message"]));
+            assert_eq!(data["properties"]["message"]["oneOf"][0]["nullable"], true);
         }
     }
     assert_eq!(http.get(format!("{base}package.json")).send().await.unwrap().status(), 404);

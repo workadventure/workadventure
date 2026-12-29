@@ -1079,6 +1079,11 @@ servers deliver locally without creating rooms or forwarding the request.
 | `POST /room/refresh` | `sendRefreshRoomPrompt` | Reload the exact room on each replica. A rejected relay returns HTTP 503. |
 | `POST /external-module/event` | `dispatchExternalModuleMessage` | Deliver the JSON value to every matching recipient tab in the exact room. A rejected relay returns HTTP 500 with a sanitized JSON cause. |
 
+Both pushers reject empty room, recipient and module IDs with HTTP 400 before
+routing. `play/tests/pusher/AdminController.test.ts` round-trips external payloads
+through the TypeScript Protobuf codec. The Rust replica tests exercise delivery
+over WebSockets. These tests use synthetic Admin requests.
+
 A targeted HTTP timeout returns 503. Enqueued messages may already be visible.
 The relay does not retry or roll back. The global and external event tests in
 `tests/bots/admin_refresh.rs` cover absent and null values, nested JSON, other
