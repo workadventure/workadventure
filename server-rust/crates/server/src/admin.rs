@@ -439,17 +439,24 @@ mod tests {
     #[tokio::test]
     async fn recording_ended_after_space_teardown_reaches_admin() {
         for start_before_detach in [false, true] {
-            check_detached_recording(start_before_detach).await;
+            check_detached_recording(start_before_detach, StatusCode::ACCEPTED).await;
         }
     }
 
-    async fn check_detached_recording(start_before_detach: bool) {
+    #[tokio::test]
+    async fn rejected_recording_delivery_reports_once_without_session_details() {
+        check_detached_recording(false, StatusCode::BAD_REQUEST).await;
+    }
+
+    async fn check_detached_recording(start_before_detach: bool, final_status: StatusCode) {
         const SECRET: &str = "test-livekit-secret-32-bytes-long";
         const BODY: &[u8] = br#"{"event":"egress_ended","egressInfo":{"egressId":"EG_1","roomName":"space-1","status":"EGRESS_COMPLETE","startedAt":"1760000000000000000","endedAt":"1760000005000000000","fileResults":[{"filename":"recording.mp4","size":"100","duration":"5000000000"}]}}"#;
 
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(1);
         let (stops, mut stopped_ids) = tokio::sync::mpsc::unbounded_channel();
+        let (report_tx, mut reports) = tokio::sync::mpsc::unbounded_channel();
         let admin_app = axum::Router::new()
+            .route("/api/73/envelope/", post(move |body: String| async move { report_tx.send(body).unwrap() }))
             .route(
                 "/twirp/livekit.Egress/StopEgress",
                 post(move |body: axum::body::Bytes| async move {
@@ -482,10 +489,11 @@ mod tests {
                 .unwrap();
         });
 
-        let config = crate::config::Config::load(crate::config::Env::new(HashMap::from([(
-            "SECRET_KEY".to_owned(),
-            "test".to_owned(),
-        )])))
+        let dsn = format!("{}/73", admin_url.replacen("http://", "http://test@", 1));
+        let config = crate::config::Config::load(crate::config::Env::new(HashMap::from([
+            ("SECRET_KEY".to_owned(), "test".to_owned()),
+            ("SENTRY_DSN".to_owned(), dsn),
+        ])))
         .unwrap();
         let mut state = AppState::new(config);
         state.admin = Some(crate::admin_api::AdminApi::with(
@@ -584,8 +592,19 @@ mod tests {
         let (retry, ack) = tokio::time::timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
         assert_eq!(retry, event);
         assert!(drain.as_mut().now_or_never().is_none());
-        ack.send(StatusCode::ACCEPTED).unwrap();
+        ack.send(final_status).unwrap();
         tokio::time::timeout(Duration::from_secs(2), drain).await.unwrap();
+        state_after_webhook.observability.flush().await;
+        if !final_status.is_success() {
+            let report = reports.try_recv().expect("missing delivery failure");
+            let event: serde_json::Value = serde_json::from_str(report.lines().nth(2).unwrap()).unwrap();
+            assert_eq!(event["tags"]["service"], "back");
+            assert_eq!(event["tags"]["entryPoint"], "back.recording.ended");
+            for private in ["admin-token", "session-1", "recorder-uuid", "recording.mp4", "play.test"] {
+                assert!(!report.contains(private));
+            }
+        }
+        assert!(reports.try_recv().is_err());
         assert!(event_rx.try_recv().is_err());
         assert!(stopped_ids.try_recv().is_err());
         let _ = shutdown.send(());

@@ -529,7 +529,7 @@ impl AdminApi {
     }
 
     /// A23: the end of a recording, retried after 250 ms, 1 s and 4 s on a network error, 5xx, 408 or 429.
-    pub async fn recording_ended(&self, payload: Value) {
+    pub async fn recording_ended(&self, payload: Value) -> Result<(), String> {
         for delay in [0u64, 250, 1000, 4000] {
             tokio::time::sleep(Duration::from_millis(delay)).await;
             let request = self
@@ -538,15 +538,14 @@ impl AdminApi {
                 .timeout(Duration::from_secs(5))
                 .json(&payload);
             match send_for_status(request).await {
-                Ok(200..=299) => return,
+                Ok(200..=299) => return Ok(()),
                 Ok(status @ 400..=499) if status != 408 && status != 429 => {
-                    tracing::error!(status, "the admin refused a recording event");
-                    return;
+                    return Err(format!("Admin rejected the recording event with HTTP {status}"));
                 }
                 _ => {}
             }
         }
-        tracing::error!("the admin did not take a recording event");
+        Err("Recording event delivery failed after four attempts".into())
     }
 
     /// AdminAuthenticator: `GET /api/room-api/authorization?roomUrl=` with the key.
@@ -648,11 +647,11 @@ mod tests {
         let task = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
         let admin = AdminApi::with(&base, "fixture", json!({}), reqwest::Client::new());
         let event = json!({"egressId": "capture", "phase": "ended"});
-        admin.recording_ended(event.clone()).await;
+        admin.recording_ended(event.clone()).await.unwrap();
         assert_eq!(rx.try_recv().unwrap(), event);
         assert_eq!(rx.try_recv().unwrap(), event);
         let rejected = json!({"egressId": "rejected"});
-        admin.recording_ended(rejected.clone()).await;
+        assert!(admin.recording_ended(rejected.clone()).await.unwrap_err().contains("400"));
         assert_eq!(rx.try_recv().unwrap(), rejected);
         assert!(rx.try_recv().is_err());
 

@@ -352,8 +352,16 @@ pub(crate) fn recording_webhook(
     let recording = pending.remove().recording;
     if let Some(admin) = app.admin.clone().filter(|a| a.has("api/recordings/events")) {
         let event = recording_event(&recording, id, info);
+        let observability = app.observability.clone();
         app.spawn_recording_task(async move {
-            admin.recording_ended(event).await;
+            if let Err(message) = admin.recording_ended(event).await {
+                tracing::error!(%message, "recording notification failed");
+                observability.capture_back_error(crate::error::ErrorReport::new(
+                    "RecordingDeliveryError",
+                    message,
+                    "back.recording.ended",
+                ));
+            }
         });
     }
     Ok(EgressChange::Ended { failed: capture_failed(info) })
