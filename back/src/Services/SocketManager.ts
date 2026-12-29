@@ -1245,12 +1245,9 @@ export class SocketManager {
             return;
         }
 
-        // By security, we look at the group leader. If the group leader is NOT the leader in the message,
-        // everybody should stop following the group leader (to avoid having 2 group leaders)
-        if (user?.group?.leader && user?.group?.leader !== leader) {
-            user?.group?.leader?.stopLeading();
-        }
-
+        // Keep one leader per group. The switching player leaves the old leader in addFollower.
+        const previousLeader = user.group?.leader;
+        if (previousLeader && previousLeader !== leader) previousLeader.stopLeading(user);
         leader.addFollower(user);
     }
 

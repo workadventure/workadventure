@@ -144,6 +144,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
     }
 
     public addFollower(follower: User): void {
+        if (follower.following && follower.following !== this) {
+            follower.following.detachFollower(follower);
+        }
         this.followedBy.add(follower);
         follower._following = this;
 
@@ -157,6 +160,11 @@ export class User implements Movable, CustomJsonReplacerInterface {
     }
 
     public delFollower(follower: User): void {
+        if (follower.following && follower.following !== this) return;
+        follower.write(this.detachFollower(follower));
+    }
+
+    private detachFollower(follower: User) {
         this.followedBy.delete(follower);
         follower._following = undefined;
 
@@ -168,7 +176,7 @@ export class User implements Movable, CustomJsonReplacerInterface {
             },
         } as const;
         this.write(clientMessage);
-        follower.write(clientMessage);
+        return clientMessage;
     }
 
     public hasFollowers(): boolean {
@@ -210,9 +218,9 @@ export class User implements Movable, CustomJsonReplacerInterface {
         return this._following;
     }
 
-    public stopLeading(): void {
+    public stopLeading(switchingFollower?: User): void {
         for (const follower of this.followedBy) {
-            this.delFollower(follower);
+            if (follower !== switchingFollower) this.delFollower(follower);
         }
     }
 

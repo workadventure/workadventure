@@ -167,6 +167,23 @@ describe("GameRoom", () => {
         }
     });
 
+    it.each([120, 800])("ignores a late cancellation from the previous leader at x=%i", async (x) => {
+        const world = await createWorld();
+        const first = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", x, 100));
+        const second = await world.join(createMockUserSocket().socket, createJoinRoomMessage("2", 100, 100));
+        const client = createMockUserSocket();
+        const follower = await world.join(client.socket, createJoinRoomMessage("3", 110, 100));
+        flushPendingMessages(follower);
+        first.addFollower(follower);
+        socketManager.handleFollowConfirmationMessage(world, follower, { leader: second.id, follower: follower.id });
+        expect(first.hasFollowers()).toBe(false);
+        socketManager.handleFollowAbortMessage(world, follower, { leader: first.id, follower: follower.id });
+        first.stopLeading();
+        expect(follower.following).toBe(second);
+        expect(second.hasFollowers()).toBe(true);
+        expect(getWrittenMessageCases(client)).not.toContain("followAbortMessage");
+    });
+
     it("cancels a follow request once per confirmed and pending player", async () => {
         const world = await createWorld();
         const leader = await world.join(createMockUserSocket().socket, createJoinRoomMessage("1", 100, 100));
