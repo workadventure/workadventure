@@ -1977,9 +1977,14 @@ async fn deleting_an_area_keeps_attachments_referenced_by_a_copy_or_a_failed_sav
         std::fs::create_dir_all(dir.join("private/files")).unwrap();
         let path = dir.join("private/files/agenda-p.pdf");
         std::fs::write(&path, b"agenda").unwrap();
+        std::fs::create_dir_all(dir.join("assets/sounds")).unwrap();
+        let sound = dir.join("assets/sounds/bell-original.ogg");
+        std::fs::write(&sound, b"bell").unwrap();
+        let audio = json!({"type":"playAudio","id":"original","audioName":"bell.ogg",
+            "audioLink":"http://maps.test/assets/sounds/bell-original.ogg"});
         let property = json!({"type":"openFile","id":"p","name":"agenda.pdf","link":"http://maps.test/private/files/agenda-p.pdf"});
         let mut doc = json!({"version":"2.1.0","mapUrl":"./t.tmj","entities":{},"entityCollections":[],
-            "areas":[{"id":"desk","name":"Desk","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":[property]}]});
+            "areas":[{"id":"desk","name":"Desk","x":0,"y":0,"width":32,"height":32,"visible":true,"properties":[property, audio]}]});
         let source = dir.join("source.wam");
         std::fs::write(&source, doc.to_string()).unwrap();
         if fail_save {
@@ -1988,7 +1993,8 @@ async fn deleting_an_area_keeps_attachments_referenced_by_a_copy_or_a_failed_sav
             doc["areas"] = json!([]);
             let mut property = property;
             property["id"] = json!("copy");
-            doc["entities"] = json!({"chair":{"x":32,"y":32,"prefabRef":{"id":"chair","collectionName":"office"},"properties":[property]}});
+            let relative = json!({"type":"playAudio","id":"other","audioLink":"assets/sounds/bell-original.ogg"});
+            doc["entities"] = json!({"chair":{"x":32,"y":32,"prefabRef":{"id":"chair","collectionName":"office"},"properties":[property, relative]}});
             std::fs::write(dir.join("copy.wam"), doc.to_string()).unwrap();
         }
         let (server, _, state) = start_state(&[
@@ -2014,6 +2020,7 @@ async fn deleting_an_area_keeps_attachments_referenced_by_a_copy_or_a_failed_sav
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
         assert_eq!(saved["areas"].as_array().unwrap().len(), usize::from(fail_save));
         assert_eq!(std::fs::read(path).unwrap(), b"agenda");
+        assert_eq!(std::fs::read(sound).unwrap(), b"bell");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

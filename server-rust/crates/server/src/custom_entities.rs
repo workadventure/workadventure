@@ -27,10 +27,11 @@ fn extension_in(name: &str, allowed: &[&str]) -> bool {
 
 /// Where a link points to, as a decoded path.
 pub fn link_path(link: &str) -> String {
-    let rest = link.split_once("://").map_or(link, |(_, r)| r);
-    let path = rest.find('/').map_or("", |i| &rest[i..]);
-    let path = path.split(['?', '#']).next().unwrap_or(path);
-    percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned()
+    // Resolve relative WAM links at the storage root, like AttachmentReferences.ts.
+    static ROOT: std::sync::LazyLock<reqwest::Url> =
+        std::sync::LazyLock::new(|| reqwest::Url::parse("https://maps.invalid/").unwrap());
+    let Ok(url) = ROOT.join(link) else { return String::new() };
+    percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy().into_owned()
 }
 
 /// A copied property initially points to the source upload. Rewrite its link only after the copy succeeds.
@@ -199,6 +200,9 @@ mod tests {
     #[test]
     fn links_become_storage_paths() {
         assert_eq!(link_path("http://maps.test:8880/private/files/a%20b-1.pdf?x=1"), "/private/files/a b-1.pdf");
+        assert_eq!(link_path("assets/sounds/bell.ogg?src=https://example.org/"), "/assets/sounds/bell.ogg");
+        assert_eq!(link_path("../private/files/a%2Bb.pdf#page=1"), "/private/files/a+b.pdf");
+        assert_eq!(link_path("//maps.test/prefix/../assets/sounds/a.ogg"), "/assets/sounds/a.ogg");
         assert_eq!(basename("dir/img.PNG"), "img.PNG");
         assert!(extension_in("img.PNG", &["png"]));
         assert!(!extension_in("img.exe", &["png"]));
