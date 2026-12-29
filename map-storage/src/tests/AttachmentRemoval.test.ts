@@ -148,3 +148,16 @@ it("releases unused files although another map links to a page with an encoded s
     disk.set("copy.wam", JSON.stringify(map([area("copies", 0, [page])])));
     await placeAndRemove("entity", []);
 });
+
+// The check runs without a pause, so the whole service waits for it. The default test timeout is the limit here.
+it("checks many removed files against many links without stalling", async () => {
+    const ids = Array.from({ length: 20_000 }, (_, i) => String(i));
+    const links = ids.map((id) => playing(`/assets/sounds/bell-${id}.mp3`));
+    disk.set("copy.wam", JSON.stringify(map([area("copies", 0, links)])));
+    disk.set("assets/sounds/bell-0.mp3", "original");
+    await placeAndRemove(
+        "entity",
+        ids.map((id) => sound(id, "bell.mp3")),
+    );
+    expect(disk.has("assets/sounds/bell-0.mp3")).toBe(true);
+});

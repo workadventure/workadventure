@@ -392,3 +392,27 @@ async fn a_file_stays_while_another_map_links_to_it() {
     let lost: Vec<_> = cases.iter().map(|(file, _)| *file).filter(|file| desk.stored(file).is_none()).collect();
     assert_eq!(lost, Vec::<&str>::new());
 }
+
+/// The cleanup after a save holds the storage lock, so its cost must not grow with removed files times links.
+#[tokio::test]
+async fn removing_many_files_does_not_hold_up_the_next_edits() {
+    let mut desk = Desk::open().await;
+    let kept = "assets/sounds/bell-0.mp3";
+    std::fs::write(desk.root.path().join(kept), "original").unwrap();
+    let sounds = |link: fn(usize) -> String| -> Vec<Value> {
+        (0..20_000)
+            .map(|i| json!({"id":i.to_string(),"type":"playAudio","audioName":"bell.mp3","audioLink":link(i)}))
+            .collect()
+    };
+    let mut linked = sounds(|i| format!("http://maps.test/assets/sounds/bell-{i}.mp3"));
+    for property in &mut linked {
+        property["audioName"] = "".into();
+    }
+    let map = json!({"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],"entities":{},
+        "areas":[area("jukebox", 0, linked.into())]});
+    std::fs::write(desk.root.path().join("jukebox.wam"), map.to_string()).unwrap();
+    desk.place("alias", &sounds(|_| String::new())).await.unwrap();
+    desk.delete("alias").await.unwrap();
+    desk.settle().await;
+    assert_eq!(desk.stored(kept).as_deref(), Some("original"));
+}
