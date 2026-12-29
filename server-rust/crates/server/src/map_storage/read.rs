@@ -2,15 +2,15 @@ use std::io::SeekFrom;
 use std::time::Duration;
 
 use aws_sdk_s3::operation::get_object::GetObjectOutput;
-use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
-use axum::body::Body;
+use aws_sdk_s3::primitives::{ByteStream, DateTime, DateTimeFormat};
+use axum::body::{Body, Bytes};
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::stream;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::Instant;
 
 use super::files::{WAM_VERSION_HASH, decode};
 use crate::http::{http_date, if_range_matches};
@@ -187,11 +187,45 @@ fn object_headers(
     h
 }
 
+/// The chunks of an object, as the client asks for them. A client that asks for none during `wait` loses the
+/// download, so that it cannot keep the permit by leaving its connection open.
+fn client_paced(
+    body: ByteStream,
+    permit: impl Send + 'static,
+    wait: Duration,
+) -> impl futures_util::Stream<Item = std::io::Result<Bytes>> {
+    // Empty while a chunk is on its way from S3, and once the download is over.
+    let idle = std::sync::Arc::new(parking_lot::Mutex::new(Some((Instant::now(), body, permit))));
+    let watched = std::sync::Arc::downgrade(&idle);
+    tokio::spawn(async move {
+        let mut check = Instant::now() + wait;
+        loop {
+            tokio::time::sleep_until(check).await;
+            let Some(idle) = watched.upgrade() else { return };
+            let mut idle = idle.lock();
+            check = idle.as_ref().map_or_else(Instant::now, |(since, ..)| *since) + wait;
+            if check <= Instant::now() {
+                idle.take();
+                return;
+            }
+        }
+    });
+    stream::try_unfold(idle, move |idle| async move {
+        let taken = idle.lock().take();
+        let Some((_, mut body, permit)) = taken else {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the client stopped reading"));
+        };
+        let Some(bytes) = super::objects::next_chunk(&mut body, wait).await? else { return Ok(None) };
+        *idle.lock() = Some((Instant::now(), body, permit));
+        Ok(Some((bytes, idle)))
+    })
+}
+
 fn object_response(
     path: &str,
     headers: &HeaderMap,
     object: GetObjectOutput,
-    permit: OwnedSemaphorePermit,
+    permit: impl Send + 'static,
     wait: Duration,
 ) -> Response {
     let mut response = Response::new(Body::empty());
@@ -209,11 +243,7 @@ fn object_response(
         h.insert(header::CONTENT_RANGE, range);
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
-    let chunks = stream::try_unfold((object.body, permit), move |(mut body, permit)| async move {
-        let chunk = super::objects::next_chunk(&mut body, wait).await?;
-        Ok::<_, std::io::Error>(chunk.map(|bytes| (bytes, (body, permit))))
-    });
-    *response.body_mut() = Body::from_stream(chunks);
+    *response.body_mut() = Body::from_stream(client_paced(object.body, permit, wait));
     response
 }
 
@@ -323,7 +353,7 @@ async fn serve_object(
         raw
     };
     if let Some(range) = range {
-        match objects.fetch(path, Some(range), tags.as_deref()).await {
+        match objects.download(path, Some(range), tags.as_deref()).await {
             Ok((object, permit)) => {
                 let response = object_response(path, headers, object, permit, objects.request_timeout);
                 if response.status() != StatusCode::PARTIAL_CONTENT
@@ -345,7 +375,7 @@ async fn serve_object(
             Err(status) => return Err(status),
         }
     }
-    let (object, permit) = objects.fetch(path, None, tags.as_deref()).await?;
+    let (object, permit) = objects.download(path, None, tags.as_deref()).await?;
     Ok(object_response(path, headers, object, permit, objects.request_timeout))
 }
 
@@ -661,7 +691,10 @@ mod tests {
         server.abort();
     }
 
-    async fn bucket_with_a_large_file(parallel_requests: &str, request_timeout: &str) -> super::super::objects::Objects {
+    async fn bucket_with_a_large_file(
+        parallel_requests: &str,
+        request_timeout: &str,
+    ) -> super::super::objects::Objects {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let mock = axum::Router::new()
