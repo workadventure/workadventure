@@ -1,6 +1,7 @@
 //! The writer and all recipients share storage. Only the writer mutates files and runs hooks.
 use super::*;
 use crate::map_storage::{self, MapChange};
+use tokio::sync::{mpsc, oneshot};
 use wa_proto::replica::map_invalidation::Change;
 use wa_proto::replica::map_replica_client::MapReplicaClient;
 use wa_proto::replica::map_replica_server::{MapReplica, MapReplicaServer};
@@ -9,11 +10,33 @@ use wa_proto::replica::{FileKeys, MapInvalidation};
 pub(super) struct Receiver {
     app: AppState,
     token: MetadataValue<Ascii>,
+    updates: mpsc::Sender<Update>,
+}
+
+struct Update {
+    change: MapChange,
+    applied: oneshot::Sender<()>,
+    _write: map_storage::WriteGuard,
+}
+
+impl Receiver {
+    fn new(app: AppState, token: MetadataValue<Ascii>) -> Self {
+        // Once admitted, apply notices in order even if the peer stops waiting.
+        let (updates, mut queue) = mpsc::channel::<Update>(16);
+        let state = app.clone();
+        tokio::spawn(async move {
+            while let Some(update) = queue.recv().await {
+                map_storage::receive_map_change(&state, update.change).await;
+                let _ = update.applied.send(());
+            }
+        });
+        Self { app, token, updates }
+    }
 }
 
 pub(super) fn service(app: AppState, token: MetadataValue<Ascii>) -> MapReplicaServer<Receiver> {
     let limit = app.config.grpc_max_message_size;
-    MapReplicaServer::new(Receiver { app, token }).max_decoding_message_size(limit)
+    MapReplicaServer::new(Receiver::new(app, token)).max_decoding_message_size(limit)
 }
 
 fn valid(key: &str, domains: bool) -> bool {
@@ -51,9 +74,14 @@ impl MapReplica for Receiver {
             message.change.ok_or_else(|| Status::invalid_argument("Missing map change"))?,
             message.domain_paths,
         )?;
-        tokio::time::timeout(DEADLINE, map_storage::receive_map_change(&self.app, change))
+        let (applied, reply) = oneshot::channel();
+        self.updates
+            .try_send(Update { change, applied, _write: self.app.storage.track_write() })
+            .map_err(|_| Status::unavailable("Map invalidation queue unavailable"))?;
+        tokio::time::timeout(DEADLINE, reply)
             .await
-            .map_err(|_| Status::deadline_exceeded("Map invalidation timed out"))?;
+            .map_err(|_| Status::deadline_exceeded("Map invalidation timed out"))?
+            .map_err(|_| Status::unavailable("Map invalidation worker stopped"))?;
         Ok(Response::new(()))
     }
 }
@@ -192,7 +220,7 @@ mod tests {
         let revision = claim.revision();
         claim.commit();
         std::fs::write(root.path().join(key), b"replacement").unwrap();
-        let receiver = Receiver { app: app.clone(), token: credential("maps".into()).unwrap() };
+        let receiver = Receiver::new(app.clone(), credential("maps".into()).unwrap());
         let request = |token: &str, domain_paths| {
             authenticated(
                 MapInvalidation { domain_paths, change: Some(Change::ReplacedPrefix(key.into())) },

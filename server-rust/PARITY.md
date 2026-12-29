@@ -966,10 +966,15 @@ the author. Each editor can have one notification in flight and one queued.
 Further saves share the queued notification, so peer latency does not block
 the next save. A rejected save triggers no peer notification.
 
-Peer notifications share a one-second deadline. A failure logs a warning and
-can leave a cache stale. Route live editor sessions for a physical map to one
-writer. The relay has no durable queue, and S3 operations spanning multiple
-keys are not atomic.
+The sender waits up to one second for peer notifications. A receiver can
+queue 16 notices behind the one being processed. Accepted notices run in
+order even after a caller times out. Before disconnecting users for a peer
+deletion, the receiver checks each active map in storage. A recreated map
+gets a refresh instead. If the check fails, the receiver also requests a
+refresh. A full queue rejects further notices. Delivery failures log a
+warning and may leave a cache stale. Route live editor sessions for a
+physical map to one writer. The queue is in memory and S3 operations
+spanning multiple keys are not atomic.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 

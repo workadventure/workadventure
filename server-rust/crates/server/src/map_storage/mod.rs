@@ -734,7 +734,53 @@ pub(crate) async fn receive_map_change(state: &AppState, mut change: MapChange) 
             }
         }
     }
-    notify_local(state, &change).await;
+    if matches!(change, MapChange::Deleted(_) | MapChange::DeletedFiles(_)) {
+        reconcile_peer_deletion(state, &change).await;
+    } else {
+        notify_local(state, &change).await;
+    }
+}
+
+/// Another writer may have recreated a map while this notice waited for storage.
+/// Only disconnect players when storage confirms that their file is gone.
+async fn reconcile_peer_deletion(state: &AppState, change: &MapChange) {
+    use futures_util::{StreamExt, stream};
+    use std::collections::HashSet;
+
+    let storage = &state.storage;
+    let paths: HashSet<_> = storage
+        .maps
+        .iter()
+        .filter(|slot| Arc::strong_count(slot.value()) > 1 && change.concerns(&slot.key().path))
+        .map(|slot| slot.key().path.clone())
+        .collect();
+    let mut checks = stream::iter(paths)
+        .map(|path| async move {
+            let missing = match &storage.objects {
+                Some(objects) => matches!(objects.head(&path).await, Err(StatusCode::NOT_FOUND)),
+                None => match storage.path(&path) {
+                    Some(file) => matches!(tokio::fs::try_exists(file).await, Ok(false)),
+                    None => false,
+                },
+            };
+            (path, missing)
+        })
+        .buffer_unordered(8);
+    let mut deleted = HashSet::new();
+    let mut replaced = HashSet::new();
+    while let Some((path, missing)) = checks.next().await {
+        if missing {
+            deleted.insert(path);
+        } else {
+            replaced.insert(path);
+        }
+    }
+    if !deleted.is_empty() {
+        notify_local(state, &MapChange::DeletedFiles(Arc::new(deleted))).await;
+    }
+    if !replaced.is_empty() {
+        notify_local(state, &MapChange::PublishedFiles(Arc::new(replaced))).await;
+    }
 }
 
 /// MapListService sends one update per cache regeneration, or a map path for a WAM PUT/PATCH.

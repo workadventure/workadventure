@@ -76,6 +76,7 @@ async fn shared_bucket_rejects_stale_maps_and_preserves_concurrent_entity_upload
     objects.relocate_keys(&paths, false, &versions).await.unwrap();
     assert!(!objects.exists(key).await);
     assert_eq!(objects.get("maps/moved.wam").await.unwrap(), b"updated");
+    check_delayed_prefix_deletion(config, key, "maps/moved.wam").await;
 
     let attachment = "private/files/report-p.pdf";
     a.create_attachment(attachment, "initial").await.unwrap();
@@ -114,4 +115,26 @@ async fn shared_bucket_rejects_stale_maps_and_preserves_concurrent_entity_upload
         objects.delete(&path).await.unwrap();
     }
     objects.client.delete_bucket().bucket(bucket).send().await.unwrap();
+}
+
+async fn check_delayed_prefix_deletion(config: Config, missing: &str, present: &str) {
+    use crate::map_storage::{MapChange, MapRef, receive_map_change};
+    use crate::room_actor::RoomCmd;
+
+    let app = crate::AppState::new(config);
+    let slots = [missing, present].map(|path| {
+        app.storage.map_slot(&MapRef { path: path.into(), room_url: format!("http://play.test/~/{path}") })
+    });
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let _room = app.rooms.get_or_spawn("listener", || tx);
+    receive_map_change(&app, MapChange::Deleted("maps/".into())).await;
+    let RoomCmd::MapFiles(MapChange::DeletedFiles(deleted)) = rx.try_recv().unwrap() else {
+        panic!("expected a deletion for the missing key");
+    };
+    let RoomCmd::MapFiles(MapChange::PublishedFiles(reloaded)) = rx.try_recv().unwrap() else {
+        panic!("expected a refresh for the replacement");
+    };
+    assert_eq!(deleted.as_ref(), &[missing.to_owned()].into_iter().collect());
+    assert_eq!(reloaded.as_ref(), &[present.to_owned()].into_iter().collect());
+    drop(slots);
 }

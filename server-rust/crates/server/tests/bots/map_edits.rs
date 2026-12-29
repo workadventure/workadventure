@@ -3542,6 +3542,38 @@ async fn replica_zip_refreshes_only_replaced_files_even_without_a_local_room() {
 }
 
 #[tokio::test]
+async fn accepted_replica_updates_outlive_the_rpc_and_recheck_delayed_deletions() {
+    let dir = tempfile::tempdir().unwrap();
+    let wam = wa_core::wam::Wam::fresh("./t.tmj", b"{}").to_json();
+    let file = dir.path().join("room.wam");
+    std::fs::write(&file, &wam).unwrap();
+    std::fs::write(dir.path().join("t.tmj"), TILED_MAP).unwrap();
+    let SharedMaps { server, maps, peer, .. } = shared_maps(dir.path()).await;
+    let (_bot, mut inbox) = bot(&server, "http://play.test/~/room.wam", "Alice", 100, 100).await;
+    let url = format!("{maps}/room.wam");
+    let http = reqwest::Client::new();
+    let refresh = |msg: &Incoming| matches!(msg, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(());
+    let deleted = |msg: &Incoming| matches!(msg, Incoming::Top(Top::DeleteMapMessage(_))).then_some(());
+    let held = peer.storage.hold_writes().await;
+    let patch = serde_json::json!([{"op":"add","path":"/metadata","value":{"name":"Edited"}}]);
+    let response = http.patch(&url).bearer_auth("t").json(&patch).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    drop(held);
+    inbox.expect(WAIT, refresh).await.unwrap();
+    inbox.clear();
+
+    let held = peer.storage.hold_writes().await;
+    assert_eq!(http.delete(&url).bearer_auth("t").send().await.unwrap().status(), 204);
+    assert!(!file.exists());
+    std::fs::write(&file, &wam).unwrap();
+    drop(held);
+    inbox.expect(WAIT, refresh).await.unwrap();
+    assert!(inbox.seen().iter().find_map(deleted).is_none());
+    assert_eq!(http.delete(&url).bearer_auth("t").send().await.unwrap().status(), 204);
+    inbox.expect(WAIT, deleted).await.unwrap();
+}
+
+#[tokio::test]
 async fn replica_put_patch_and_delete_follow_the_physical_wam_key() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
