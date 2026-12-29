@@ -113,6 +113,29 @@ function createWorld(roomUrl = ROOM_URL): Promise<GameRoom> {
 }
 
 describe("GameRoom", () => {
+    it("charges invitation quota only when another tab is present in the room", async () => {
+        const room = await createWorld();
+        const socket = createMockUserSocket();
+        const sender = await room.join(socket.socket, createJoinRoomMessage("alice", 100, 100));
+        flushPendingMessages(sender);
+        const invite = (receiverUserUuid: string) =>
+            socketManager.handleMeetingInvitationRequestMessage(room, sender, { receiverUserUuid });
+        for (let i = 0; i < 4; i++) {
+            invite("alice");
+            invite("bob");
+        }
+        const target = createMockUserSocket();
+        const bob = await room.join(target.socket, createJoinRoomMessage("bob", 500, 100));
+        flushPendingMessages(bob);
+        for (let i = 0; i < 3; i++) invite("bob");
+        expect(getWrittenMessageCases(socket)).not.toContain("meetingInvitationRequestTooHighMessage");
+        expect(
+            getWrittenMessageCases(target).filter((kind) => kind === "meetingInvitationRequestReceivedMessage"),
+        ).toHaveLength(3);
+        invite("bob");
+        expect(getWrittenMessageCases(socket)).toContain("meetingInvitationRequestTooHighMessage");
+    });
+
     it("closes an invitation on both remote tabs only when its sending tab leaves", async () => {
         const room = await createWorld();
         const sender = await room.join(

@@ -60,6 +60,11 @@ impl RoomActor {
                 Fanout::new(&mut self.sessions).each_all(&wire::sub(pb::sub_message::Message::ItemEventMessage(event)));
             }
             Social::InvitationRequest(m) => {
+                let mut recipients = self.room.ids_of(&m.receiver_user_uuid);
+                recipients.retain(|&id| id != me);
+                if recipients.is_empty() {
+                    return;
+                }
                 let admin = session.info.tags.iter().any(|t| t == "admin");
                 if !admin
                     && !self.invitations.try_send(SystemClock.now_ms(), &session.info.user_uuid, &m.receiver_user_uuid)
@@ -71,7 +76,7 @@ impl RoomActor {
                 }
                 let sender_name = self.room.user(me).map(|u| u.profile.name.clone()).unwrap_or_default();
                 let invitation_id = uuid::Uuid::new_v4().to_string();
-                for to in self.room.ids_of(&m.receiver_user_uuid).into_iter().filter(|u| *u != me) {
+                for to in recipients {
                     let received = pb::MeetingInvitationRequestReceivedMessage {
                         sender_user_uuid: session.info.user_uuid.clone(),
                         sender_play_uri: self.url.clone(),

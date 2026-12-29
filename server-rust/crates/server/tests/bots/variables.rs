@@ -1389,13 +1389,21 @@ async fn invitation_quota_is_shared_by_tabs_and_resets_on_acceptance() {
     let token = |id: &str| create("test", Claims { identifier: id.into(), ..Default::default() });
     let (mut first, _inbox) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "a", "1").await;
     let (mut second, mut replies) = bot_with_ids(&server, room, "Alice", 50, 50, token("alice"), "b", "2").await;
-    let (mut bob, mut invites) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
     let request = || {
         M::MeetingInvitationRequestMessage(pb::MeetingInvitationRequestMessage {
             receiver_user_uuid: "bob".into(),
             receiver_user_id: None,
         })
     };
+    // A stale contact list can outlive a room departure. Wait for the room to process
+    // the requests before Bob joins, using the next item event as a barrier.
+    for _ in 0..4 {
+        second.send(request()).await.unwrap();
+    }
+    second.send(item_event(1, "true", "{}")).await.unwrap();
+    replies.expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::ItemEventMessage(_))).then_some(())).await.unwrap();
+    assert!(!replies.seen().iter().any(|m| matches!(m, Incoming::Top(Top::MeetingInvitationRequestTooHighMessage(_)))));
+    let (mut bob, mut invites) = bot_with_ids(&server, room, "Bob", 100, 50, token("bob"), "c", "3").await;
     let received =
         |m: &Incoming| matches!(m, Incoming::Top(Top::MeetingInvitationRequestReceivedMessage(_))).then_some(());
     for _ in 0..3 {

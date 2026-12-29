@@ -1354,6 +1354,9 @@ export class SocketManager {
         message: MeetingInvitationRequestMessage,
     ): void {
         const invitees = room.getUsersByUuid(message.receiverUserUuid);
+        if (invitees.size === 0 || (invitees.size === 1 && invitees.has(sender))) {
+            return;
+        }
         const invitationId = room.meetingInvitations.create(sender, message.receiverUserUuid, invitees);
         if (!invitationId) {
             sender.write({
