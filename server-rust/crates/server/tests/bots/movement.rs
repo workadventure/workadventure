@@ -4,6 +4,44 @@ use std::time::Duration;
 use wa_bot::{Incoming, Sub, Top};
 use wa_proto::messages as pb;
 
+#[tokio::test]
+async fn short_idle_timeouts_keep_stationary_players_who_answer_websocket_pings() {
+    let (server, _) =
+        start_with(&[("SECRET_KEY", "test"), ("SOCKET_IDLE_TIMER", "1"), ("CLIENT_DISCONNECTION_RETENTION_MS", "0")])
+            .await;
+    let room = "http://play.test/_/global/maps.test/idle.json";
+    let (active, mut inbox) = bot(&server, room, "Idle", 100, 100).await;
+    // Keep the transport open without polling the stream, so no automatic pong is sent.
+    let (silent, _unread) = wa_bot::Bot::connect(wa_bot::Options {
+        server: server.clone(),
+        room_url: room.into(),
+        name: "Silent".into(),
+        x: 300,
+        y: 100,
+        viewport: SCREEN,
+        availability: 1,
+        token: None,
+        tab_id: None,
+        connection_id: None,
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    inbox
+        .expect(WAIT, |m| {
+            matches!(m, Incoming::Sub(Sub::UserLeftMessage(u)) if u.user_id == silent.user_id).then_some(())
+        })
+        .await
+        .unwrap();
+    let (_late, mut observer) = bot(&server, room, "Late", 400, 100).await;
+    observer
+        .expect(WAIT, |m| {
+            matches!(m, Incoming::Sub(Sub::UserJoinedMessage(u)) if u.user_id == active.user_id).then_some(())
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn denied_move_keeps_the_last_forwarded_position_and_applies_its_viewport() {
     let server = start_with(&[("SECRET_KEY", "test")]).await.0;

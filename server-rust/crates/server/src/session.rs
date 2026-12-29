@@ -45,8 +45,15 @@ struct WriterTiming {
 }
 
 impl WriterTiming {
-    const PRODUCTION: Self =
-        Self { send_timeout: SEND_TIMEOUT, ws_ping_every: WS_PING_EVERY, app_ping_every: APP_PING_EVERY };
+    fn for_idle_timer(idle_timer: Duration) -> Self {
+        // Allow the peer time to answer before the reader expires. Zero disables expiry only.
+        let ws_ping_every = if idle_timer.is_zero() {
+            WS_PING_EVERY
+        } else {
+            (idle_timer / 2).clamp(Duration::from_nanos(1), WS_PING_EVERY)
+        };
+        Self { send_timeout: SEND_TIMEOUT, ws_ping_every, app_ping_every: APP_PING_EVERY }
+    }
 }
 
 pub type WsSink = Box<dyn futures_util::Sink<Message, Error = std::io::Error> + Send + Unpin>;
@@ -169,7 +176,7 @@ impl Session {
             resume_limits,
             resume_budget: budgets.resume.clone(),
         });
-        tokio::spawn(writer(session.clone(), sink, writer_rx, WriterTiming::PRODUCTION));
+        tokio::spawn(writer(session.clone(), sink, writer_rx, WriterTiming::for_idle_timer(idle_timer)));
         tokio::spawn(reader(session.clone(), stream, 0));
         SessionParts { session, inbox: inbox_rx, ended: ended_rx }
     }
@@ -959,6 +966,15 @@ mod tests {
             let frame = pb::FrontToPusherWebSocketMessage { nonce, message: Some(Default::default()) };
             Ok(Message::Binary(frame.encode_to_vec().into()))
         }))
+    }
+
+    #[test]
+    fn transport_keepalive_adapts_without_changing_application_pings() {
+        for (seconds, expected) in [(0, 25), (20, 10), (50, 25), (120, 25)] {
+            let timing = WriterTiming::for_idle_timer(Duration::from_secs(seconds));
+            assert_eq!(timing.ws_ping_every, Duration::from_secs(expected));
+            assert_eq!(timing.app_ping_every, APP_PING_EVERY);
+        }
     }
 
     #[tokio::test]
