@@ -1023,24 +1023,28 @@ export class SocketManager {
         room.removeRoomListener(call);
     }
 
-    async addVariableListener(call: VariableSocket) {
+    private async subscribeToRoom(
+        call: VariableSocket | EventSocket,
+        subscribe: (room: GameRoom) => () => void,
+    ): Promise<() => void> {
         const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addVariableListener, could not find room with id '" + call.request.room + "'");
+        if (this.resolvedRooms.get(room.roomUrl) !== room) {
+            throw new Error("Room was removed during subscription");
         }
-
-        room.addVariableListener(call);
+        const remove = subscribe(room);
+        const destruction = room.destroyRoomStream.subscribe(() => call.end());
+        return () => {
+            destruction.unsubscribe();
+            remove();
+            if (this.resolvedRooms.get(room.roomUrl) === room) this.cleanupRoomIfEmpty(room);
+        };
     }
 
-    async removeVariableListener(call: VariableSocket) {
-        const room = await this.roomsPromises.get(call.request.room);
-        if (!room) {
-            throw new Error("In removeVariableListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.removeVariableListener(call);
-
-        this.cleanupRoomIfEmpty(room);
+    addVariableListener(call: VariableSocket): Promise<() => void> {
+        return this.subscribeToRoom(call, (room) => {
+            room.addVariableListener(call);
+            return () => room.removeVariableListener(call);
+        });
     }
 
     public async handleJoinAdminRoom(admin: Admin, roomId: string): Promise<GameRoom> {
@@ -1626,24 +1630,11 @@ export class SocketManager {
         room.dispatchEvent(name, value, "RoomApi", targetUserIds);
     }
 
-    async addEventListener(call: EventSocket) {
-        const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addEventListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.addEventListener(call);
-    }
-
-    async removeEventListener(call: EventSocket) {
-        const room = await this.roomsPromises.get(call.request.room);
-        if (!room) {
-            throw new Error("In removeEventListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.removeEventListener(call);
-
-        this.cleanupRoomIfEmpty(room);
+    addEventListener(call: EventSocket): Promise<() => void> {
+        return this.subscribeToRoom(call, (room) => {
+            room.addEventListener(call);
+            return () => room.removeEventListener(call);
+        });
     }
 
     dispatchGlobalEvent(name: string, value: unknown) {

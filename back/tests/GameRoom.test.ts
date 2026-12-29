@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { EventEmitter } from "events";
+import { setImmediate } from "node:timers/promises";
 import { RoomManagerService } from "@workadventure/messages/src/ts-proto-generated/services";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -17,7 +19,7 @@ import { GameRoom } from "../src/Model/GameRoom";
 import { Point } from "../src/Model/Websocket/MessageUserPosition";
 import { Group } from "../src/Model/Group";
 import type { User, UserSocket } from "../src/Model/User";
-import type { RoomSocket, VariableSocket } from "../src/RoomManager";
+import { roomManager, type EventSocket, type RoomSocket, type VariableSocket } from "../src/RoomManager";
 import * as repositories from "../src/Services/PlayersRepository/PlayersVariablesRepository";
 import { SocketManager, socketManager } from "../src/Services/SocketManager";
 import type { EmoteCallback, ZonePosition } from "../src/Model/Zone";
@@ -798,6 +800,77 @@ describe("GameRoom", () => {
         flushPendingMessages(secondUser);
 
         expect(getWrittenMessageCases(secondSocket)).toContain("duplicateUserConnectedMessage");
+    });
+
+    describe.each(["listenVariable", "listenEvent"] as const)("%s subscriptions", (method) => {
+        function subscribe(room: string) {
+            const stream = Object.assign(new EventEmitter(), {
+                request: { room, name: "score" },
+                cancelled: false,
+                end: vi.fn(),
+            });
+            roomManager[method](stream as unknown as VariableSocket & EventSocket);
+            return stream;
+        }
+
+        it("ends the deleted room's stream without releasing its replacement", async () => {
+            const room = ROOM_URL + "?deleted=" + method;
+            try {
+                const stream = subscribe(room);
+                await socketManager.getWorlds().get(room);
+                await setImmediate();
+                socketManager.forceRemoveRoom(room);
+                expect(stream.end).toHaveBeenCalledOnce();
+                const replacement = await socketManager.getOrCreateRoom(room);
+                stream.emit("close");
+                await setImmediate();
+                expect(await socketManager.getWorlds().get(room)).toBe(replacement);
+            } finally {
+                socketManager.forceRemoveRoom(room);
+            }
+        });
+
+        it("rejects subscriptions if the room disappears during creation", async () => {
+            const room = ROOM_URL + "?invalidated=" + method;
+            const stream = subscribe(room);
+            const onError = vi.fn();
+            stream.once("error", onError);
+            const pending = socketManager.getWorlds().get(room);
+            socketManager.forceRemoveRoom(room);
+            const original = await pending;
+            await setImmediate();
+            expect(original?.isEmpty()).toBe(true);
+            expect(onError).toHaveBeenCalledOnce();
+        });
+
+        it.each(["loading", "active"])(
+            "cleans up exactly once after cancellation during the %s phase",
+            async (phase) => {
+                const room = ROOM_URL + "?subscription=" + method + phase;
+                const cleanup = vi.spyOn(socketManager, "cleanupRoomIfEmpty");
+                try {
+                    const stream = subscribe(room);
+                    const pending = socketManager.getWorlds().get(room);
+                    expect(pending).toBeDefined();
+                    if (phase === "active") {
+                        await pending;
+                        await setImmediate();
+                        expect((await pending)?.isEmpty()).toBe(false);
+                    }
+                    stream.cancelled = true;
+                    stream.emit("cancelled");
+                    stream.emit("close");
+                    const original = await pending;
+                    await setImmediate();
+                    expect(original?.isEmpty()).toBe(true);
+                    expect(socketManager.getWorlds().has(room)).toBe(false);
+                    expect(cleanup).toHaveBeenCalledOnce();
+                } finally {
+                    cleanup.mockRestore();
+                    socketManager.forceRemoveRoom(room);
+                }
+            },
+        );
     });
 
     describe("variable listeners", () => {

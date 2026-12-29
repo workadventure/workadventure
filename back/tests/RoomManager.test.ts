@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { EventEmitter } from "events";
 import { asError } from "catch-unknown";
 import { describe, expect, it, vi } from "vitest";
@@ -10,6 +11,8 @@ const { socketManagerMock } = vi.hoisted(() => ({
         handleConnectToRoom: vi.fn(),
         handleJoinRoom: vi.fn(),
         handleVariableEvent: vi.fn(),
+        addVariableListener: vi.fn(),
+        addEventListener: vi.fn(),
         readVariable: vi.fn(),
         saveVariable: vi.fn(),
         leaveRoom: vi.fn(),
@@ -25,6 +28,29 @@ vi.mock("../src/Services/MapStorageClient", () => ({
 }));
 
 import { roomManager } from "../src/RoomManager";
+
+describe.each([
+    { method: "listenVariable", register: socketManagerMock.addVariableListener },
+    { method: "listenEvent", register: socketManagerMock.addEventListener },
+] as const)("RoomManager.$method", ({ method, register }) => {
+    function start() {
+        const stream = Object.assign(new EventEmitter(), { cancelled: false, end: vi.fn() });
+        const call = stream as unknown as Parameters<typeof roomManager.listenVariable>[0] &
+            Parameters<typeof roomManager.listenEvent>[0];
+        roomManager[method](call);
+        return stream;
+    }
+
+    it("reports a failed registration as an RPC error", async () => {
+        register.mockRejectedValueOnce(new Error("room load failed"));
+        const stream = start();
+        const onError = vi.fn();
+        stream.once("error", onError);
+        await setImmediate();
+        expect(onError).toHaveBeenCalledWith(expect.objectContaining({ details: "Could not subscribe to room" }));
+        expect(stream.end).not.toHaveBeenCalled();
+    });
+});
 
 describe("RoomManager variables", () => {
     it.each([

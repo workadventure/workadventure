@@ -24,6 +24,7 @@ import type {
 } from "@workadventure/messages";
 import type { RoomManagerServer } from "@workadventure/messages/src/ts-proto-generated/services";
 
+import { status } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerDuplexStream, ServerUnaryCall, ServerWritableStream } from "@grpc/grpc-js";
 import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
@@ -83,6 +84,21 @@ async function roomsUsingWam(wamUrl: string): Promise<GameRoom[]> {
     if (!key) return [];
     const rooms = await Promise.all(socketManager.getWorlds().values());
     return rooms.filter((room) => room.wamUrl && wamFileKey(room.wamUrl) === key);
+}
+
+function manageRoomSubscription(call: VariableSocket | EventSocket, registration: Promise<() => void>): void {
+    registration
+        .then((release) => {
+            // A cancellation can arrive while the room is loading, before the listener exists.
+            if (call.cancelled || call.destroyed) release();
+            else call.once("close", release);
+        })
+        .catch((error: unknown) => {
+            Sentry.captureException(error);
+            if (!call.cancelled && !call.destroyed) {
+                call.emit("error", { code: status.INTERNAL, details: "Could not subscribe to room" });
+            }
+        });
 }
 
 const roomManager = {
@@ -671,30 +687,7 @@ const roomManager = {
             });
     },
     listenVariable(call) {
-        socketManager.addVariableListener(call).catch((e) => {
-            call.end();
-        });
-
-        call.on("cancelled", () => {
-            socketManager.removeVariableListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            call.end();
-        });
-
-        call.on("close", () => {
-            socketManager.removeVariableListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-        }).on("error", (e) => {
-            socketManager.removeVariableListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            call.end(e);
-        });
+        manageRoomSubscription(call, socketManager.addVariableListener(call));
     },
     saveVariable(call, callback) {
         socketManager
@@ -776,32 +769,7 @@ const roomManager = {
     },
     /** Listen to events dispatched in the room */
     listenEvent(call) {
-        socketManager.addEventListener(call).catch((e) => {
-            call.end();
-        });
-
-        call.on("cancelled", () => {
-            socketManager.removeEventListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            call.end();
-        });
-
-        call.on("close", () => {
-            socketManager.removeEventListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-        }).on("error", (e) => {
-            socketManager.removeEventListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            console.error(e);
-            Sentry.captureException(e);
-            call.end();
-        });
+        manageRoomSubscription(call, socketManager.addEventListener(call));
     },
     dispatchGlobalEvent(call, callback) {
         try {
