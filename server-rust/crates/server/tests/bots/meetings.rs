@@ -4,6 +4,46 @@ use wa_proto::messages::{self as pb, answer_message::Answer, query_message::Quer
 use wa_server::room_actor::{MeetingProvider, RoomCmd};
 
 #[tokio::test]
+async fn bbb_distinguishes_sessions_with_the_same_local_id_in_different_rooms() {
+    async fn participant(client: &mut wa_bot::Bot, inbox: &mut wa_bot::Inbox) -> String {
+        let id = client
+            .query(Query::JoinBbbMeetingQuery(pb::JoinBbbMeetingQuery {
+                meeting_id: "shared".into(),
+                local_meeting_id: "board".into(),
+                meeting_name: "Board".into(),
+            }))
+            .await
+            .unwrap();
+        let Answer::JoinBbbMeetingAnswer(reply) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+            panic!("expected BBB join URL")
+        };
+        reqwest::Url::parse(&reply.client_url)
+            .unwrap()
+            .query_pairs()
+            .find(|(key, _)| key == "userID")
+            .unwrap()
+            .1
+            .into_owned()
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let api = axum::Router::new()
+        .route("/api/create", axum::routing::get(|| async { "<response><returncode>SUCCESS</returncode></response>" }));
+    let service = tokio::spawn(async move { axum::serve(listener, api).await });
+    let (server, _, _state) =
+        start_state(&[("SECRET_KEY", "test"), ("BBB_URL", &base), ("BBB_SECRET", "example")]).await;
+    let (mut alice, mut a) = bot(&server, "http://play.test/_/global/127.0.0.1/a.json", "Alice", 100, 100).await;
+    let (mut bob, mut b) = bot(&server, "http://play.test/_/global/127.0.0.1/b.json", "Bob", 100, 100).await;
+    assert_eq!(alice.user_id, bob.user_id);
+    let first = participant(&mut alice, &mut a).await;
+    assert!(!first.is_empty());
+    assert_eq!(first, participant(&mut alice, &mut a).await);
+    assert_ne!(first, participant(&mut bob, &mut b).await);
+    service.abort();
+}
+
+#[tokio::test]
 async fn meeting_queries_return_correlated_answers_without_granting_roles_on_unreadable_maps() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

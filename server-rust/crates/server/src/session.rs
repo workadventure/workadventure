@@ -110,6 +110,7 @@ pub struct Session {
     pub info: SessionInfo,
     pub outbox: Outbox,
     user_id: OnceLock<UserId>,
+    bbb_participant_id: OnceLock<uuid::Uuid>,
     /// When the room said the user joined (ms), for the connection's analytics session.
     joined_at: OnceLock<u64>,
     pub(crate) joined: tokio::sync::Notify,
@@ -156,6 +157,7 @@ impl Session {
             info,
             outbox: Outbox::new(Limits::default(), budgets.outboxes.clone(), timing),
             user_id: OnceLock::new(),
+            bbb_participant_id: OnceLock::new(),
             joined_at: OnceLock::new(),
             joined: Default::default(),
             last_client_nonce: AtomicU32::new(0),
@@ -174,6 +176,12 @@ impl Session {
 
     pub fn user_id(&self) -> Option<UserId> {
         self.user_id.get().copied()
+    }
+
+    /// One BBB meeting can span rooms with overlapping local user IDs.
+    /// Keep the same opaque participant ID when the socket resumes.
+    pub(crate) fn bbb_participant_id(&self) -> &uuid::Uuid {
+        self.bbb_participant_id.get_or_init(uuid::Uuid::new_v4)
     }
 
     /// Publish the room snapshot before the logic task can answer the next client frame.
@@ -594,6 +602,7 @@ mod tests {
             info: SessionInfo::default(),
             outbox: Outbox::new(Limits::default(), outboxes, BatchTiming::DEFAULT),
             user_id: OnceLock::new(),
+            bbb_participant_id: OnceLock::new(),
             joined_at: OnceLock::new(),
             joined: Default::default(),
             last_client_nonce: AtomicU32::new(0),
@@ -674,6 +683,7 @@ mod tests {
             info: SessionInfo::default(),
             outbox: Outbox::new(Limits::default(), outboxes, batch_timing),
             user_id: OnceLock::new(),
+            bbb_participant_id: OnceLock::new(),
             joined_at: OnceLock::new(),
             joined: Default::default(),
             last_client_nonce: AtomicU32::new(0),

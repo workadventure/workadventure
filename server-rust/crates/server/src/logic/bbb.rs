@@ -74,7 +74,7 @@ pub(super) async fn join(
     app: &AppState,
     settings: &Settings<'_>,
     query: &JoinBbbMeetingQuery,
-    user: i32,
+    participant_id: &str,
     name: &str,
     room: &str,
     moderator: bool,
@@ -109,7 +109,7 @@ pub(super) async fn join(
         settings,
         "join",
         &[
-            ("userID", &user.to_string()),
+            ("userID", participant_id),
             ("joinViaHtml5", "true"),
             ("fullName", name),
             ("meetingID", &query.meeting_id),
@@ -170,7 +170,7 @@ mod tests {
             [(false, "a33dd74c61ce10e4d734316423b8785a954ab7f8"), (true, "17dcd0bcd93a8de2d1736f36fc6ae34ee65cdbec")]
         {
             let answer =
-                join(&app, &settings, &query, 7, "Ana + Lee!", "https://room.invalid/a+b", moderator).await.unwrap();
+                join(&app, &settings, &query, "7", "Ana + Lee!", "https://room.invalid/a+b", moderator).await.unwrap();
             assert_eq!(answer.meeting_id, "abc");
             assert!(
                 answer
@@ -180,7 +180,7 @@ mod tests {
             assert!(answer.client_url.ends_with(&format!("&checksum={checksum}")));
         }
         query.meeting_name = "rejected".into();
-        let result = join(&app, &settings, &query, 7, "Ana", "https://room.invalid/a+b", false).await;
+        let result = join(&app, &settings, &query, "7", "Ana", "https://room.invalid/a+b", false).await;
         assert!(matches!(result, Err("Unable to create BigBlueButton meeting")));
         server.abort();
     }

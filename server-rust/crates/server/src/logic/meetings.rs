@@ -152,7 +152,9 @@ pub(super) async fn answer(
                 })?;
             let admin =
                 moderator(app, &room, info, &details, &q.local_meeting_id, MeetingProvider::BigBlueButton).await;
-            bbb::join(app, &settings, &q, user, name, &info.room_id, admin).await.map(Answer::JoinBbbMeetingAnswer)
+            bbb::join(app, &settings, &q, &session.bbb_participant_id().to_string(), name, &info.room_id, admin)
+                .await
+                .map(Answer::JoinBbbMeetingAnswer)
         }
         _ => Err("Unknown meeting query"),
     }
