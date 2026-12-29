@@ -9,11 +9,12 @@ export function isFrameable(headers: Record<string, unknown>, ownOrigin: string)
     const frameAncestors = header(headers, "content-security-policy")
         .split(";")
         .map((directive) => directive.trim().toLowerCase())
-        .find((directive) => directive.startsWith("frame-ancestors"));
+        .find((directive) => /^frame-ancestors(?:\s|$)/.test(directive));
 
     if (frameAncestors !== undefined) {
         const sources = frameAncestors.split(/\s+/).slice(1);
-        return sources.some((source) => source === "*" || source === "https:" || matchesOrigin(source, ownOrigin));
+        const origin = URL.parse(ownOrigin);
+        return sources.some((source) => matchesOrigin(source, origin));
     }
 
     const xFrameOptions = header(headers, "x-frame-options").toLowerCase();
@@ -25,14 +26,21 @@ function header(headers: Record<string, unknown>, name: string): string {
     return typeof value === "string" ? value : "";
 }
 
-// ponytail: exact host or "*.example.com" wildcard only, no scheme/port matching; extend if a site ever needs it.
-function matchesOrigin(source: string, ownOrigin: string): boolean {
-    let ownHost: string;
-    try {
-        ownHost = new URL(ownOrigin).hostname.toLowerCase();
-    } catch {
-        return false;
-    }
-    const sourceHost = source.replace(/^[a-z]+:\/\//, "");
-    return sourceHost === ownHost || (sourceHost.startsWith("*.") && ownHost.endsWith(sourceHost.slice(1)));
+function matchesOrigin(source: string, origin: URL | null): boolean {
+    if (source === "*") return true;
+    // Relative FRONT_URL deployments do not expose the browser origin here.
+    if (!origin) return source === "https:";
+    const https = origin.protocol === "https:";
+    const matchesScheme = (scheme: string) => scheme === origin.protocol || (scheme === "http:" && https);
+    if (source.endsWith(":")) return matchesScheme(source);
+
+    const match = /^(?:(https?):\/\/)?([^:/]+)(?::(\d+|\*))?\/?$/.exec(source);
+    if (!match) return false;
+    const [, scheme, host, port] = match;
+    if (scheme && !matchesScheme(scheme + ":")) return false;
+    if (port === undefined && origin.port) return false;
+    if (port && port !== "*" && Number(port) !== Number(origin.port || (https ? 443 : 80))) return false;
+    return (
+        host === "*" || host === origin.hostname || (host.startsWith("*.") && origin.hostname.endsWith(host.slice(1)))
+    );
 }

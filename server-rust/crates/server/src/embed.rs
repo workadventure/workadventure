@@ -27,18 +27,42 @@ fn whitelisted(url: &reqwest::Url, whitelist: &str) -> bool {
 fn frameable(headers: &HeaderMap, own_origin: &str) -> bool {
     let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let csp = get("content-security-policy");
-    if let Some(ancestors) =
-        csp.split(';').map(|d| d.trim().to_ascii_lowercase()).find(|d| d.starts_with("frame-ancestors"))
+    if let Some(ancestors) = csp
+        .split(';')
+        .map(|d| d.trim().to_ascii_lowercase())
+        .find(|d| d.split_whitespace().next() == Some("frame-ancestors"))
     {
         let origin = reqwest::Url::parse(own_origin).ok();
-        let own = origin.as_ref().and_then(reqwest::Url::host_str).unwrap_or_default();
-        return ancestors.split_whitespace().skip(1).any(|source| {
-            let host = source.split_once("://").map_or(source, |(_, h)| h);
-            source == "*" || source == "https:" || host == own || (host.starts_with("*.") && own.ends_with(&host[1..]))
-        });
+        return ancestors.split_whitespace().skip(1).any(|source| matches_origin(source, origin.as_ref()));
     }
     let xfo = get("x-frame-options").to_ascii_lowercase();
     xfo != "deny" && xfo != "sameorigin"
+}
+
+fn matches_origin(source: &str, origin: Option<&reqwest::Url>) -> bool {
+    if source == "*" {
+        return true;
+    }
+    // Relative FRONT_URL deployments do not expose the browser origin here.
+    let Some(origin) = origin else { return source == "https:" };
+    let matches_scheme = |scheme: &str| scheme == origin.scheme() || (scheme == "http" && origin.scheme() == "https");
+    if let Some(scheme) = source.strip_suffix(':') {
+        return matches_scheme(scheme);
+    }
+    let authority = match source.split_once("://") {
+        Some((scheme, authority)) if matches_scheme(scheme) => authority,
+        Some(_) => return false,
+        None => source,
+    };
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let host = match authority.rsplit_once(':') {
+        Some((host, "*")) => host,
+        Some((host, port)) if port.parse::<u16>().is_ok_and(|p| Some(p) == origin.port_or_known_default()) => host,
+        None if origin.port().is_none() => authority,
+        _ => return false,
+    };
+    let Some(own) = origin.host_str() else { return false };
+    host == "*" || host == own || (host.starts_with("*.") && own.ends_with(&host[1..]))
 }
 
 /// Resolves names to their public addresses only.
@@ -121,6 +145,26 @@ pub async fn check(url: String, whitelist: &str, own_origin: &str) -> pb::Embedd
 mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
+
+    #[test]
+    fn frame_ancestors_checks_the_front_scheme_and_port() {
+        for (source, origin, allowed) in [
+            ("https://play.test:8443", "https://play.test:8443", true),
+            ("https://play.test:8444", "https://play.test:8443", false),
+            ("https://play.test", "https://play.test:8443", false),
+            ("https://play.test:443", "https://play.test", true),
+            ("https://*.test:8443", "https://play.test:8443", true),
+            ("https://play.test:*", "https://play.test:8443", true),
+            ("https://play.test", "http://play.test", false),
+            ("http://play.test", "https://play.test", true),
+            ("https:", "http://play.test", false),
+            ("play.test:8443", "https://play.test:8443", true),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-security-policy", format!("frame-ancestors {source}").parse().unwrap());
+            assert_eq!(frameable(&headers, origin), allowed, "{source} against {origin}");
+        }
+    }
 
     #[test]
     fn whitelist_and_frame_headers() {
