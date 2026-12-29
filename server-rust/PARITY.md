@@ -1173,6 +1173,11 @@ Explicit JSON null, false and the empty string remain values. Inside objects,
 undefined fields disappear, while arrays keep their positions as null.
 `grpc_saves_distinguish_empty_values_from_explicit_null` checks reads and notifications
 against the same request bytes decoded by ts-proto 2.11.8.
+On the TypeScript backend, `RoomManager.test.ts` checks the storage round trip for
+deletion, null and the empty string. `GameRoom.test.ts` checks that a listener receives
+one deletion and the next update. It also checks that a reordered object keeps its
+original stored JSON while a reordered array triggers an update, alongside Rust's
+`reading_and_saving_a_structured_variable_does_not_echo_an_update`.
 
 Public events reach WebSocket clients after `RoomConnectedMessage`, including while
 they load the map. Targeted events require a joined player ID. The WebSocket regression
@@ -1597,6 +1602,8 @@ See `stale_map_reload_does_not_flush_retries_before_refresh_completes`.
 A logged-in player joins only after both configured player hashes have loaded. An unreadable room
 override could otherwise reveal a public world value. Both scopes use the same expiry cutoff after
 the reads. Cleanup removes an expired field only if its encoded value still matches the snapshot.
+`back/tests/PlayerVariables.test.ts` advances the clock between hash reads to verify
+that a value expiring during login cannot reach the initial player snapshot.
 `PLAYER_VARIABLES_MAX_TTL` accepts fractional seconds at millisecond precision for both scopes.
 A negative or omitted limit leaves the requested TTL unchanged. The Redis test
 `fractional_ttl_caps_both_scopes_on_a_fresh_login` verifies expiry across logins.
