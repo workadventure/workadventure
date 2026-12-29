@@ -1333,7 +1333,6 @@ export class GameScene extends DirtyScene {
         this.inviteManager?.close();
         this.spaceScriptingBridgeService?.destroy();
         this.enterLeaveScriptingService?.destroy();
-        iceServersManager.finalize();
         if (this.localVolumeStoreUnsubscriber) {
             this.localVolumeStoreUnsubscriber();
             this.localVolumeStoreUnsubscriber = undefined;

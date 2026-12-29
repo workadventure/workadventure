@@ -12,28 +12,14 @@ class IceServersManager {
     private pendingRenewal: Promise<IceServer[]> | undefined;
     private renewalTimer: ReturnType<typeof setTimeout> | undefined;
     private retryCount = 0;
-    private roomConnection: RoomConnection | undefined;
+    private session: { connection: RoomConnection; signal?: AbortSignal } | undefined;
+    private readonly onAbort = () => this.finalize();
 
     init(roomConnection: RoomConnection, signal?: AbortSignal, iceServersConfig?: IceServer[]) {
-        if (this.renewalTimer) {
-            clearTimeout(this.renewalTimer);
-            this.renewalTimer = undefined;
-        }
-
-        this.roomConnection = roomConnection;
-
-        if (signal) {
-            signal.addEventListener(
-                "abort",
-                () => {
-                    if (this.renewalTimer) {
-                        clearTimeout(this.renewalTimer);
-                        this.renewalTimer = undefined;
-                    }
-                },
-                { once: true },
-            );
-        }
+        if (signal?.aborted) return;
+        this.finalize();
+        this.session = { connection: roomConnection, signal };
+        signal?.addEventListener("abort", this.onAbort, { once: true });
 
         if (iceServersConfig) {
             const cleanedConfig = this.cleanIceServersConfig(iceServersConfig);
@@ -56,7 +42,8 @@ class IceServersManager {
         }
         this.iceServersConfigPromise = undefined;
         this.pendingRenewal = undefined;
-        this.roomConnection = undefined;
+        this.session?.signal?.removeEventListener("abort", this.onAbort);
+        this.session = undefined;
         this.retryCount = 0;
     }
 
@@ -75,16 +62,16 @@ class IceServersManager {
             return this.pendingRenewal;
         }
 
-        const roomConnection = this.roomConnection;
-        if (!roomConnection) {
-            throw new Error("TurnCredentialsManager not initialized with a RoomConnection");
+        const session = this.session;
+        if (!session) {
+            throw new Error("IceServersManager not initialized with a RoomConnection");
         }
 
         this.pendingRenewal = (async () => {
             try {
-                const answer = await roomConnection.queryIceServers();
+                const answer = await session.connection.queryIceServers();
                 const config = this.cleanIceServersConfig(answer.iceServers);
-                if (this.roomConnection !== roomConnection) {
+                if (this.session !== session) {
                     // finalize() or a new init() happened meanwhile: don't touch the cache or the timer.
                     return config;
                 }
@@ -94,15 +81,14 @@ class IceServersManager {
                 this.scheduleRenewal(TURN_CREDENTIALS_RENEWAL_TIME);
                 return config;
             } catch (e) {
-                console.error("Error while renewing TURN credentials:", e);
-                Sentry.captureException(e);
+                if (this.session !== session) throw e;
                 const delay =
                     CREDENTIALS_RETRY_BACKOFF[Math.min(this.retryCount, CREDENTIALS_RETRY_BACKOFF.length - 1)];
                 this.retryCount++;
                 this.scheduleRenewal(delay);
                 throw e;
             } finally {
-                this.pendingRenewal = undefined;
+                if (this.session === session) this.pendingRenewal = undefined;
             }
         })();
 

@@ -17,6 +17,47 @@ describe("IceServersManager", () => {
         vi.restoreAllMocks();
     });
 
+    it("starts a fresh lookup when another room opens during the initial request", async () => {
+        vi.useFakeTimers();
+        let finish!: (result: ReturnType<typeof iceServersAnswer>) => void;
+        const first = new Promise<ReturnType<typeof iceServersAnswer>>((resolve) => {
+            finish = resolve;
+        });
+        const queryIceServers = vi.fn().mockReturnValueOnce(first).mockResolvedValue(iceServersAnswer("current"));
+        const room = { queryIceServers } as never;
+        iceServersManager.init(room);
+        iceServersManager.init(room);
+        finish(iceServersAnswer("stale"));
+        expect((await iceServersManager.getIceServersConfig())[0].username).toBe("current");
+        expect(queryIceServers).toHaveBeenCalledTimes(2);
+        expect((await iceServersManager.getIceServersConfig())[0].username).toBe("current");
+    });
+
+    it("does not let the old scene abort renewal for the new room", async () => {
+        vi.useFakeTimers();
+        const previous = new AbortController();
+        const queryIceServers = vi.fn().mockResolvedValue(iceServersAnswer("renewed"));
+        iceServersManager.init({ queryIceServers } as never, previous.signal, []);
+        iceServersManager.init({ queryIceServers } as never, undefined, []);
+        previous.abort();
+        await vi.advanceTimersByTimeAsync(RENEWAL_TIME);
+        expect(queryIceServers).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([true, false])("does not restart renewal after abort (success = %s)", async (success) => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const controller = new AbortController();
+        const queryIceServers = success
+            ? vi.fn().mockResolvedValue(iceServersAnswer("expired"))
+            : vi.fn().mockRejectedValue(new Error("disconnected"));
+        iceServersManager.init({ queryIceServers } as never, controller.signal);
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(queryIceServers).toHaveBeenCalledTimes(1);
+        await expect(iceServersManager.getIceServersConfig()).rejects.toThrow("not initialized");
+    });
+
     it("queries fresh credentials at each renewal instead of serving the cached set", async () => {
         vi.useFakeTimers();
         const queryIceServers = vi
