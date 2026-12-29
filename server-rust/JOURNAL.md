@@ -1419,6 +1419,36 @@ The Helm checks cover the NGINX regex and rewrite rules for both server
 modes. The live controller run covered Traefik and Rust. It did not exercise
 a public load balancer, an NGINX controller or storage across multiple nodes.
 
+### Idle Room API streams through ingress-nginx
+
+Ran ingress-nginx v1.13.9 with NGINX 1.27.1, kube-apiserver v1.32.3,
+etcd and the Rust server at `cf7deea41` on an isolated Linux network.
+Helm rendered the single-domain TLS Ingress and Service resources.
+The fixture registered the server addresses through EndpointSlices.
+This covered controller reconciliation and proxy traffic on one host.
+
+With the original chart, native and `/room-api` event subscriptions both
+failed with gRPC status 13 after 60 quiet seconds. The controller logged
+upstream read timeouts. The [ingress-nginx timeout annotations](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/#custom-timeouts)
+map the proxy read interval to [grpc_read_timeout](https://nginx.org/en/docs/http/ngx_http_grpc_module.html#grpc_read_timeout).
+After both Ingress updates, NGINX generated a 3,600 second interval.
+Each new subscription received one matching event after 68 idle seconds.
+A subscription opened between reloads still timed out on the old native
+route. Existing clients may need to reconnect after rollout.
+
+With a WebSocket participant in the room, the repository's JavaScript
+Room API client read a declared variable, subscribed to variable and event
+updates and waited 68 seconds. It then saved a new value and broadcast an
+event. Both subscriptions delivered the expected payloads and a second
+read returned the saved value.
+
+Both gRPC routes accepted authenticated calls and rejected missing
+credentials with status 16. Anonymous login and the WebSocket upgrade
+returned a room connection message. Public, API and map pings returned
+200. PUT and GET kept distinct files at `/map-storage/room.wam` and
+`/map-storage/map-storage/room.wam`. Requests to `/room-api-other`,
+`/roomApiXRoomApi/broadcastEvent` and `/map-storage-old/ping` returned 404.
+
 ### Shared attachment cleanup and cross-host PATCH
 
 The delayed-save regression first deleted another writer's replacement.

@@ -147,6 +147,14 @@ hostname on port 443. Native gRPC requests keep their method path, such as
 `/roomApi.RoomApi/listenVariable`. The separate `/room-api` route supports
 clients that add this prefix. Both routes require the same API key.
 
+With ingress-nginx, Room API event and variable subscriptions can be idle
+for up to one hour between upstream reads. To change this interval, set
+`nginx.ingress.kubernetes.io/proxy-read-timeout` to a quoted number of
+seconds in `ingress.annotationsPath` for single-domain deployments or
+`ingress.annotationsRoot` for multi-domain deployments. Those shared
+annotation maps also affect other routes. Clients should resubscribe
+after a timeout or disconnection.
+
 NGINX uses the chart's default rewrite annotations. For Traefik, enable
 the Kubernetes Ingress and CRD providers and install the `traefik.io`
 Middleware CRD before deploying these values.

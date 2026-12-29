@@ -25,7 +25,10 @@ metadata:
   labels:
     {{- include "workadventure.labels" $ | nindent 4 }}
   annotations:
-    {{- merge (dict "nginx.ingress.kubernetes.io/backend-protocol" "GRPC") ($route.annotations | default dict) | toYaml | nindent 4 }}
+    {{- /* Event and variable streams can stay quiet between updates. Honor operator timeouts. */ -}}
+    {{- $protocol := dict "nginx.ingress.kubernetes.io/backend-protocol" "GRPC" -}}
+    {{- $defaults := dict "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600" -}}
+    {{- merge $protocol ($route.annotations | default dict) $defaults | toYaml | nindent 4 }}
 spec:
   {{- with $class }}
   ingressClassName: {{ . | quote }}

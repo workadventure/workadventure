@@ -12,10 +12,13 @@ CHART = Path(__file__).resolve().parents[2] / "contrib/helm"
 PREFIX = "probe-workadventure-"
 
 
-def render(*, stderr=None, **options):
+def render(*, stderr=None, string_values=(), **options):
     values = {"mapstorage.secretEnv.AUTHENTICATION_PASSWORD": "fixture", **options}
     flags = ",".join(f"{key}={str(value).lower() if isinstance(value, bool) else value}" for key, value in values.items())
-    output = check_output(["helm", "template", "probe", str(CHART), "--set", flags], stderr=stderr)
+    command = ["helm", "template", "probe", str(CHART), "--set", flags]
+    for value in string_values:
+        command.extend(["--set-string", value])
+    output = check_output(command, stderr=stderr)
     return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(output) if d}
 
 
@@ -110,6 +113,7 @@ def check_front(single_domain):
 def check_room_ingress():
     name = PREFIX + "room-api"
     protocol = "nginx.ingress.kubernetes.io/backend-protocol"
+    read_timeout = "nginx.ingress.kubernetes.io/proxy-read-timeout"
     for single, enabled, rust in product((True, False), repeat=3):
         docs = render(**{
             "domainName": "example.test",
@@ -132,6 +136,7 @@ def check_room_ingress():
             direct = docs["Ingress", native]
             annotations = direct["metadata"]["annotations"]
             assert annotations[protocol] == "GRPC"
+            assert annotations[read_timeout] == "3600"
             assert "nginx.ingress.kubernetes.io/rewrite-target" not in annotations
             (rule,) = direct["spec"]["rules"]
             assert rule["host"] == "example.test"
@@ -144,11 +149,13 @@ def check_room_ingress():
                 continue
             assert name not in str(doc["spec"])
             assert protocol not in doc["metadata"].get("annotations", {})
+            assert read_timeout not in doc["metadata"].get("annotations", {})
         if not enabled:
             continue
         ingress = docs["Ingress", name]
         annotations = ingress["metadata"]["annotations"]
         assert annotations[protocol] == "GRPC"
+        assert annotations[read_timeout] == "3600"
         spec = ingress["spec"]
         assert spec["ingressClassName"] == ("common" if single else "play")
         (rule,) = spec["rules"]
@@ -167,6 +174,14 @@ def check_room_ingress():
     for single in (True, False):
         docs = render(**{"singleDomain": single, "ingress.enabled": False, "play.ingress.enabled": False})
         assert ("Ingress", name) not in docs
+        group = "annotationsPath" if single else "annotationsRoot"
+        escaped = read_timeout.replace(".", r"\.")
+        docs = render(
+            string_values=[f"ingress.{group}.{escaped}=750"],
+            **{"singleDomain": single, "ingress.enabled": True},
+        )
+        for route in ([name, name + "-native"] if single else [name]):
+            assert docs["Ingress", route]["metadata"]["annotations"][read_timeout] == "750"
     print("Room API ingress isolation and method paths passed", flush=True)
 
 
