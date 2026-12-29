@@ -1072,6 +1072,27 @@ async fn the_meeting_room_tag_moderates_the_meeting() {
 }
 
 #[tokio::test]
+async fn malformed_matrix_properties_are_rejected_before_calling_synapse() {
+    use reqwest::Method;
+    let (server, _) = start_with(&[("SECRET_KEY", "test"), ("MAP_STORAGE_API_TOKEN", "ms")]).await;
+    let client = reqwest::Client::new();
+    let invalid = serde_json::json!({"id":"p","type":"matrixRoomPropertyData","shouldOpenAutomatically":true,
+        "displayName":"Lobby","serverData":{"matrixRoomId":null}});
+    for method in [Method::POST, Method::PATCH, Method::DELETE] {
+        let response = client
+            .request(method.clone(), format!("{server}/roomArea"))
+            .header("authorization", "ms")
+            .json(&invalid)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        let expected = if method == Method::POST { "Invalid Request Body" } else { "Invalid request body" };
+        assert_eq!(response.text().await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
 async fn unprovisioned_area_changes_need_authentication_but_no_matrix_connection() {
     let (server, _) = start_with(&[("SECRET_KEY", "test"), ("MAP_STORAGE_API_TOKEN", "ms")]).await;
     let http = reqwest::Client::new();

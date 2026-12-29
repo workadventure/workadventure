@@ -265,6 +265,27 @@ pub fn check(p: &Value, entity: bool, what: &str) -> Result<(), String> {
     check_fields(p, what, fields)
 }
 
+/// The Matrix resource hook returns only the fields declared by the editor.
+/// Reuse the WAM schema for both validation and projection, including serverData.
+pub fn matrix_room_property(input: &Value) -> Option<Value> {
+    let kind = "matrixRoomPropertyData";
+    if input["type"] != kind {
+        return None;
+    }
+    check(input, false, "roomArea").ok()?;
+    let mut property = serde_json::json!({"type": kind, "id": input["id"]});
+    for &(name, field, _) in PROPERTY_BASE.iter().chain(fields(kind, false)?) {
+        let Some(value) = input.get(name) else { continue };
+        property[name] = match field {
+            Object(keys) => Value::Object(
+                keys.iter().filter_map(|&(k, _, _)| value.get(k).map(|v| (k.to_owned(), v.clone()))).collect(),
+            ),
+            _ => value.clone(),
+        };
+    }
+    Some(property)
+}
+
 fn check_fields(p: &Value, what: &str, fields: Fields) -> Result<(), String> {
     if !p.is_object() {
         return Err(format!("{what} must be an object"));

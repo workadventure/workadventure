@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
 use serde_json::{Value, json};
+use wa_core::wam_properties::matrix_room_property;
 
 use crate::config::Config;
 
@@ -378,40 +379,6 @@ impl Matrix {
     }
 }
 
-/// The area's chat room property of the map editor (MatrixRoomPropertyData), the keys zod knows.
-fn room_property(body: &Value) -> Option<Value> {
-    let o = body.as_object()?;
-    let text = |k: &str| o.get(k).and_then(Value::as_str);
-    if o.get("type")?.as_str()? != "matrixRoomPropertyData" || !o.get("shouldOpenAutomatically")?.is_boolean() {
-        return None;
-    }
-    let (id, name) = (text("id")?, text("displayName")?);
-    let mut out = json!({"id": id, "type": "matrixRoomPropertyData", "shouldOpenAutomatically": o["shouldOpenAutomatically"],
-        "displayName": name});
-    for k in ["buttonLabel", "resourceUrl"] {
-        match o.get(k) {
-            None => {}
-            Some(Value::String(v)) => out[k] = v.clone().into(),
-            Some(_) => return None,
-        }
-    }
-    match o.get("hideButtonLabel") {
-        None => {}
-        Some(Value::Bool(b)) => out["hideButtonLabel"] = (*b).into(),
-        Some(_) => return None,
-    }
-    match o.get("serverData") {
-        None => {}
-        Some(Value::Object(d)) => match d.get("matrixRoomId") {
-            None => out["serverData"] = json!({}),
-            Some(Value::String(r)) => out["serverData"] = json!({"matrixRoomId": r}),
-            Some(_) => return None,
-        },
-        Some(_) => return None,
-    }
-    Some(out)
-}
-
 /// The mapStorageToken middleware: `authorization` must be MAP_STORAGE_API_TOKEN, as it is.
 fn refused(state: &crate::AppState, headers: &axum::http::HeaderMap) -> Option<axum::response::Response> {
     use axum::http::StatusCode;
@@ -434,7 +401,7 @@ pub async fn room_area_change(
     body: &Value,
 ) -> (axum::http::StatusCode, Option<Value>, &'static str) {
     use axum::http::{Method, StatusCode};
-    let Some(mut property) = room_property(body) else {
+    let Some(mut property) = matrix_room_property(body) else {
         let message = if *method == Method::POST { "Invalid Request Body" } else { "Invalid request body" };
         return (StatusCode::BAD_REQUEST, None, message);
     };
@@ -713,16 +680,20 @@ mod tests {
 
     #[test]
     fn an_area_room_property_keeps_the_keys_zod_knows() {
-        let p = room_property(&json!({"id": "p1", "type": "matrixRoomPropertyData", "shouldOpenAutomatically": false,
-            "displayName": "Lobby", "resourceUrl": "http://play/roomArea", "serverData": {"matrixRoomId": "!r:d"}, "extra": 1}))
+        let p = matrix_room_property(&json!({"id": "p1", "type": "matrixRoomPropertyData", "shouldOpenAutomatically": false,
+            "displayName": "Lobby", "resourceUrl": "http://play/roomArea", "serverData": {"matrixRoomId": "!r:d", "extra": 2}, "extra": 1}))
         .unwrap();
-        assert_eq!(p["serverData"]["matrixRoomId"], "!r:d");
+        assert_eq!(p["serverData"], json!({"matrixRoomId": "!r:d"}));
         assert!(p.get("extra").is_none());
         assert!(
-            room_property(&json!({"id": "p1", "type": "other", "shouldOpenAutomatically": false, "displayName": ""}))
-                .is_none()
+            matrix_room_property(
+                &json!({"id": "p1", "type": "other", "shouldOpenAutomatically": false, "displayName": ""})
+            )
+            .is_none()
         );
-        assert!(room_property(&json!({"id": "p1", "type": "matrixRoomPropertyData", "displayName": ""})).is_none());
+        assert!(
+            matrix_room_property(&json!({"id": "p1", "type": "matrixRoomPropertyData", "displayName": ""})).is_none()
+        );
     }
 
     #[tokio::test]
