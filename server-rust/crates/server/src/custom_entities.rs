@@ -49,6 +49,11 @@ pub(crate) async fn copy_shared_file(
     Ok(())
 }
 
+/// The file that [`copy_shared_file`] would copy for this property.
+pub(crate) fn copied_file(property: &Value) -> Option<String> {
+    attachment_copy(property).map(|(from, ..)| from)
+}
+
 fn attachment_copy(property: &Value) -> Option<(String, String, Value)> {
     let (name, kind) = wa_core::wam::uploaded_file(property)?;
     let field = if property["type"] == "openFile" { "link" } else { "audioLink" };
@@ -181,15 +186,19 @@ pub async fn delete(storage: &Storage, dir: &str, id: &str, editor: Editor<'_>) 
         .await
 }
 
-/// `uploadFileMessage`: the file of an openFile or playAudio property, as `<folder>/<name>-<propertyId><ext>` in
-/// the folder of the kind the client says it is. A kind this version does not know is refused.
-pub async fn upload_file(storage: &Storage, dir: &str, m: &pb::UploadFileMessage) -> Result<(), String> {
+/// Where `uploadFileMessage` stores the file of an openFile or playAudio property: `<folder>/<name>-<propertyId><ext>`
+/// in the folder of the kind the client says it is. A kind this version does not know is refused.
+pub(crate) fn upload_path(m: &pb::UploadFileMessage) -> Result<String, String> {
     let kind = match pb::UploadedFileKind::try_from(m.kind) {
         Ok(pb::UploadedFileKind::Document) => FileKind::Document,
         Ok(pb::UploadedFileKind::Sound) => FileKind::Sound,
         Err(_) => return Err(format!("Unknown kind {} for the file \"{}\"", m.kind, m.name)),
     };
-    let path = uploaded_file_path(&m.name, &m.property_id, kind)?;
+    uploaded_file_path(&m.name, &m.property_id, kind)
+}
+
+pub async fn upload_file(storage: &Storage, dir: &str, m: &pb::UploadFileMessage) -> Result<(), String> {
+    let path = upload_path(m)?;
     storage.put_asset(format!("{dir}{path}"), m.file.to_vec()).await.map_err(|e| e.to_string())
 }
 

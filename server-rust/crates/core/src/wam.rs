@@ -59,6 +59,13 @@ pub struct Editor<'a> {
     pub can_edit: bool,
 }
 
+/// What an editor wants to do with an uploaded file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileAccess {
+    Read,
+    Replace,
+}
+
 /// Changes outside the WAM that must follow an accepted edit.
 #[derive(Debug, Default, PartialEq)]
 pub struct Applied {
@@ -191,6 +198,12 @@ fn tag_write_access(area: &Value, editor: Editor<'_>) -> Option<bool> {
         return None;
     }
     Some(write.iter().any(|tag| editor.tags.iter().any(|user_tag| tag == user_tag)))
+}
+
+/// The download rule of private files: the read tags of the area, if it has any.
+fn can_read_files(area: &Value, editor: Editor<'_>) -> bool {
+    let tags = first_property(props(area), "restrictedRightsPropertyData").and_then(|p| p["readTags"].as_array());
+    tags.is_none_or(|tags| tags.is_empty() || tags.iter().any(|tag| editor.tags.iter().any(|own| tag == own)))
 }
 
 fn owns_desk(area: &Value, editor: Editor<'_>) -> bool {
@@ -708,7 +721,7 @@ impl Wam {
     }
 
     fn apply_delete_entity(&mut self, id: &str, applied: &mut Applied) {
-        let Some(current) = self.doc["entities"].get(id).cloned() else { return };
+        let Some(current) = self.doc.get("entities").and_then(|entities| entities.get(id)).cloned() else { return };
         self.entities_mut().shift_remove(id);
         applied.track_properties(props(&current), &[]);
     }
@@ -755,6 +768,22 @@ impl Wam {
                 .areas()
                 .iter()
                 .any(|a| inside(x, y, a) && (owns_desk(a, editor) || tag_write_access(a, editor) == Some(true)))
+    }
+
+    /// Whether the editor may read or replace a file, given the properties that refer to it. Every area and entity
+    /// using the file must allow it. None when nothing on this map uses it.
+    pub fn file_access(&self, editor: Editor<'_>, access: FileAccess, refers: impl Fn(&Value) -> bool) -> Option<bool> {
+        let uses = |item: &&Value| props(item).iter().any(&refers);
+        // Changing the properties of an area takes the right to edit the map.
+        let areas = self
+            .areas()
+            .iter()
+            .filter(uses)
+            .map(|area| editor.can_edit || (access == FileAccess::Read && can_read_files(area, editor)));
+        let entities = self.entity_values().filter(uses).map(|entity| {
+            access == FileAccess::Read || self.can_write_at(num(&entity["x"]), num(&entity["y"]), editor)
+        });
+        areas.chain(entities).reduce(|all, one| all && one)
     }
 
     /// For uploads, a restricted area's tags take precedence over desk ownership.

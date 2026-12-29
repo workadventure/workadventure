@@ -33,17 +33,22 @@ fn area(id: &str, x: i32, properties: Value) -> Value {
 /// a document for everyone. Another map of the same world restricts a document of its own.
 fn office(root: &Path) {
     let desk = |id: &str, owner: &str| json!([{"id":id,"type":"personalAreaPropertyData","accessClaimMode":"static","allowedTags":[],"ownerId":owner}]);
-    let members = json!({"id":"rights","type":"restrictedRightsPropertyData","readTags":["board"],"writeTags":["board"]});
-    let map = |areas: Value, entities: Value| {
-        json!({"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],"areas":areas,"entities":entities})
-    };
+    let members =
+        json!({"id":"rights","type":"restrictedRightsPropertyData","readTags":["board"],"writeTags":["board"]});
+    let map = |areas: Value, entities: Value| json!({"version":"2.1.0","mapUrl":"./office.tmj","entityCollections":[],"areas":areas,"entities":entities});
     let office = map(
         json!([
             area("alice", 0, desk("a", "alice")),
             area("bob", 200, desk("b", "bob")),
-            area("board", 400, json!([
-                document("secret", "minutes.pdf", &format!("{FILES}/minutes-secret.pdf")),
-                sound("gong", "gong.mp3"), members])),
+            area(
+                "board",
+                400,
+                json!([
+                    document("secret", "minutes.pdf", &format!("{FILES}/minutes-secret.pdf")),
+                    sound("gong", "gong.mp3"),
+                    members
+                ])
+            ),
             area("lobby", 600, json!([document("open", "guide.pdf", &format!("{FILES}/guide-open.pdf"))])),
         ]),
         json!({
@@ -52,7 +57,15 @@ fn office(root: &Path) {
         }),
     );
     let annex = map(
-        json!([area("vault", 0, json!([document("vault", "plans.pdf", &format!("{FILES}/plans-vault.pdf")), members]))]),
+        json!([area(
+            "vault",
+            0,
+            json!([
+                document("vault", "plans.pdf", &format!("{FILES}/plans-vault.pdf")),
+                document("web", "page.pdf", "http://maps.test/page.pdf"),
+                members
+            ])
+        )]),
         json!({}),
     );
     std::fs::create_dir_all(root.join("private/files")).unwrap();
@@ -62,6 +75,7 @@ fn office(root: &Path) {
     for file in ["minutes-secret.pdf", "guide-open.pdf", "notes-mine.pdf", "notes-bobs.pdf", "plans-vault.pdf"] {
         std::fs::write(root.join("private/files").join(file), "original").unwrap();
     }
+    std::fs::write(root.join("page.pdf"), "public").unwrap();
     std::fs::write(root.join("assets/sounds/gong-gong.mp3"), "original").unwrap();
 }
 
@@ -141,8 +155,7 @@ impl Desk {
     }
 
     async fn download(&self, file: &str) -> reqwest::StatusCode {
-        let claims =
-            json!({"wamUrl":"http://maps.test/office.wam","tags":[],"exp":wa_server::jwt::now_secs()+60});
+        let claims = json!({"wamUrl":"http://maps.test/office.wam","tags":[],"exp":wa_server::jwt::now_secs()+60});
         let token = wa_server::jwt::sign("test", &claims);
         let url = format!("{}/private/files/{file}?token={token}", self.maps);
         reqwest::get(url).await.unwrap().status()
@@ -189,7 +202,7 @@ async fn a_desk_owner_attaches_the_documents_they_may_read() {
 
     desk.upload("cv.pdf", "cv", pb::UploadedFileKind::Document).await.unwrap();
     let cv = document("cv", "cv.pdf", &format!("{FILES}/cv-cv.pdf"));
-    desk.attach(&[cv, document("web", "page.pdf", "https://example.org/page.pdf")]).await.unwrap();
+    desk.attach(&[cv, document("web", "page.pdf", "http://maps.test/page.pdf")]).await.unwrap();
     assert_eq!(desk.stored("private/files/cv-cv.pdf").as_deref(), Some("replaced"));
     assert_eq!(desk.download("guide-guide.pdf").await, 200);
 }
