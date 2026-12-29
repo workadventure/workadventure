@@ -23,22 +23,28 @@ pub struct AvatarRequest {
 }
 
 pub fn split(mut details: pb::SetPlayerDetailsMessage) -> (Option<AvatarRequest>, pb::SetPlayerDetailsMessage) {
-    let variable = details.set_variable.take();
-    match variable {
-        Some(variable) if variable.name == AVATAR_VARIABLE => (parse_request(&variable.value), details),
-        Some(variable) if variable.name == ACK_VARIABLE => (None, details),
-        other => {
-            details.set_variable = other;
-            (None, details)
-        }
+    let Some(variable) = &details.set_variable else { return (None, details) };
+    if variable.name == ACK_VARIABLE {
+        details.set_variable = None;
+        return (None, details);
     }
+    // Scripts can use the same key. Only the command envelope belongs to the avatar extension.
+    if variable.name != AVATAR_VARIABLE || !variable.value.trim_start().starts_with('{') {
+        return (None, details);
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&variable.value) else { return (None, details) };
+    if value.get("requestId").is_none() || value.get("textureIds").is_none() {
+        return (None, details);
+    }
+    let request = parse_request(&value, &variable.value);
+    details.set_variable = None;
+    (request, details)
 }
 
-fn parse_request(value: &str) -> Option<AvatarRequest> {
-    if value.encode_utf16().count() > REQUEST_MAX_UTF16 {
+fn parse_request(value: &Value, raw: &str) -> Option<AvatarRequest> {
+    if raw.encode_utf16().count() > REQUEST_MAX_UTF16 {
         return None;
     }
-    let value: Value = serde_json::from_str(value).ok()?;
     let request_id = value.get("requestId")?.as_str()?;
     if request_id.encode_utf16().count() > REQUEST_ID_MAX_UTF16 {
         return None;
@@ -219,6 +225,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(split(ordinary).1.set_variable.unwrap().name, "custom");
+    }
+
+    #[test]
+    fn ordinary_avatar_state_remains_a_script_variable() {
+        for value in ["", r#""blue""#, r#"{"requestId":"script","color":"blue"}"#, "false"] {
+            let message = avatar_message(value);
+            assert_eq!(split(message.clone()), (None, message));
+        }
     }
 
     #[test]

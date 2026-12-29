@@ -471,6 +471,51 @@ async fn player_fixture_with_config(settings: Config) -> PlayerFixture {
 
 #[tokio::test]
 #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn scripted_avatar_state_reaches_observers_and_survives_a_fresh_login() {
+    let PlayerFixture { mut redis, state, server, token, room_key, .. } = player_fixture().await;
+    let (mut alice, _) = bot_with_ids(&server, LOBBY, "Alice", 50, 50, token.clone(), "a", "first").await;
+    let observer = create("test", Claims { identifier: "observer".into(), ..Default::default() });
+    let (_bob, mut live) = bot_with_ids(&server, LOBBY, "Bob", 150, 50, observer.clone(), "b", "watch").await;
+    let name = "workadventure.avatar";
+    let blue = r#""blue""#;
+    alice
+        .send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+            set_variable: Some(pb::SetPlayerVariableMessage {
+                name: name.into(),
+                value: blue.into(),
+                scope: Scope::Room as i32,
+                persist: true,
+                public: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    live.expect(WAIT, |message| {
+        let Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(change)) = message else { return None };
+        let variable = change.details.as_ref()?.set_variable.as_ref()?;
+        (change.user_id == alice.user_id && variable.name == name && variable.value == blue).then_some(())
+    })
+    .await
+    .unwrap();
+    let (_late, mut late) = bot_with_ids(&server, LOBBY, "Late", 250, 50, observer, "c", "late").await;
+    late.expect(WAIT, |message| {
+        let Incoming::Sub(Sub::UserJoinedMessage(user)) = message else { return None };
+        (user.user_id == alice.user_id && user.variables.get(name)?.as_str() == blue).then_some(())
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(WAIT, state.redis.drain()).await.unwrap();
+    assert_eq!(redis.hget::<_, _, String>(&room_key, name).await.unwrap(), format!(":1:{blue}"));
+    alice.close().await;
+    let (fresh, _) = bot_with_ids(&server, LOBBY, "Alice", 50, 50, token, "d", "fresh").await;
+    assert_eq!(value(&fresh, name), Some(blue));
+    redis.del::<_, ()>(&room_key).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
 async fn authenticated_tabs_receive_their_effective_variables_without_leaking_private_values() {
     let PlayerFixture { mut redis, state, server, token, world_key, room_key, .. } = player_fixture().await;
     redis.hset::<_, _, _, ()>(&world_key, "badge", ":1:7").await.unwrap();
