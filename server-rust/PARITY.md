@@ -814,6 +814,27 @@ The relay does not retry or roll back. The global and external event tests in
 `tests/bots/admin_refresh.rs` cover absent and null values, nested JSON, other
 tabs, unrelated rooms and credential rejection.
 
+### Map changes on shared storage
+
+A distinct `SERVER_MAP_CHANGE_TOKEN` enables the private
+`wa.replica.v1.MapReplica/Invalidate` service. The protocol in
+`crates/proto/private/replica.proto` carries decoded, tenant-qualified physical
+keys. Exact batches cover ZIP publications, individual file writes and removed
+files. Copy and move operations use path prefixes with directory boundaries.
+The receiver checks the credential and domain layout, advances tracked storage
+generations under the local write lock, then queues the change for room actors.
+A stale save that checks its generation after this step cannot overwrite the
+replacement. Rooms using different URLs for the same file receive the same
+change. The receiver neither writes the shared files nor repeats the webhook.
+
+The writer reports the result of storage publication. Notifications to available
+peers share a one-second deadline. A failure logs a warning and can leave a
+cache stale. Use one writer per physical map. There is no cross-process write
+lock or durable invalidation queue. In particular, a competing save already
+inside a storage write can race the publication. Live editor commands still
+require sticky routing to the same writer. This relay only covers file changes
+through the map storage HTTP API.
+
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 
 | RPC | État | Écart / prochaine action |

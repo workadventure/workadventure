@@ -1194,3 +1194,33 @@ exercise did not contact production services or deploy to Kubernetes.
 
 After the discovery change, formatting, Clippy with warnings denied, 11 peer
 tests and 36 administration and announcement scenarios passed on the VM.
+
+### Map storage invalidation across replicas
+
+Two WebSocket scenarios failed when only the receiving replica had loaded
+the WAM. PUT and ZIP both left the remote generation unchanged. ZIP publication
+previously returned just the keys tracked by the writer. It now reports
+physical changes independently of which rooms that server has seen.
+
+The private MapReplica service carries exact file sets and directory prefixes.
+The receiver invalidates matching generations before notifying rooms. A test
+with an accepted but unwritten edit verified that a save attempted after
+invalidation leaves the replacement intact. This does not cover concurrent
+writers already inside a write operation. Use one writer per map.
+
+The VM passed 792 default server and protocol tests and all 28 deferred
+service tests. A subsequent extensionless WAM test exposed missing notifications
+for aliases known only to another replica. After the fix, 107 map integration
+scenarios and 116 library tests passed. Helm lint and render checks exercised
+all 16 combinations of private write permissions.
+
+An independent Node client exercised two Rust processes on shared disk.
+PUT and PATCH refreshed the two URLs of one remote WAM exactly once each.
+DELETE sent the deletion message and closed both connections. Copy refreshed
+the destination and move also closed the source. A second tenant writing the
+same path caused no refresh. A legacy POSIX asset with a backslash in its
+name initially suppressed deletion of the whole batch. Filtering unaddressable
+outbound keys fixed that case without relaxing inbound validation.
+
+On the final revision, all six focused map replica tests, formatting, Clippy
+with warnings denied and the three two-process checks passed.
