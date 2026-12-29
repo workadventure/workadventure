@@ -294,7 +294,7 @@ pub(crate) fn detach_recording(
 /// notify Admin after the space has gone away.
 pub(crate) enum EgressChange {
     Started(String),
-    Ended,
+    Ended { failed: bool },
     Ignored,
 }
 
@@ -356,7 +356,7 @@ pub(crate) fn recording_webhook(
             admin.recording_ended(event).await;
         });
     }
-    Ok(EgressChange::Ended)
+    Ok(EgressChange::Ended { failed: capture_failed(info) })
 }
 
 pub fn get_or_spawn(app: &AppState, key: &str, local_name: &str) -> SpaceHandle {
@@ -776,8 +776,8 @@ async fn run(
                         }
                         starts.finish(&session_id, None);
                     }
-                    EgressChange::Ended => {
-                        if let Some(recording) = space.webhook_ended(&session_id, out)
+                    EgressChange::Ended { failed } => {
+                        if let Some(recording) = space.webhook_ended(&session_id, failed, out)
                             && let Some(id) = recording.egress_id
                         {
                             stops.finish(&id, None);
@@ -1218,6 +1218,18 @@ async fn run(
     }
 }
 
+fn egress_status(info: &serde_json::Value) -> Option<&str> {
+    let status = &info["status"];
+    status.as_str().or_else(|| {
+        let code = i32::try_from(status.as_i64()?).ok()?;
+        Some(livekit_protocol::EgressStatus::try_from(code).ok()?.as_str_name())
+    })
+}
+
+fn capture_failed(info: &serde_json::Value) -> bool {
+    matches!(egress_status(info), Some("EGRESS_FAILED" | "EGRESS_ABORTED"))
+}
+
 /// RecordingEventPayload: the end of an egress, its files and times as LiveKit reports them (nanoseconds).
 pub(crate) fn recording_event(
     r: &wa_core::space::Recording,
@@ -1246,14 +1258,9 @@ pub(crate) fn recording_event(
         })
         .collect();
     let error = info["error"].as_str().filter(|e| !e.is_empty());
-    let status = &info["status"];
-    let status = status.as_str().or_else(|| {
-        let code = i32::try_from(status.as_i64()?).ok()?;
-        Some(livekit_protocol::EgressStatus::try_from(code).ok()?.as_str_name())
-    });
     serde_json::json!({
         "phase": "ended",
-        "status": status.unwrap_or_default(),
+        "status": egress_status(info).unwrap_or_default(),
         "egressId": egress_id,
         "recordingSessionId": r.session_id,
         "playUri": r.play_uri,
@@ -1283,6 +1290,17 @@ fn rand_u64() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_captures_accept_both_livekit_status_encodings() {
+        use livekit_protocol::EgressStatus;
+        for status in [EgressStatus::EgressFailed, EgressStatus::EgressAborted] {
+            assert!(capture_failed(&serde_json::json!({"status":status.as_str_name()})));
+            assert!(capture_failed(&serde_json::json!({"status":status as i32})));
+        }
+        assert!(!capture_failed(&serde_json::json!({"status":"EGRESS_COMPLETE"})));
+        assert!(!capture_failed(&serde_json::json!({})));
+    }
 
     #[tokio::test]
     async fn a_queued_recording_start_receives_the_rpc_result_after_the_last_member_leaves() {
@@ -1555,7 +1573,7 @@ mod tests {
         assert!(matches!(reply, Some(SpaceCmd::EgressStopAnswer { egress_id, success: true }) if egress_id == retry));
         tokio::time::timeout(std::time::Duration::from_secs(3), media.recording_shutdown.closed()).await.unwrap();
         assert_eq!(space.state().recording.status, RecordingStatus::Stopping);
-        space.webhook_ended("session-1", &mut sink);
+        space.webhook_ended("session-1", false, &mut sink);
         assert_eq!(space.state().recording.status, RecordingStatus::Idle);
 
         let _ = shutdown.send(());

@@ -854,7 +854,7 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
     assert_eq!(status(&s), St::Recording);
     assert_eq!(s.stop_recording("a", &mut r).unwrap().as_deref(), Some("EG_1"));
     r.take();
-    s.webhook_ended("rec-1", &mut r);
+    s.webhook_ended("rec-1", false, &mut r);
     s.egress_stop_failed("EG_1", &mut r);
     assert_eq!(status(&s), St::Idle);
     assert!(r.take().iter().all(|(_, e)| e != "RecordingUnexpectedlyStopped"), "it was asked");
@@ -865,7 +865,7 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
     s.egress_started("rec-3", Err(()), &mut r);
     assert_eq!(status(&s), St::Recording);
     r.take();
-    s.webhook_ended("rec-3", &mut r);
+    s.webhook_ended("rec-3", false, &mut r);
     assert!(r.take().contains(&(vec!["a".to_owned()], "RecordingUnexpectedlyStopped".to_owned())));
     s.start_recording("b", "rec-4".into(), &mut r).unwrap();
     s.webhook_started("rec-4", "EG_4", &mut r);
@@ -873,6 +873,26 @@ fn a_recording_moves_to_livekit_follows_its_egress_and_only_its_recorder_stops_i
     s.leave("b", &mut r);
     assert!(r.take().iter().any(|(_, e)| e == "StopEgress"));
     assert_eq!(status(&s), St::Stopping);
+}
+
+#[test]
+fn failed_capture_warns_the_recorder_once_before_idle_even_after_a_stop_request() {
+    for requested in [true, false] {
+        let (mut s, mut r, _) = bubble(&["a", "b"]);
+        s.start_recording("a", "session".into(), &mut r).unwrap().unwrap();
+        s.webhook_started("session", "EG_1", &mut r);
+        if requested {
+            s.stop_recording("a", &mut r).unwrap();
+        }
+        r.take();
+        s.webhook_ended("session", true, &mut r).unwrap();
+        assert!(s.webhook_ended("session", true, &mut r).is_none());
+        let events = r.take();
+        assert_eq!(events[0], (vec!["a".to_owned()], "RecordingUnexpectedlyStopped".to_owned()));
+        assert_eq!(events[1].1, "patch");
+        assert_eq!(events.iter().filter(|(_, e)| e == "RecordingUnexpectedlyStopped").count(), 1);
+        assert_eq!(s.state().recording.status, wa_core::space_state::RecordingStatus::Idle);
+    }
 }
 
 #[test]
@@ -884,7 +904,7 @@ fn a_recording_ending_before_start_confirmation_warns_only_without_a_stop_reques
             assert_eq!(s.stop_recording("a", &mut r).unwrap(), None);
         }
         r.take();
-        s.webhook_ended(session, &mut r).unwrap();
+        s.webhook_ended(session, false, &mut r).unwrap();
         assert_eq!(s.state().recording.status, wa_core::space_state::RecordingStatus::Idle);
         let warned = r.take().contains(&(vec!["a".to_owned()], "RecordingUnexpectedlyStopped".to_owned()));
         assert_eq!(warned, !cancelled, "{session}");

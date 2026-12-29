@@ -169,18 +169,24 @@ impl Space {
         if stop { self.stop_session(sink) } else { None }
     }
 
-    /// The egress_ended webhook: the session is over; its recorder is told if nobody asked for it. Returns the
-    /// session, for the admin's event.
-    pub fn webhook_ended(&mut self, session_id: &str, sink: &mut impl SpaceSink) -> Option<Recording> {
+    /// The recorder treats idle as success. Notify it of a failed capture before publishing idle,
+    /// even if the failure arrived in response to a requested stop.
+    pub fn webhook_ended(&mut self, session_id: &str, failed: bool, sink: &mut impl SpaceSink) -> Option<Recording> {
         let r = self.session.take_if(|r| r.session_id == session_id)?;
+        if failed {
+            self.warn_recorder(&r, sink);
+        }
         self.publish_recording(sink);
-        if r.status != RecordingStatus::Stopping
-            && !r.needs_stop_on_start()
-            && let Some(m) = self.member(&r.recorder)
-        {
-            emit(sink, &[r.recorder.as_str()], SpaceEvent::RecordingUnexpectedlyStopped(m));
+        if !failed && r.status != RecordingStatus::Stopping && !r.needs_stop_on_start() {
+            self.warn_recorder(&r, sink);
         }
         self.evaluate(sink);
         Some(r)
+    }
+
+    fn warn_recorder(&self, recording: &Recording, sink: &mut impl SpaceSink) {
+        if let Some(member) = self.member(&recording.recorder) {
+            emit(sink, &[recording.recorder.as_str()], SpaceEvent::RecordingUnexpectedlyStopped(member));
+        }
     }
 }
