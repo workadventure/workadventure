@@ -109,8 +109,35 @@ room or replay space commands. Space membership, LiveKit coordination and
 recording callbacks stay on the space owner. Losing that pod loses pending
 in-memory callbacks. Upgrade all pods together before enabling this mode.
 
-Admin sockets and storage writes still need their own coordination. Different URLs for one physical map can select different
-owners. Use one replica when those operations require process-local state.
+Set `play.externalSecretName` to a Secret containing `ADMIN_SOCKETS_TOKEN`.
+The moderation Secret supplies the peer credentials separately.
+With the same admin signing secret on every pod,
+`/ws/admin/rooms` can watch rooms on multiple owners through one socket.
+The gateway validates each command before forwarding any room IDs. The
+routing credential grants access to private membership events, including
+IP addresses. Keep it separate from public and moderation credentials.
+Enable `server.moderation.relayBans` and configure the distinct
+`SERVER_MODERATION_BAN_TOKEN` to deliver bans to other owners. Without
+that credential, remote bans fail and the admin socket reports an error.
+Some rooms can already have applied a ban when another delivery fails.
+
+Storage still needs separate coordination. Different URLs for one physical
+map can select different owners. Use one replica when operations require
+process-local state.
+
+## Room API Ingress
+
+Set `play.ingress.roomApiEnabled: false` to keep the Room API Service
+internal. With ingress enabled, the chart creates a separate gRPC Ingress
+for either server. Multi-domain deployments use `play.ingress.roomApiDomainName`
+or the generated Room API hostname. Include this hostname in the certificate
+when providing a shared TLS secret.
+
+For single-domain deployments, use a client or proxy that supports the
+`/room-api` prefix. With the default NGINX annotations the Ingress rewrites
+`/room-api/roomApi.RoomApi/listenVariable` to `/roomApi.RoomApi/listenVariable`.
+For other controllers, configure the equivalent prefix removal and HTTP/2
+backend support. The chart retains the Traefik h2c Service annotation.
 
 ## Version numbering and upgrading
 

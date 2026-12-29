@@ -773,7 +773,7 @@ is no fallback to another actor on DNS, credential or transport failure.
 See `../contrib/helm/README.md` for deployment limits and rollback.
 
 A separate `SERVER_MODERATION_BAN_TOKEN` enables `RoomManager.ban` on the private
-listener. It must differ from the lookup credential. The originating server
+listener. It must differ from the lookup credential. Without room routing, the originating server
 forwards the final decision once per peer. In-game actions target the sender's
 exact room, even when the ban covers an IP. Admin socket bans target distinct
 authorized room IDs in the requested world. Each receiving server checks only
@@ -781,6 +781,25 @@ its existing rooms. It never calls Admin or forwards the RPC again. A failed
 Admin write still leads to a kick, while an unreachable peer can miss the
 eviction. Peer delivery has a shared one-second deadline and up to 16 calls
 in flight per peer.
+
+### Admin WebSockets across room owners
+
+With room routing enabled, the gateway validates every requested room
+against the signed list before opening a watch. It sends only the selected
+room IDs through one authenticated `AdminReplica.Watch` stream per owner.
+Each owner checks its assignment before dispatching the batch. Listening
+again refreshes the snapshot using the same listener. Closing the socket
+releases idle watches. A missing room or lost owner closes the socket
+with 1011. An overflowing queue closes it with 1013. Reconnect and request
+a fresh snapshot after either failure.
+
+A routed ban uses the current JWT's authorized rooms in the requested
+world, independently of the watched rooms. Remote calls use the separate
+ban credential, with up to 16 concurrent calls per owner and a ten-second
+deadline per group. The gateway waits for independent deliveries before
+reporting incomplete delivery with an error and close code 1011.
+Successful deliveries are not rolled back. The socket does not persist
+a new ban in Admin.
 
 ### Shared spaces across replicas
 

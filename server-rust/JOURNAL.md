@@ -1345,3 +1345,23 @@ The VM passed 493 library tests, 322 other regular server tests and
 29 opt-in service tests. Formatting and Clippy passed. The two-process
 checks used simulated pod DNS. They did not exercise a Kubernetes cluster
 or a real multi-pod media call.
+
+## 2026-12-29 — Distributed admin WebSockets and Room API ingress
+
+Two Rust processes with simulated pod DNS hosted one room on each ordinal.
+An administrator on each pod watched both rooms. Repeated snapshots returned
+both players. A third player generated exactly one join and one departure
+on each socket. A ban issued without a watch reached the correct remote
+world while the same account stayed online in another world. A refused
+batch disclosed no members. Stopping the remote owner closed the admin
+socket with 1011 and left the local player's room connected.
+
+The server tests also covered release on idle disconnect, owner overflow,
+wrong credentials, mixed owner batches and a full mailbox during a ban.
+The final VM run passed 821 regular tests, 29 service tests, formatting
+and Clippy. The two-process Room API and shared space scenarios passed
+again on the same binary.
+
+Helm rendering covered the Room API switch on both servers in both domain
+modes, TLS hosts, method path rewriting, custom ports and the play Secret
+reference. These checks did not run a Kubernetes ingress controller.
