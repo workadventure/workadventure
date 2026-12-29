@@ -144,24 +144,27 @@ async fn join_recordable_space(api: Router) -> (String, wa_bot::Bot, wa_bot::Inb
         ("LIVEKIT_RECORDING_S3_BUCKET", "recordings"),
     ])
     .await;
-    let token = create(
-        "test",
-        Claims { identifier: "alice".into(), access_token: Some("fixture".into()), ..Default::default() },
-    );
+    let (bot, inbox) = join_recording_participant(&server, "alice").await;
+    (server, bot, inbox, fixture)
+}
+
+async fn join_recording_participant(server: &str, user: &str) -> (wa_bot::Bot, wa_bot::Inbox) {
+    let token =
+        create("test", Claims { identifier: user.into(), access_token: Some("fixture".into()), ..Default::default() });
     let (mut bot, mut inbox) = bot_with_ids(
-        &server,
+        server,
         "http://play.test/_/global/maps.test/space.json",
-        "Alice",
+        user,
         100,
         100,
         token,
-        "tab",
-        "conn",
+        &format!("tab-{user}"),
+        &format!("conn-{user}"),
     )
     .await;
     let join = bot.join_space("hall", &MEDIA).await.unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
-    (server, bot, inbox, fixture)
+    (bot, inbox)
 }
 
 #[tokio::test]
@@ -245,13 +248,21 @@ async fn confirm_started(server: &str, request: &livekit_protocol::RoomComposite
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 }
 
-#[tokio::test]
-async fn last_publisher_leaves_without_deleting_the_room_before_stop_egress_returns() {
+struct PendingStop {
+    server: String,
+    bot: wa_bot::Bot,
+    inbox: wa_bot::Inbox,
+    fixture: tokio::task::JoinHandle<()>,
+    requests: mpsc::UnboundedReceiver<livekit_protocol::RoomCompositeEgressRequest>,
+    calls: mpsc::UnboundedReceiver<&'static str>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+async fn recording_with_gated_stop(stop_status: StatusCode) -> PendingStop {
     use prost::Message;
-    use wa_proto::messages as pb;
 
     let (started, mut requests) = mpsc::unbounded_channel();
-    let (events, mut calls) = mpsc::unbounded_channel();
+    let (events, calls) = mpsc::unbounded_channel();
     let stopped = events.clone();
     let release = Arc::new(tokio::sync::Notify::new());
     let gate = release.clone();
@@ -275,7 +286,7 @@ async fn last_publisher_leaves_without_deleting_the_room_before_stop_egress_retu
                 stopped.send("stop").unwrap();
                 async move {
                     gate.notified().await;
-                    Vec::<u8>::new()
+                    (stop_status, Vec::<u8>::new())
                 }
             }),
         )
@@ -291,6 +302,68 @@ async fn last_publisher_leaves_without_deleting_the_room_before_stop_egress_retu
     let request = tokio::time::timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(start)).await.unwrap(), Answer::SpaceStateAnswer(_)));
     confirm_started(&server, &request).await;
+    PendingStop { server, bot, inbox, fixture, requests, calls, release }
+}
+
+#[tokio::test]
+async fn the_recorders_next_start_shares_the_pending_stop_result() {
+    for status in [StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR] {
+        let PendingStop { server, mut bot, mut inbox, fixture, mut requests, mut calls, release } =
+            recording_with_gated_stop(status).await;
+        let (mut other, mut other_inbox) = join_recording_participant(&server, "bob").await;
+        let stop = bot.query(state_query("hall", Query::StopRecording(Default::default()))).await.unwrap();
+        assert_eq!(tokio::time::timeout(WAIT, calls.recv()).await.unwrap(), Some("stop"));
+        let start = bot.query(state_query("hall", Query::StartRecording(Default::default()))).await.unwrap();
+        let denied = other.query(state_query("hall", Query::StartRecording(Default::default()))).await.unwrap();
+        let answer = other_inbox.expect(WAIT, answer_to(denied)).await.unwrap();
+        assert!(
+            matches!(answer, Answer::Error(ref e) if e.message.contains("Recording is already stopping")),
+            "{answer:?}"
+        );
+        let fence = bot
+            .query(state_query("hall", Query::RaiseHand(wa_proto::messages::RaiseHandQuery { raised: true })))
+            .await
+            .unwrap();
+        inbox.expect(WAIT, answer_to(fence)).await.unwrap();
+        assert!(inbox.seen().iter().find_map(answer_to(start)).is_none(), "start answered before StopEgress");
+        release.notify_one();
+        for id in [stop, start] {
+            let answer = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+            if status.is_success() {
+                assert!(matches!(answer, Answer::SpaceStateAnswer(_)), "{answer:?}");
+            } else {
+                assert!(
+                    matches!(answer, Answer::Error(ref e) if e.message.contains("Failed to stop recording")),
+                    "{answer:?}"
+                );
+            }
+        }
+        // Once the RPC finishes, a successful stop still awaits its end webhook.
+        // A failed stop restores the active recording, making another start a no-op.
+        let later = bot.query(state_query("hall", Query::StartRecording(Default::default()))).await.unwrap();
+        let answer = inbox.expect(WAIT, answer_to(later)).await.unwrap();
+        if status.is_success() {
+            assert!(
+                matches!(answer, Answer::Error(ref e) if e.message.contains("Recording is already stopping")),
+                "{answer:?}"
+            );
+        } else {
+            assert!(matches!(answer, Answer::SpaceStateAnswer(_)), "{answer:?}");
+        }
+        assert!(requests.try_recv().is_err());
+        assert!(calls.try_recv().is_err());
+        other.close().await;
+        bot.close().await;
+        fixture.abort();
+    }
+}
+
+#[tokio::test]
+async fn last_publisher_leaves_without_deleting_the_room_before_stop_egress_returns() {
+    use wa_proto::messages as pb;
+
+    let PendingStop { mut bot, mut inbox, fixture, mut calls, release, .. } =
+        recording_with_gated_stop(StatusCode::OK).await;
     let leave = bot
         .query(pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "hall".into() }))
         .await

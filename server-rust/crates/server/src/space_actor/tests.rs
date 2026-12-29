@@ -164,6 +164,7 @@ async fn world_recording_requires_an_explicit_admin_opt_in() {
             max_users_for_webrtc: std::num::NonZeroU64::new(9),
         };
         let mut media = Media {
+            stops: RecordingQueries::default(),
             recording_shutdown: tokio::sync::watch::Sender::new(false),
             egress_calls: tokio::sync::watch::Sender::new(()),
             replies: tokio::sync::mpsc::channel(1).0.downgrade(),
@@ -279,7 +280,8 @@ async fn failed_egress_stop_returns_to_the_actor_for_retry() {
 
     let livekit = Livekit { host: livekit_url, key: "devkey".into(), secret: "test-secret".into() };
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-    let media = Media {
+    let mut media = Media {
+        stops: RecordingQueries::default(),
         recording_shutdown: tokio::sync::watch::Sender::new(false),
         egress_calls: tokio::sync::watch::Sender::new(()),
         livekit: Some(livekit),

@@ -292,6 +292,7 @@ struct Out<'a> {
 
 /// What the media events of a space need: LiveKit, the name of the space's room there, an HTTP client.
 struct Media {
+    stops: RecordingQueries,
     recording_shutdown: tokio::sync::watch::Sender<bool>,
     // Each in-flight egress RPC holds a receiver until the provider answers.
     egress_calls: tokio::sync::watch::Sender<()>,
@@ -525,6 +526,7 @@ async fn run(
 ) {
     let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media = Media {
+        stops: RecordingQueries::default(),
         recording_shutdown: app.recording_shutdown.clone(),
         egress_calls: tokio::sync::watch::Sender::new(()),
         lease,
@@ -556,7 +558,6 @@ async fn run(
     let mut producer = None;
     let mut starts = RecordingQueries::default();
     let mut deferred_stops = RecordingQueries::default();
-    let mut stops = RecordingQueries::default();
     let mut shutdown = app.shutdown.subscribe();
     let mut close_reply = None;
 
@@ -678,7 +679,7 @@ async fn run(
                         if let Some(stop) = space.webhook_started(&session_id, &id, out) {
                             // The webhook beat the start RPC. Queued stops now depend on StopEgress.
                             let waiting = deferred_stops.0.remove(&session_id).unwrap_or_default();
-                            stops.0.entry(stop.clone()).or_default().extend(waiting);
+                            media.stops.0.entry(stop.clone()).or_default().extend(waiting);
                             media.stop_egress(&stop);
                         }
                         starts.finish(&session_id, None);
@@ -687,7 +688,7 @@ async fn run(
                         if let Some(recording) = space.webhook_ended(&session_id, failed, out)
                             && let Some(id) = recording.egress_id
                         {
-                            stops.finish(&id, None);
+                            media.stops.finish(&id, None);
                         }
                     }
                     EgressChange::Ignored => {}
@@ -869,6 +870,16 @@ async fn run(
                 match &query {
                     // The caller checked canRecord. The answer waits for LiveKit to take the egress.
                     Some(Q::StartRecording(_)) => {
+                        // RecordingManager shares the owner's in-flight stop without restarting the egress.
+                        if let Some(active) = space.recording_session()
+                            && active.recorder == id
+                            && space.member(&id).is_some()
+                            && let Some(egress) = active.egress_id.as_deref()
+                            && out.media.stops.0.contains_key(egress)
+                        {
+                            out.media.stops.wait(egress, &session, query_id);
+                            continue;
+                        }
                         match space.start_recording(&id, uuid::Uuid::new_v4().to_string(), out) {
                             Err(e) => refuse(session.as_ref(), &e),
                             Ok(None) => {
@@ -891,15 +902,16 @@ async fn run(
                         match space.stop_recording(&id, out) {
                             Err(e) => refuse(session.as_ref(), &e),
                             Ok(Some(egress)) => {
-                                stops.wait(&egress, &session, query_id);
+                                media.stops.wait(&egress, &session, query_id);
                                 media.stop_egress(&egress);
                             }
                             Ok(None) => {
                                 let active = space.recording_session();
-                                if let Some(id) =
-                                    active.and_then(|r| r.egress_id.as_deref()).filter(|id| stops.0.contains_key(*id))
+                                if let Some(id) = active
+                                    .and_then(|r| r.egress_id.as_deref())
+                                    .filter(|id| media.stops.0.contains_key(*id))
                                 {
-                                    stops.wait(id, &session, query_id);
+                                    media.stops.wait(id, &session, query_id);
                                 } else if let Some(r) = active.filter(|r| starts.0.contains_key(&r.session_id)) {
                                     deferred_stops.wait(&r.session_id, &session, query_id);
                                 } else {
@@ -965,7 +977,7 @@ async fn run(
                         &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
                     );
                 }
-                stops.finish(&egress_id, (!success).then_some("Failed to stop recording"));
+                media.stops.finish(&egress_id, (!success).then_some("Failed to stop recording"));
             }
             SpaceCmd::CancelJoin(_) | SpaceCmd::Relayed { .. } | SpaceCmd::Egress { .. } | SpaceCmd::Members(_) => {
                 unreachable!("handled before space initialization")
@@ -1064,7 +1076,7 @@ async fn run(
                 space.leave(id, &mut out);
             }
         }
-        for pending in [&mut starts, &mut deferred_stops, &mut stops] {
+        for pending in [&mut starts, &mut deferred_stops, &mut media.stops] {
             for key in pending.0.keys().cloned().collect::<Vec<_>>() {
                 pending.finish(&key, Some("Space closed"));
             }

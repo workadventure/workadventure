@@ -231,7 +231,9 @@ async fn request_egress_stop(livekit: &Livekit, egress_id: &str) -> Result<(), S
 
 impl Media {
     /// stopEgress, off the actor; a recording that already ended is not an error.
-    pub(super) fn stop_egress(&self, egress_id: &str) {
+    pub(super) fn stop_egress(&mut self, egress_id: &str) {
+        // A server-initiated stop can also acquire waiters before the RPC returns.
+        self.stops.0.entry(egress_id.to_owned()).or_default();
         let call = self.egress_calls.subscribe();
         let replies = self.replies.upgrade();
         let livekit = self.livekit.clone();
