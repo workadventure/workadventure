@@ -828,7 +828,9 @@ a Linux Docker host with the workspace npm dependencies installed. It uses
 `server-rust/target/debug/workadventure-server` by default. Pass an absolute
 path to a different Linux binary as the first argument.
 
-Two clients enter rooms on separate replicas and join the same space.
+Two clients connect to the dedicated WebSocket port on the replica opposite
+their room owner and join the same space. Each owner's local dump must show
+exactly its assigned room, the matching participant and the shared space.
 Each Chromium context publishes a synthetic camera and microphone using
 the invitation from its own WebSocket. The check requires increasing inbound
 audio bytes, video bytes and decoded frames for the opposite space user.

@@ -21,7 +21,7 @@ for slot in 0 1; do
         -v "$binary:/server:ro" -e SECRET_KEY=fixture -e SERVER_MODERATION_TOKEN=reader-test \
         -e SERVER_ROOM_ROUTING_TOKEN=route-test -e SERVER_ROOM_ROUTING_POD="$pod" \
         -e SERVER_MODERATION_SERVICE=moderation.test -e SERVER_MODERATION_REPLICAS=2 \
-        -e SERVER_HTTP_PORT=3100 -e STORAGE_DIRECTORY=/tmp/maps \
+        -e SERVER_HTTP_PORT=3100 -e PUSHER_WS_PORT=3001 -e STORAGE_DIRECTORY=/tmp/maps -e ADMIN_API_TOKEN=fixture \
         -e LIVEKIT_HOST=http://livekit:7880 -e LIVEKIT_API_KEY=devkey -e LIVEKIT_API_SECRET=secret \
         -e MAX_USERS_FOR_WEBRTC=1 \
         -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro \

@@ -6,11 +6,14 @@ const { randomUUID } = require("node:crypto");
 const proto = loadSync("messages/protos/services.proto", { defaults: true });
 const sockets = [];
 
+function host(slot) {
+    return "play-" + slot + ".moderation.test";
+}
+
 async function join(slot, map, name) {
-    const host = "play-" + slot + ".moderation.test:3100";
     let response;
     for (let attempt = 0; attempt < 50; attempt++) {
-        response = await fetch("http://" + host + "/anonymLogin", { method: "POST" }).catch(() => null);
+        response = await fetch("http://" + host(slot) + ":3100/anonymLogin", { method: "POST" }).catch(() => null);
         if (response?.ok) break;
         await delay(200);
     }
@@ -27,7 +30,7 @@ async function join(slot, map, name) {
         tabId: randomUUID(),
         connectionId: randomUUID(),
     });
-    const socket = new WebSocket("ws://" + host + "/ws/room?" + params, [authToken]);
+    const socket = new WebSocket("ws://" + host(slot) + ":3001/ws/room?" + params, [authToken]);
     sockets.push(socket);
     let nonce = 0;
     function send(message) {
@@ -66,9 +69,22 @@ async function join(slot, map, name) {
             for (const item of message.batchMessage?.payload ?? []) {
                 invitation ??= item.privateEvent?.spaceEvent?.livekitInvitationMessage;
             }
-            if (identity && invitation) resolve({ identity, invitation });
+            if (identity && invitation) resolve({ identity, invitation, roomId: params.get("roomId") });
         });
     });
+}
+
+async function checkOwner(slot, participant) {
+    const response = await fetch("http://" + host(slot) + ":3100/dump?token=fixture");
+    if (!response.ok) throw Error("room snapshot unavailable");
+    const rooms = await response.json();
+    const [room] = rooms;
+    if (rooms.length !== 1 || room.roomUrl !== participant.roomId) throw Error("unexpected room owner");
+    const [user] = room.users;
+    if (room.users.length !== 1 || user.spaceUserId !== participant.identity) throw Error("unexpected participant");
+    if (!room.spacesComplete || !user.spaces.includes("http://play.test.meeting.hall1")) {
+        throw Error("missing membership");
+    }
 }
 
 async function publish(browser, invitation) {
@@ -129,8 +145,11 @@ async function main() {
     try {
         phase = "LiveKit invitations";
         // The encoded room URLs hash to owners 0 and 1. Both join a space owned by replica 1.
-        const [alice, bob] = await Promise.all([join(0, "A", "Alice"), join(1, "C", "Bob")]);
+        // Enter through the opposite replica to exercise WebSocket forwarding in both directions.
+        const [alice, bob] = await Promise.all([join(1, "A", "Alice"), join(0, "C", "Bob")]);
         if (alice.identity === bob.identity) throw Error("duplicate identity");
+        phase = "room ownership";
+        await Promise.all([checkOwner(0, alice), checkOwner(1, bob)]);
         phase = "publishing";
         const [first, second] = await Promise.all([
             publish(browser, alice.invitation),
