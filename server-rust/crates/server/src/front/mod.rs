@@ -140,6 +140,73 @@ mod tests {
         );
     }
 
+    async fn branded_server(
+        admin: Router,
+    ) -> (reqwest::Client, String, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
+        let admin_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", admin_listener.local_addr().unwrap());
+        let admin_task = tokio::spawn(async move { axum::serve(admin_listener, admin).await.unwrap() });
+
+        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
+        let mut state = AppState::new(config);
+        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        state.admin =
+            Some(crate::admin_api::AdminApi::with(&base, "test", json!({"api/domain/verify":"v1"}), client.clone()));
+        *state.front.template.write() =
+            Some(Template::parse("<title>{{ title }}</title>{{ description }}{{{ cssVariablesOverride }}}").unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
+
+        (client, server, task, admin_task)
+    }
+
+    #[tokio::test]
+    async fn shared_room_paths_keep_each_domains_brand_and_logout_destination() {
+        use axum::extract::Query;
+        use std::collections::HashMap;
+
+        const PATH: &str = "/@/shared/world/lobby";
+        const TENANTS: [(&str, &str, &str); 2] =
+            [("north.test", "North", "#224488"), ("south.test:8443", "South", "#884422")];
+        let admin = Router::new()
+            .route("/api/map", get(|Query(q): Query<HashMap<String, String>>| async move {
+                let (_, title, color) = TENANTS.iter().find(|(host, _, _)| q["playUri"] == format!("https://{host}{PATH}")).unwrap();
+                axum::Json(json!({"group":"shared","mapUrl":"https://maps.test/lobby.json","metatags":{"title":title,"themeColor":color}}))
+            }))
+            .route("/api/domain/verify", get(|Query(q): Query<HashMap<String, String>>| async move {
+                if TENANTS.iter().any(|(host, _, _)| q["uri"] == format!("https://{host}{PATH}")) {
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::FORBIDDEN
+                }
+            }));
+        let (client, server, task, admin_task) = branded_server(admin).await;
+        let request = |host: &str, path: &str| {
+            client.get(format!("{server}{path}")).header(header::HOST, host).header("x-forwarded-proto", "https")
+        };
+        let logout =
+            |host: &str, room: &str| request(host, "/logout").query(&[("playUri", room), ("token", "expired")]);
+        for (host, title, color) in TENANTS {
+            let room = format!("https://{host}{PATH}");
+            let page = request(host, PATH).send().await.unwrap().text().await.unwrap();
+            assert!(page.starts_with(&format!("<title>{title}</title>")));
+            let manifest: Value =
+                request(host, "/manifest.json").query(&[("url", &room)]).send().await.unwrap().json().await.unwrap();
+            assert_eq!(manifest["name"], title);
+            assert_eq!(manifest["theme_color"], color);
+            assert_eq!(manifest["start_url"], PATH);
+            let response = logout(host, &room).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::FOUND);
+            assert_eq!(response.headers()[header::LOCATION], room);
+        }
+        let denied = logout("north.test", &format!("https://other.test{PATH}")).send().await.unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert!(!denied.headers().contains_key(header::LOCATION));
+        task.abort();
+        admin_task.abort();
+    }
+
     #[tokio::test]
     async fn partial_admin_metatags_share_defaults_across_map_page_and_manifest() {
         let admin = Router::new().route(
@@ -157,20 +224,7 @@ mod tests {
                 }))
             }),
         );
-        let admin_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", admin_listener.local_addr().unwrap());
-        let admin_task = tokio::spawn(async move { axum::serve(admin_listener, admin).await.unwrap() });
-
-        let config = Config::load(Env::new([("SECRET_KEY".into(), "test".into())].into())).unwrap();
-        let mut state = AppState::new(config);
-        let client = reqwest::Client::new();
-        state.admin = Some(crate::admin_api::AdminApi::with(&base, "test", json!({}), client.clone()));
-        *state.front.template.write() =
-            Some(Template::parse("<title>{{ title }}</title>{{ description }}{{{ cssVariablesOverride }}}").unwrap());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let server = format!("http://{}", listener.local_addr().unwrap());
-        let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
-
+        let (client, server, task, admin_task) = branded_server(admin).await;
         let room = format!("{server}/@/acme/world/lobby");
         let description = "Create your own digital office, Metaverse and meet online with the world.";
         let map: Value = client
