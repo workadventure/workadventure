@@ -557,6 +557,36 @@ jobs:
           git diff --exit-code -- crates/server/analytics-catalog.json crates/server/openapi crates/server/src/admin_types \
             tools/admin-answers.schema.json tools/space-state.schema.json crates/core/src/space_state/generated.rs
 
+  continuous-integration-deployment:
+    name: "Continuous Integration Deployment"
+
+    runs-on: "ubuntu-latest"
+
+    steps:
+      - name: "Checkout"
+        uses: "actions/checkout@v5"
+
+      - name: "Setup Helm"
+        uses: azure/setup-helm@v4.0.0
+        with:
+          version: "v3.18.6"
+
+      - name: "Install PyYAML"
+        run: sudo apt-get install --yes python3-yaml
+
+      - name: "Install the chart dependencies"
+        run: |
+          helm repo add bitnami https://charts.bitnami.com/bitnami
+          helm repo add livekit https://helm.livekit.io
+          helm dependency build --skip-refresh
+        working-directory: "contrib/helm"
+
+      - name: "Check the chart"
+        run: /usr/bin/python3 server-rust/tools/check-helm.py
+
+      - name: "Check the release images and the compose overlays"
+        run: /usr/bin/python3 server-rust/tools/check-deploy.py
+
   continuous-integration-end-to-end-tests:
     name: "Continuous Integration checking End To End tests"
 
