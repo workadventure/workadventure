@@ -826,3 +826,22 @@ and Synapse 1.140.0, both play tests and the Rust moderation scenario passed.
 These runs paired the test binaries directly in containers. The workflow
 was parsed and its step order checked on the same Linux host,
 without dispatching GitHub Actions.
+
+### 2026-12-28 — Room items, shared prefabs and page branding
+
+- `cd70316a0` validates both JSON fields before delivering an item event.
+  The regression checks what another participant receives and what a late
+  joiner sees after each invalid update.
+- `f77b1c907` acknowledges a full editor's rename after a sibling map removed
+  the shared prefab. The storage callback can now leave the object untouched.
+  Editors with restricted access still need proof of ownership.
+- `3b30b8252` parses CSS colors with `css-color` and retains bare hex input.
+  A simulated Admin supplies RGB and named colors. The room HTML contains
+  both palettes, and invalid colors produce no CSS variables.
+
+The regressions failed before the fixes on remote Linux. The focused runs
+then passed 59 bot tests, 105 storage tests and 26 front tests.
+
+At `3b30b8252` the remote Rust 1.94.1 workspace passed formatting, locked
+all-target Clippy with warnings denied and all 902 default tests. The 26
+opt-in tests were excluded from this run.
