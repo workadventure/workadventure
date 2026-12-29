@@ -53,8 +53,8 @@ impl RoomActor {
         true
     }
 
-    pub(super) fn player_variable(&mut self, user: UserId, variable: &wa_core::user::PlayerVariable) {
-        let Some(author) = self.sessions.get(&user).cloned() else { return };
+    pub(super) fn player_variable(&mut self, user: UserId, variable: &wa_core::user::PlayerVariable) -> bool {
+        let Some(author) = self.sessions.get(&user).cloned() else { return false };
         let logged = author.info.is_logged;
         let siblings: Vec<_> = if variable.persist {
             self.room
@@ -72,35 +72,30 @@ impl RoomActor {
         } else {
             None
         };
-        if logged && variable.scope == pb::set_player_variable_message::Scope::Room as i32 && variable.value.is_empty()
-        {
-            for id in std::iter::once(user).chain(siblings.iter().copied()) {
-                if let Some(owner) = self.owners.get_mut(&id)
-                    && let Some(clear) = owner.expire_world_fallback(&variable.name, now)
-                {
-                    let change = wa_core::user::DetailsChange { variable: Some(clear), ..Default::default() };
-                    self.room.update_details(id, change, &mut Fanout::new(&mut self.sessions));
-                }
-            }
-        }
+        let apply = |owner: &mut OwnerVariables, writer: Option<&crate::redis_store::RedisStore>| {
+            let expired = owner.expire_other_scope(variable, now);
+            (expired, owner.apply(variable, writer, expires))
+        };
         // Commit in room mailbox order, before publishing to any owner or watcher.
-        if let Some(owner) = self.owners.get_mut(&user)
-            && let Some(resolved) = owner.apply(variable, Some(&self.app.redis), expires)
+        let (author_expired, resolved) =
+            self.owners.get_mut(&user).map(|owner| apply(owner, Some(&self.app.redis))).unwrap_or_default();
+        if let Some(resolved) = resolved
             && (resolved.value != variable.value || !siblings.is_empty())
         {
             send_owner_variable(&author, user, resolved);
         }
         for id in siblings {
-            let resolved = match self.owners.get_mut(&id) {
-                Some(owner) => owner.apply(variable, None, expires),
-                None => Some(variable.clone()),
+            let (expired, resolved) = match self.owners.get_mut(&id) {
+                Some(owner) => apply(owner, None),
+                None => (false, Some(variable.clone())),
             };
             let change = wa_core::user::DetailsChange { variable: Some(variable.clone()), ..Default::default() };
-            self.room.update_details(id, change, &mut Fanout::new(&mut self.sessions));
+            self.room.update_details_with_expiry(id, change, expired, &mut Fanout::new(&mut self.sessions));
             if let (Some(session), Some(value)) = (self.sessions.get(&id), resolved) {
                 send_owner_variable(session, id, value);
             }
         }
+        author_expired
     }
 
     pub(super) fn read_variable(&mut self, name: String, reply: tokio::sync::oneshot::Sender<Option<String>>) {

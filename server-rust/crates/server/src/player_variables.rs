@@ -157,21 +157,15 @@ impl OwnerVariables {
         (VisibleVariables::new(room, world), owner)
     }
 
-    /// Clear a stale fallback before a room deletion can expose it to the owner or observers.
-    pub(crate) fn expire_world_fallback(&mut self, name: &str, now: u64) -> Option<PlayerVariable> {
-        let world = self.world.as_mut()?;
-        if world.saved.get(name)?.expires? > now {
-            return None;
+    /// Discard an expired override or fallback before resolving the new value.
+    pub(crate) fn expire_other_scope(&mut self, update: &PlayerVariable, now: u64) -> bool {
+        let Some(world) = self.world.as_mut() else { return false };
+        let other = if update.scope == Scope::World as i32 { &mut self.room } else { world };
+        if other.saved.get(&update.name).and_then(|s| s.expires).is_some_and(|expiry| expiry <= now) {
+            other.saved.remove(&update.name);
+            return true;
         }
-        world.saved.remove(name);
-        Some(PlayerVariable {
-            name: name.to_owned(),
-            value: String::new(),
-            public: false,
-            scope: Scope::World as i32,
-            persist: false,
-            ttl: None,
-        })
+        false
     }
 
     /// Only the author persists the write. Siblings retain their own transient overrides.

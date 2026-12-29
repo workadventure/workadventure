@@ -509,7 +509,17 @@ impl Room {
         }
     }
 
-    pub fn update_details(&mut self, id: UserId, mut change: DetailsChange, sink: &mut impl Sink) {
+    pub fn update_details(&mut self, id: UserId, change: DetailsChange, sink: &mut impl Sink) {
+        self.update_details_with_expiry(id, change, false, sink);
+    }
+
+    pub fn update_details_with_expiry(
+        &mut self,
+        id: UserId,
+        mut change: DetailsChange,
+        other_scope_expired: bool,
+        sink: &mut impl Sink,
+    ) {
         let Some(user) = self.users.get_mut(&id) else { return };
         let was_silent = user.appearance.availability.is_silent();
         let a = &mut user.appearance;
@@ -531,7 +541,7 @@ impl Room {
             a.say = (!say.message.is_empty()).then(|| say.clone());
         }
         if let Some(variable) = &mut change.variable
-            && !a.variables.apply(variable)
+            && !a.variables.apply(variable, other_scope_expired)
         {
             change.variable = None;
         }

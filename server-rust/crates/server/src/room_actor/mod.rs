@@ -1112,10 +1112,8 @@ impl RoomActor {
     }
 
     fn handle_details(&mut self, user: UserId, change: wa_core::user::DetailsChange) {
-        if let Some(variable) = &change.variable {
-            self.player_variable(user, variable);
-        }
-        self.room.update_details(user, change, &mut Fanout::new(&mut self.sessions));
+        let expired = change.variable.as_ref().is_some_and(|variable| self.player_variable(user, variable));
+        self.room.update_details_with_expiry(user, change, expired, &mut Fanout::new(&mut self.sessions));
     }
 
     fn send_position(&self, user: UserId, target: &wa_core::room::User, action: pb::ask_position_message::AskType) {

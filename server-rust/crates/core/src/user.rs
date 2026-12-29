@@ -165,9 +165,17 @@ impl VisibleVariables {
     }
 
     /// Return whether observers need an update. Only expose the effective public value.
-    pub(crate) fn apply(&mut self, update: &mut PlayerVariable) -> bool {
+    pub(crate) fn apply(&mut self, update: &mut PlayerVariable, other_scope_expired: bool) -> bool {
         let name = &update.name;
         let was_visible = self.get(name).is_some();
+        // Resolve both changes together so an old public fallback is never broadcast in between.
+        if other_scope_expired && let Some(world) = &mut self.world {
+            if update.scope == 1 {
+                self.room.remove(name);
+            } else {
+                world.remove(name);
+            }
+        }
         if update.scope == 1
             && let Some(world) = &mut self.world
         {

@@ -790,6 +790,57 @@ async fn fractional_ttl_caps_both_scopes_on_a_fresh_login() {
 
 #[tokio::test]
 #[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
+async fn a_world_write_replaces_an_expired_room_override_without_reconnecting() {
+    let PlayerFixture { mut redis, state, server, token, world_key, room_key, .. } =
+        player_fixture_with_config(config_with_ttl("0.5")).await;
+    redis.hset::<_, _, _, ()>(&world_key, "badge", ":1:2").await.unwrap();
+    let (mut a, mut first) = bot_with_ids(&server, LOBBY, "A", 50, 50, token.clone(), "a", "first").await;
+    let (b, mut second) = bot_with_ids(&server, LOBBY, "B", 180, 50, token, "b", "second").await;
+    let observer = create("test", Claims { identifier: "observer".into(), ..Default::default() });
+    let (_viewer, mut live) = bot_with_ids(&server, LOBBY, "Watcher", 280, 50, observer, "c", "watch").await;
+    let badge = |id| {
+        move |m: &Incoming| {
+            let Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) = m else { return None };
+            let variable = d.details.as_ref()?.set_variable.as_ref()?;
+            (d.user_id == id && variable.name == "badge").then(|| variable.value.clone())
+        }
+    };
+    save(&mut a, Scope::Room, "badge", "3").await;
+    for (id, inbox) in [(b.user_id, &mut second), (a.user_id, &mut first)] {
+        assert_eq!(inbox.expect(WAIT, badge(id)).await.unwrap(), "3");
+        assert_eq!(live.expect(WAIT, badge(id)).await.unwrap(), "");
+        inbox.clear();
+    }
+    live.clear();
+    tokio::time::timeout(WAIT, state.redis.drain()).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while redis.hexists::<_, _, bool>(&room_key, "badge").await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    a.send(pb::client_to_server_message::Message::SetPlayerDetailsMessage(pb::SetPlayerDetailsMessage {
+        set_variable: Some(pb::SetPlayerVariableMessage {
+            scope: Scope::World as i32,
+            name: "badge".into(),
+            value: "7".into(),
+            public: true,
+            persist: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    for (id, inbox) in [(a.user_id, &mut first), (b.user_id, &mut second)] {
+        assert_eq!(inbox.expect(WAIT, badge(id)).await.unwrap(), "7");
+        assert_eq!(live.expect(WAIT, badge(id)).await.unwrap(), "7");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis on localhost at WA_TEST_REDIS_PORT"]
 async fn deleting_a_room_override_never_republishes_an_expired_world_value() {
     let PlayerFixture { mut redis, state, server, token, world_key, room_key, .. } =
         player_fixture_with_config(config_with_ttl("0.5")).await;
