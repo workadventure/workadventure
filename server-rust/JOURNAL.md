@@ -978,3 +978,16 @@ PARITY.md reached real HTML5 session redirects but did not exercise media.
 The final executable passed both Chromium long URL checks against an isolated
 provider and desktop listener. Rust formatting and Clippy passed with warnings
 denied. The remote checksums matched all 13 changed Rust files.
+
+### Returning viewers, LiveKit settings, recording delivery and copied audio
+
+Remote checks against the refactor including upstream master `4db52edbb`
+
+- Media and attachment checks passed 44 server unit tests and 130 bot scenarios.
+  After the subscription changes, 40 core space tests and 98 bot scenarios passed.
+  The selections overlap. Formatting and Clippy with warnings denied passed.
+- Both LiveKit cases skipped by the regular bot run passed in the 27 opt-in
+  checks using disposable services on the VM.
+- The frontend test reproduced peer replacement on a repeated WebRTC announcement
+  and missed cleanup on a subsequent switch. All 121 Space and LiveKit tests
+  passed after the fix. SHA-256 checks matched the 14 source and test files.

@@ -2197,3 +2197,19 @@ saw the same strokes, viewers could leave drawing mode and pointer highlights fa
 creating saved elements. Regenerating the base JSON schema and Rust types produced no diff.
 
 The server validates writes, attributes each element to its sender, limits each share to 500 elements and clears annotations when sharing ends. Drafts and presenter effects are transient. The Rust state flattens the generated base alongside the annotation types in `crates/core/src/space_state/annotations.rs`.
+
+### Broadcast resubscription, recording callbacks and copied audio
+
+- A viewer receives the current media strategy before peer negotiation or a LiveKit
+  invitation on each subscription. Inactive listeners skip strategy changes.
+  The WebSocket regression is
+  `broadcast_resubscription_announces_the_strategy_before_webrtc`.
+  The frontend keeps its peer on repeated announcements and releases stale peers
+  when a viewer misses finalization. The Space test uses a mock WebRTC peer.
+- Incomplete world credentials allow a later lookup to recover. LiveKit RPCs
+  accept WebSocket signaling URLs. The opt-in Admin tests use a disposable
+  LiveKit room. A signed recording callback after teardown preserves missing
+  protobuf filenames as empty strings in the Admin request.
+- Copying audio preserves literal plus signs in the saved URL. The playback
+  regression serves different content under the space and plus variants and
+  checks the bytes returned by HTTP.
