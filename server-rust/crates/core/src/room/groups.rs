@@ -321,19 +321,24 @@ impl Room {
         if self.groups[&g].locked {
             return;
         }
-        let (x, y) = (self.groups[&g].x, self.groups[&g].y);
-        for u in self.user_grid.query_circle(x, y, self.config.group_radius) {
-            if self.groups[&g].users.len() >= self.config.max_per_group {
-                return;
+        let radius = self.config.group_radius;
+        while self.groups[&g].users.len() < self.config.max_per_group {
+            let start = (self.groups[&g].x, self.groups[&g].y);
+            let initial_size = self.groups[&g].users.len();
+            for u in self.user_grid.query_circle(start.0, start.1, radius) {
+                let user = &self.users[&u];
+                let center = (self.groups[&g].x, self.groups[&g].y);
+                if user.available_for_group() && distance(user.xy(), center) < radius {
+                    self.group_join(g, u, sink);
+                    self.group_update_position(g, sink);
+                    if self.groups[&g].users.len() >= self.config.max_per_group {
+                        return;
+                    }
+                }
             }
-            let user = &self.users[&u];
-            if !user.available_for_group() {
-                continue;
-            }
-            let center = (self.groups[&g].x, self.groups[&g].y);
-            if distance(user.xy(), center) < self.config.group_radius {
-                self.group_join(g, u, sink);
-                self.group_update_position(g, sink);
+            // Each shift admits at least one player and may bring a stationary neighbor into range.
+            if self.groups[&g].users.len() == initial_size || start == (self.groups[&g].x, self.groups[&g].y) {
+                break;
             }
         }
     }

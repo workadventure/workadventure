@@ -570,6 +570,26 @@ fn a_full_bubble_lets_nobody_in() {
 }
 
 #[test]
+fn returning_online_reaches_neighbors_of_the_new_bubble_center_without_another_move() {
+    let config = RoomConfig { minimum_distance: 32.0, group_radius: 48.0, max_per_group: 4, ..RoomConfig::default() };
+    let mut room = Room::new("r", config, Box::new(FixedClock));
+    let mut log = Log::default();
+    let a = join(&mut room, &mut log, "a", at(99, 100));
+    let b = join_with(&mut room, &mut log, "b", at(101, 100), Availability::DO_NOT_DISTURB, screen());
+    let c = join(&mut room, &mut log, "c", at(144, 100));
+    let d = join(&mut room, &mut log, "d", at(139, 133));
+    assert_eq!(room.group_count(), 0);
+
+    // D is outside the initial radius, but within reach once C shifts the center.
+    room.update_details(b, DetailsChange { availability: Availability::ONLINE, ..DetailsChange::default() }, &mut log);
+    let group = room.user(a).unwrap().group.unwrap();
+    for id in [b, c, d] {
+        assert_eq!(room.user(id).unwrap().group, Some(group));
+    }
+    assert_eq!(log.0.iter().filter(|(_, event)| event.starts_with("joinSpace ")).count(), 4);
+}
+
+#[test]
 fn a_silent_player_stays_out_and_leaves_when_going_silent() {
     let mut room = room();
     let mut log = Log::default();
