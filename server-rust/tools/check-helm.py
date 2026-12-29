@@ -2,7 +2,7 @@
 
 from itertools import product
 from pathlib import Path
-from subprocess import check_output
+from subprocess import PIPE, CalledProcessError, check_output
 
 import yaml
 
@@ -11,10 +11,10 @@ CHART = Path(__file__).resolve().parents[2] / "contrib/helm"
 PREFIX = "probe-workadventure-"
 
 
-def render(**options):
+def render(*, stderr=None, **options):
     values = {"mapstorage.secretEnv.AUTHENTICATION_PASSWORD": "fixture", **options}
     flags = ",".join(f"{key}={str(value).lower() if isinstance(value, bool) else value}" for key, value in values.items())
-    output = check_output(["helm", "template", "probe", str(CHART), "--set", flags])
+    output = check_output(["helm", "template", "probe", str(CHART), "--set", flags], stderr=stderr)
     return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(output) if d}
 
 
@@ -37,6 +37,7 @@ def check(rust, persistent, livekit):
         values["back.secretEnv.LIVEKIT_API_KEY"] = "fixture"
         values["commonSecretEnv.LIVEKIT_API_SECRET"] = "x" * 36
     docs = render(**values)
+    assert ("Service", PREFIX + "moderation") not in docs
     play = docs["Deployment", PREFIX + "play"]
     pod = play["spec"]["template"]["spec"]
     assert pod["volumes"][-1]["name"] == "extra"
@@ -105,7 +106,54 @@ def check_front(single_domain):
         assert env["ASSETS_URL"] == f"https://{host}"
 
 
+def check_moderation():
+    values = {
+        "server.enabled": True,
+        "server.moderation.enabled": True,
+        "server.moderation.existingSecret": "peer-auth",
+        "play.replicaCount": 2,
+        "play.roomApiService.port": 18982,
+        "mapstorage.persistence.enabled": False,
+        "ingress.enabled": True,
+    }
+    docs = render(**values)
+    play = docs["Deployment", PREFIX + "play"]["spec"]
+    container = play["template"]["spec"]["containers"][0]
+    env = {e["name"]: e for e in container["env"]}
+    assert play["strategy"]["type"] == "Recreate"
+    assert env["SERVER_MODERATION_REPLICAS"]["value"] == str(play["replicas"]) == "2"
+    assert env["SERVER_MODERATION_POD_IP"]["valueFrom"]["fieldRef"]["fieldPath"] == "status.podIP"
+    assert env["SERVER_MODERATION_TOKEN"]["valueFrom"]["secretKeyRef"] == {
+        "name": "peer-auth", "key": "SERVER_MODERATION_TOKEN",
+    }
+    name = env["SERVER_MODERATION_SERVICE"]["value"]
+    service = docs["Service", name]["spec"]
+    assert service["clusterIP"] == "None" and service["publishNotReadyAddresses"]
+    assert service["selector"] == play["selector"]["matchLabels"]
+    ports = {port["name"]: port["containerPort"] for port in container["ports"]}
+    (port,) = service["ports"]
+    assert port["port"] == ports[port["targetPort"]] == int(env["SERVER_MODERATION_PORT"]["value"]) == 50053
+    (public,) = docs["Service", PREFIX + "room-api"]["spec"]["ports"]
+    assert public["port"] == 18982 and ports[public["targetPort"]] == 50051
+    assert all(name not in str(doc["spec"]) for (kind, _), doc in docs.items() if kind == "Ingress")
+    for key, value, message in [
+        ("server.enabled", False, "requires server.enabled"),
+        ("play.autoscaling.enabled", True, "fixed positive"),
+        ("play.replicaCount", 0, "fixed positive"),
+        ("server.moderation.existingSecret", "", "existingSecret is required"),
+        ("play.extraEnvVars[0].name", "SERVER_MODERATION_TOKEN", "overrides"),
+    ]:
+        try:
+            render(stderr=PIPE, **{**values, key: value})
+        except CalledProcessError as error:
+            assert message in error.stderr.decode(), key
+        else:
+            raise AssertionError(f"accepted invalid moderation setting {key}")
+    print("moderation discovery and listener isolation passed")
+
+
 if __name__ == "__main__":
+    check_moderation()
     for single_domain in (True, False):
         check_front(single_domain)
     for case in product((True, False), (True, False), ("off", "generated", "configured")):

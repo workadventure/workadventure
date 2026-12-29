@@ -1,0 +1,33 @@
+{{- if .Values.server.moderation.enabled }}
+{{- if not .Values.server.enabled }}
+{{- fail "server.moderation.enabled requires server.enabled" }}
+{{- end }}
+{{- if or .Values.play.autoscaling.enabled (lt (int .Values.play.replicaCount) 1) }}
+{{- fail "Moderation discovery requires a fixed positive play.replicaCount and disabled play.autoscaling" }}
+{{- end }}
+{{- range $component := list .Values.back .Values.mapstorage .Values.play }}
+{{- range $entry := $component.extraEnvVars }}
+{{- if hasPrefix "SERVER_MODERATION_" $entry.name }}
+{{- fail "Remove SERVER_MODERATION_ overrides from extraEnvVars when moderation discovery is enabled" }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "workadventure.fullname" . }}-moderation
+  labels:
+    {{- include "workadventure.labels" . | nindent 4 }}
+    role: moderation
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "workadventure.selectorLabels" . | nindent 4 }}
+    role: play
+  ports:
+    - name: moderation
+      port: 50053
+      targetPort: moderation
+      protocol: TCP
+{{- end }}

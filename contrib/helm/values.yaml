@@ -186,6 +186,11 @@ livekit-egress:
 server:
   enabled: false
   mapStoragePort: 3002
+  # Rust only. Fixed play replicas, private port 50053, Recreate upgrades.
+  # Provide a Secret containing SERVER_MODERATION_TOKEN and encrypt pod traffic.
+  moderation:
+    enabled: false
+    existingSecret: ""
 
 # #########################################################
 # play service

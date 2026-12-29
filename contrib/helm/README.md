@@ -11,6 +11,39 @@ This Helm chart deploys Workadventure on Kubernetes.
     helm repo add workadventure https://charts.workadventu.re/
     helm install workadventure workadventure/workadventure
 
+## Rust moderation discovery
+
+For a fixed group of Rust play pods, enable discovery so IP ban previews and
+submissions include sessions from every replica. The default is off. Supply
+a Kubernetes Secret in the release namespace with a dedicated, nonempty
+`SERVER_MODERATION_TOKEN` key. Use printable ASCII without spaces. Keep TCP
+50053 private to the play pods and encrypt pod traffic at the network layer.
+The internal gRPC connection carries credentials and IP addresses in plaintext.
+
+```yaml
+server:
+  enabled: true
+  moderation:
+    enabled: true
+    existingSecret: play-moderation
+play:
+  replicaCount: 2
+  autoscaling:
+    enabled: false
+```
+
+This example assumes a Rust image and storage accessible to all replicas.
+The chart creates a headless Service for discovery. The Room API Ingress
+continues to use a separate listener. Do not set a manual peer list alongside
+discovery. A missing replica, an extra address or a failed RPC disables IP
+selection and limits bans to the account.
+
+**Upgrades interrupt active sessions.** Discovery uses `Recreate` to prevent
+old and new replica groups from serving at once. DNS can lag pod replacements.
+The expected count detects incomplete responses but cannot prove freshness
+when one address replaces another. To return to local moderation, disable
+`server.moderation.enabled` and run a single replica.
+
 ## Version numbering and upgrading
 
 Versions of the Helm chart are aligned with the versions of the WorkAdventure Docker image. 

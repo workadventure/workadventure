@@ -17,7 +17,7 @@ spec:
   {{- if not .Values.play.autoscaling.enabled }}
   replicas: {{ .Values.play.replicaCount }}
   {{- end }}
-  {{- if $mountMaps }}
+  {{- if or $mountMaps .Values.server.moderation.enabled }}
   strategy:
     type: Recreate
   {{- end }}
@@ -113,6 +113,23 @@ spec:
             {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
             {{- end }}
             {{- end }}
+            {{- if .Values.server.moderation.enabled }}
+            - name: SERVER_MODERATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "server.moderation.existingSecret is required" .Values.server.moderation.existingSecret | quote }}
+                  key: SERVER_MODERATION_TOKEN
+            - name: SERVER_MODERATION_SERVICE
+              value: {{ include "workadventure.fullname" . }}-moderation
+            - name: SERVER_MODERATION_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: SERVER_MODERATION_REPLICAS
+              value: {{ .Values.play.replicaCount | quote }}
+            - name: SERVER_MODERATION_PORT
+              value: "50053"
+            {{- end }}
             # Match the Service targets even when an inherited ConfigMap sets a different port.
             - name: SERVER_HTTP_PORT
               value: {{ .Values.play.service.port | quote }}
@@ -141,6 +158,11 @@ spec:
             - name: grpc
               containerPort: 50051
               protocol: TCP
+            {{- if .Values.server.moderation.enabled }}
+            - name: moderation
+              containerPort: 50053
+              protocol: TCP
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /ping
