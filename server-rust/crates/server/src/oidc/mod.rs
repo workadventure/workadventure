@@ -104,32 +104,38 @@ fn redirect(to: &str, cookies: &[String]) -> Response {
 
 /// The id_token: signed by the provider, for this client, not expired, carrying the nonce of this login.
 async fn verify_id_token(state: &AppState, p: &Provider, id_token: &str, nonce: &str) -> Result<Value, String> {
-    use jsonwebtoken::{Algorithm, DecodingKey, Validation, jwk::JwkSet};
+    use jsonwebtoken::{Algorithm, DecodingKey, Validation};
     let oidc = state.oidc.as_ref().ok_or("OpenID is not configured")?;
     let header = jsonwebtoken::decode_header(id_token).map_err(|e| e.to_string())?;
-    let key = if matches!(header.alg, Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512) {
+    let keys = if matches!(header.alg, Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512) {
         if oidc.client_secret.is_empty() {
             return Err("HMAC id_token requires a non-empty client secret".into());
         }
-        DecodingKey::from_secret(oidc.client_secret.as_bytes())
+        vec![DecodingKey::from_secret(oidc.client_secret.as_bytes())]
     } else {
         let uri = p.jwks_uri.as_deref().ok_or("no jwks_uri")?;
-        let keys: JwkSet = config::provider_json(state.http.get(uri), "key set").await?;
-        let jwk = match &header.kid {
-            Some(kid) => keys.find(kid),
-            None => keys.keys.first(),
-        }
-        .ok_or("no key of the JWKS matches the id_token")?;
-        DecodingKey::from_jwk(jwk).map_err(|e| e.to_string())?
+        config::provider_json::<config::KeySet>(state.http.get(uri), "key set").await?.candidates(header.kid.as_deref())
     };
     let mut v = Validation::new(header.alg);
-    v.set_issuer(&[&p.issuer]);
     v.set_audience(&[&oidc.client_id]);
     v.set_required_spec_claims(&["exp", "iss", "aud"]);
     v.leeway = 60;
-    let claims = jsonwebtoken::decode::<Value>(id_token, &key, &v)
-        .map_err(|e| format!("{e} (header alg {:?}, kid {:?})", header.alg, header.kid))?
-        .claims;
+    // Like openid-client, try each candidate: key ids are optional and not always unique.
+    let mut failure = "no key of the JWKS matches the id_token".to_owned();
+    let claims = keys
+        .iter()
+        .find_map(|key| match jsonwebtoken::decode::<Value>(id_token, key, &v) {
+            Ok(token) => Some(token.claims),
+            Err(e) => {
+                failure = format!("{e} (header alg {:?}, kid {:?})", header.alg, header.kid);
+                None
+            }
+        })
+        .ok_or(failure)?;
+    let issuer = p.issuer_for(&claims).ok_or("the id_token names no tenant")?;
+    if claims["iss"].as_str() != Some(issuer.as_str()) {
+        return Err("the id_token's issuer is not this provider".into());
+    }
     if claims["nonce"].as_str() != Some(nonce) {
         return Err("the id_token's nonce is not this login's".into());
     }
@@ -564,9 +570,9 @@ async fn after_logout_url(state: &AppState, play_uri: &str) -> Option<String> {
     (matches!(target.scheme(), "http" | "https") && target.origin() != issuer.origin()).then(|| target.into())
 }
 
-async fn logout_provider(state: &AppState, claims: Option<Claims>) -> Option<Provider> {
+async fn logout_provider(state: &AppState, claims: Claims) -> Option<Provider> {
     let oidc = state.oidc.as_ref()?;
-    let Claims { access_token, encrypted_refresh_token, .. } = claims.unwrap_or_default();
+    let Claims { access_token, encrypted_refresh_token, .. } = claims;
     let access_token = access_token.filter(|token| !token.is_empty());
     if access_token.is_none() && !oidc.rp_initiated_logout {
         return None;
@@ -617,7 +623,9 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap, RawQuery(q): 
         return (StatusCode::FORBIDDEN, "Unauthorized domain in playUri").into_response();
     }
     // An expired token still signs the user out.
-    let claims = jwt::verify_ignoring_expiry(&state.config.secret_key, token).ok();
+    let Ok(claims) = jwt::verify_ignoring_expiry(&state.config.secret_key, token) else {
+        return (StatusCode::UNAUTHORIZED, "Invalid token").into_response();
+    };
     let fetched_provider = logout_provider(&state, claims).await;
     if let (Some(oidc), Some(p)) = (state.oidc.as_ref(), fetched_provider.as_ref())
         && oidc.rp_initiated_logout
