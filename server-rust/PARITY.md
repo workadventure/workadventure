@@ -938,11 +938,12 @@ and queues the change for room actors. A pending editor save checks its own
 base version because a delayed notice may refer to the version it already
 loaded. The receiver does not repeat the webhook.
 
-With the relay enabled, disk writers lock the storage root across map
-mutations. Editor saves compare the current file with the digest of the
-loaded bytes under that lock. This requires a shared filesystem that honors
-exclusive advisory locks on directories across hosts. An uncoordinated
-writer can bypass this protection.
+With the relay enabled, disk writers take an exclusive advisory lock on
+`.wa-upload-lock` in the storage root. Editor saves compare the current file
+with the digest of the loaded bytes under that lock. Root ZIP replacement
+and root deletion retain the lock file. Every writer must use the same file
+and a filesystem that propagates locks and replacements across hosts. Drain
+writers when switching between directory locks and file locks.
 
 S3 PATCH requests always require an ETag and use If-Match. On HTTP 409,
 reload the map and reapply the intended change. Coordinated S3 editors also
@@ -953,7 +954,7 @@ can precede persistence. There is no automatic merge between editors.
 With the map relay enabled, an editor previews which attachments a command
 would remove. Cleanup checks their observed file digests or S3 ETags after
 the WAM save. A changed or unverified attachment stays in storage. Disk
-writers take the shared directory lock during cleanup, copy and undo.
+writers take the shared file lock during cleanup, copy and undo.
 The S3 backend must enforce `If-Match` on DELETE and `If-None-Match: *`
 on PUT. Undo cannot overwrite a newly occupied path. These checks compare
 content versions and cannot distinguish identical reuploads with the same

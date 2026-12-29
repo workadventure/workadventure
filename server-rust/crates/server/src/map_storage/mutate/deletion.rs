@@ -334,6 +334,9 @@ impl Deletion {
         }
         walk(target, |file, kind| {
             let rel = file.strip_prefix(root).expect("walk stays under storage root").to_string_lossy();
+            if rel == map_storage::publication::DISK_LOCK {
+                return Ok(());
+            }
             if kind.is_dir() {
                 if file != root {
                     std::fs::remove_dir(file)?;

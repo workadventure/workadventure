@@ -62,9 +62,17 @@ response if the caller is present and the expected pod count is not exceeded.
 
 For shared map storage, add `SERVER_MAP_CHANGE_TOKEN` and set
 `server.moderation.relayMapChanges: true` to invalidate remote caches and
-notify players after HTTP map changes. Use the same storage root or bucket
-and the same domain layout on every pod. Shared disk storage must support
-exclusive advisory directory locks across pods. S3 storage must return ETags
+notify players after HTTP map changes and successful editor saves. Use the
+same storage root or bucket and the same domain layout on every pod.
+
+Shared disk writers need read and write access to the persistent
+`.wa-upload-lock` file in the storage root. The filesystem must honor
+exclusive file locks across pods and make replacements visible to the next
+writer. Keep this file in place during cleanup. Drain all writers before
+upgrading from or rolling back to a release that locks the directory.
+The two lock types cannot coordinate a rolling upgrade.
+
+S3 storage must return ETags
 and enforce If-Match and If-None-Match on writes. Route editor sessions and multi-file
 operations for a physical map to one writer. A failed notification leaves
 the committed file in place and logs a warning. Reload affected replicas before serving stale cached maps.

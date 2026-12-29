@@ -1449,6 +1449,23 @@ returned a room connection message. Public, API and map pings returned
 `/map-storage/map-storage/room.wam`. Requests to `/room-api-other`,
 `/roomApiXRoomApi/broadcastEvent` and `/map-storage-old/ping` returned 404.
 
+### Concurrent map writes from two NFS clients
+
+Two Linux 6.1.0-59-amd64 guests ran separate Rust servers on one remote
+QEMU host. One guest exported an ext4 filesystem over NFSv4.1. Both guests
+mounted the export as clients with network locking and enabled map
+coordination. Each server received ten JSON PATCH requests adding distinct
+metadata keys to the same WAM. The check compared the exact set of keys and
+values in both final reads with the successful responses.
+
+With directory locking at `1d9268198`, 14 requests returned 200 and six
+returned 500. Both readers saw 14 keys, but a successful change was missing
+and a failed change was present. With a persistent writable lock file, all
+20 requests succeeded and both readers saw exactly their 20 changes. This
+passed with `lookupcache=none,actimeo=0` and again with default caching.
+The test covered concurrent writes while both nodes were healthy. It did
+not simulate network partitions or NFS server failover.
+
 ### Shared attachment cleanup and cross-host PATCH
 
 The delayed-save regression first deleted another writer's replacement.

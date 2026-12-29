@@ -9,6 +9,9 @@ use sha2::{Digest, Sha256};
 
 use super::Storage;
 
+// The upload prefix keeps this inode outside the public storage namespace.
+pub(super) const DISK_LOCK: &str = ".wa-upload-lock";
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Origin {
     Disk([u8; 32]),
@@ -16,19 +19,33 @@ pub(super) enum Origin {
 }
 
 impl Storage {
-    // Always take the in-process write lock first. The root survives file renames,
-    // directory replacements and deletion of the last map. Never lock a WAM inode.
+    // Take the process write lock first. Directory locks can be local to each
+    // NFS client. Use one writable, persistent file across renames and root clears.
     pub(super) async fn disk_guard(&self) -> io::Result<Option<File>> {
         if !self.coordinated || self.objects.is_some() {
             return Ok(None);
         }
         tokio::fs::create_dir_all(&self.root).await?;
-        let mut root = tokio::fs::File::open(&self.root).await?.into_std().await;
+        let path = self.root.join(DISK_LOCK);
+        match tokio::fs::symlink_metadata(&path).await {
+            Ok(meta) if !meta.is_file() => return Err(io::ErrorKind::InvalidInput.into()),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut lock = tokio::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .await?
+            .into_std()
+            .await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let (file, result) = tokio::task::spawn_blocking(move || {
-                let result = root.try_lock();
-                (root, result)
+                let result = lock.try_lock();
+                (lock, result)
             })
             .await
             .map_err(io::Error::other)?;
@@ -40,7 +57,7 @@ impl Storage {
                 }
                 Err(std::fs::TryLockError::WouldBlock) => tokio::time::sleep(Duration::from_millis(10)).await,
             }
-            root = file;
+            lock = file;
         }
     }
 

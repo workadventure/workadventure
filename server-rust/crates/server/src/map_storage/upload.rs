@@ -349,6 +349,9 @@ fn unpack(
             } else if kind.is_file() {
                 let rel = path.strip_prefix(dir).expect("entry below upload directory");
                 let name = rel.to_str().ok_or((StatusCode::INTERNAL_SERVER_ERROR, "Invalid file name".into()))?;
+                if name == super::publication::DISK_LOCK {
+                    continue;
+                }
                 existing.push(name.replace(std::path::MAIN_SEPARATOR, "/"));
             } else {
                 return Err((StatusCode::CONFLICT, "Unsupported entry in upload directory".into()));

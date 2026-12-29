@@ -3607,6 +3607,33 @@ async fn replica_file_updates_reach_wam_aliases_known_only_to_the_reader() {
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn root_archive_and_delete_keep_the_same_shared_writer_lock() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("storage");
+    std::fs::create_dir(&root).unwrap();
+    let mount = dir.path().join("mount");
+    symlink(&root, &mount).unwrap();
+    let SharedMaps { maps, .. } = shared_maps(&mount).await;
+    let client = reqwest::Client::new();
+    let lock = root.join(".wa-upload-lock");
+    let held = std::fs::File::options().create_new(true).read(true).write(true).open(&lock).unwrap();
+    let inode = held.metadata().unwrap().ino();
+    held.try_lock().unwrap();
+    let upload = upload_map_archive(&client, &maps, "scene.tmj", TILED_MAP);
+    tokio::pin!(upload);
+    assert!(tokio::time::timeout(Duration::from_millis(150), &mut upload).await.is_err());
+    held.unlock().unwrap();
+    assert_eq!(tokio::time::timeout(WAIT, upload).await.unwrap().status(), 200);
+    assert_eq!(std::fs::metadata(&lock).unwrap().ino(), inode);
+    assert!(root.join("scene.wam").is_file());
+    assert_eq!(client.delete(format!("{maps}/")).bearer_auth("t").send().await.unwrap().status(), 204);
+    assert!(!root.join("scene.wam").exists());
+    assert_eq!(std::fs::metadata(&lock).unwrap().ino(), inode);
+}
+
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn shared_disk_patches_preserve_every_successful_replica_update() {
     let root = tempfile::tempdir().unwrap();
