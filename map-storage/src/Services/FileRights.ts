@@ -52,7 +52,7 @@ export class FileRights {
             if (copy && !previous.some(({ id }) => id === property.id)) replaceable.add(copy.to);
         }
         for (const key of readable) {
-            if (previous.some((property) => this.refers(property, key))) continue;
+            if (previous.some((property) => this.opens(property, key))) continue;
             // eslint-disable-next-line no-await-in-loop
             await this.assertAccess("attach", key);
         }
@@ -65,7 +65,7 @@ export class FileRights {
     private async assertAccess(access: Access, key: string): Promise<void> {
         const allowed = this.allowedOnThisMap(access, key);
         // This map already lets them read the file.
-        if (allowed && access === "attach") return;
+        if (allowed && access === "attach" && this.openedOnThisMap(key)) return;
         // The rights of the editor on the other maps of the world are not known here.
         if (allowed === false || ((await fileSystem.exist(key)) && (await this.usedByAnotherMap(key)))) {
             throw new Error(`User ${this.editor.userUUID} is not allowed to ${access} the file ${key}`);
@@ -83,6 +83,12 @@ export class FileRights {
         return !areas.length && entities.every((entity) => this.editor.permissions.canEdit(entity));
     }
 
+    private openedOnThisMap(key: string): boolean {
+        return [...this.wam.areas, ...Object.values(this.wam.entities)].some((item) =>
+            item.properties?.some((property) => this.opens(property, key)),
+        );
+    }
+
     /** The rule that VerifyJwt applies to downloads. */
     private canReadFiles(area: AreaData): boolean {
         const rights = area.properties.find((property) => property.type === "restrictedRightsPropertyData");
@@ -92,6 +98,11 @@ export class FileRights {
     /** Anyone may read the other files, sounds included. */
     private isPrivate(key: string): boolean {
         return key.slice(this.storageKey("/").length).toLowerCase().startsWith("private/");
+    }
+
+    /** Whether downloads serve the file because of this property. Its name and id alone, or a sound, open nothing. */
+    private opens(property: FileProperty, key: string): boolean {
+        return property.type === "openFile" && this.linkedKey(property) === key;
     }
 
     private refers(property: FileProperty, key: string): boolean {

@@ -46,6 +46,11 @@ impl MapFiles {
         owned(property).as_deref() == Some(file) || self.linked(property).as_deref() == Some(file)
     }
 
+    /// Whether downloads serve the file because of this property. Its name and ID alone, or a sound, open nothing.
+    fn opens(&self, property: &Value, file: &str) -> bool {
+        property["type"] == "openFile" && self.linked(property).as_deref() == Some(file)
+    }
+
     /// Refuses a file that something on this map keeps from the editor. True if another map may still do so.
     fn may_belong_elsewhere(
         &self,
@@ -57,8 +62,10 @@ impl MapFiles {
         match wam.file_access(editor, access, |property| self.refers(property, file)) {
             Some(false) => Err(refusal(editor.uuid, access, file)),
             // The map already lets them read the file.
-            Some(true) => Ok(access == FileAccess::Replace),
-            None => Ok(true),
+            Some(true) if access == FileAccess::Read => {
+                Ok(!wam.area_and_entity_properties().any(|property| self.opens(property, file)))
+            }
+            _ => Ok(true),
         }
     }
 
@@ -76,7 +83,7 @@ impl MapFiles {
             for file in self.linked(property).into_iter().chain(source) {
                 if files::is_private_path(&file)
                     && !unknown.contains(&file)
-                    && !old.iter().any(|property| self.refers(property, &file))
+                    && !old.iter().any(|property| self.opens(property, &file))
                     && self.may_belong_elsewhere(wam, editor, FileAccess::Read, &file)?
                 {
                     unknown.push(file);

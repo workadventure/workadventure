@@ -443,7 +443,7 @@ describe("MapStorageServer entity edit permissions", () => {
                 ["another map's document on a new entity", place(openFile("new", "holiday.pdf", plans.link))],
             ])("refuses %s", async (_name, message) => {
                 await expectAccepted(ZONE_EDITOR, attach(minutes, vault));
-                addCommandToQueue.mockClear();
+                vi.clearAllMocks();
                 await expectRefused(ZONE_EDITOR, message);
                 expect(copy).not.toHaveBeenCalled();
             });
