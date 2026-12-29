@@ -3,6 +3,19 @@ import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFi
 import { describe, it, expect } from "vitest";
 
 describe("wamMigration", () => {
+    it.each(["1.0.0", "2.0.0"])("preserves validation paths in malformed %s maps", (version) => {
+        const area = { id: "a", name: "A", x: 0, y: 0, width: 32, height: 32, visible: true };
+        const input = { version, mapUrl: "./map.tmj", entities: {}, entityCollections: [] };
+        for (const areas of [null, {}, [null], [{ ...area, properties: null }], [{ ...area, properties: [null] }]]) {
+            const document = { ...input, areas };
+            const expected = WAMFileFormat.safeParse(document);
+            if (expected.success) throw new Error("Expected an invalid map fixture");
+            expect(() => wamFileMigration.migrate(document)).toThrow(
+                expect.objectContaining({ issues: expected.error.issues }),
+            );
+        }
+    });
+
     it("should migrate the wam file from V1 to V2", () => {
         const wamFileContent = {
             version: "1.0.0",
