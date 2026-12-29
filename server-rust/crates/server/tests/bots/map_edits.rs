@@ -3997,3 +3997,35 @@ async fn shared_disk_custom_entity_uploads_have_one_winner_and_rollback_failed_p
     assert_eq!(std::fs::read(folder.join(format!("{winner}.png"))).unwrap(), winner.as_bytes());
     assert!(!folder.join(format!("{loser}.png")).exists());
 }
+
+#[tokio::test]
+async fn put_stores_only_the_documented_media_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, maps) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.path().to_str().unwrap()),
+        ("ENABLE_BEARER_AUTHENTICATION", "true"),
+        ("AUTHENTICATION_TOKEN", "t"),
+    ])
+    .await;
+    let http = reqwest::Client::new();
+    std::fs::write(dir.path().join("notes.txt"), "original").unwrap();
+    let put = async |name: &str, media: Option<&str>| {
+        let mut request = http.put(format!("{maps}/{name}")).bearer_auth("t").body("replacement");
+        if let Some(media) = media {
+            request = request.header("content-type", media);
+        }
+        request.send().await.unwrap()
+    };
+    for media in [None, Some("text/plain"), Some("application/x-www-form-urlencoded"), Some("image/png")] {
+        for name in ["notes.txt", "new.txt"] {
+            let response = put(name, media).await;
+            assert_eq!(response.status(), 415, "{name} as {media:?}");
+            assert!(response.text().await.unwrap().starts_with("Unsupported mime-type."));
+        }
+        assert_eq!(std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(), "original");
+        assert!(!dir.path().join("new.txt").exists());
+    }
+    assert_eq!(put("notes.txt", Some("application/octet-stream")).await.status(), 200);
+    assert_eq!(std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(), "replacement");
+}
