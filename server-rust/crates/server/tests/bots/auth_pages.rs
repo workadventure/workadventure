@@ -968,3 +968,45 @@ async fn me_and_map_report_missing_and_repeated_scalar_parameters_before_login()
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn pusher_cors_requires_an_explicit_origin_policy() {
+    use reqwest::{Method, header};
+
+    const CALLER: &str = "https://other.test";
+    let http = reqwest::Client::new();
+    for policy in [None, Some("*"), Some("https://play.test")] {
+        let mut env = vec![("SECRET_KEY", "test")];
+        if let Some(value) = policy {
+            env.push(("ALLOWED_CORS_ORIGIN", value));
+        }
+        let server = start_with(&env).await.0;
+        for (method, origin) in
+            [(Method::GET, true), (Method::GET, false), (Method::OPTIONS, true), (Method::OPTIONS, false)]
+        {
+            let mut request = http.request(method.clone(), format!("{server}/server.json"));
+            if origin {
+                request = request.header(header::ORIGIN, CALLER);
+                if method == Method::OPTIONS {
+                    request = request.header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET");
+                }
+            }
+            let response = request.send().await.unwrap();
+            let headers = response.headers();
+            let expected = match policy {
+                Some("*") => origin.then_some(CALLER),
+                fixed => fixed,
+            };
+            assert_eq!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).map(|h| h.to_str().unwrap()), expected);
+            assert_eq!(
+                headers.get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS).map(|h| h.to_str().unwrap()),
+                policy.map(|_| "true")
+            );
+            assert_eq!(headers.get_all(header::VARY).iter().any(|h| h == "Origin"), policy.is_some());
+            let preflight = policy.is_some() && method == Method::OPTIONS;
+            assert_eq!(headers.contains_key(header::ACCESS_CONTROL_ALLOW_METHODS), preflight);
+            assert_eq!(headers.contains_key(header::ACCESS_CONTROL_ALLOW_HEADERS), preflight);
+            assert_eq!(response.status(), if preflight { 204 } else { 200 });
+        }
+    }
+}

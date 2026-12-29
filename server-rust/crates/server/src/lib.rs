@@ -196,7 +196,7 @@ impl AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    http::routes()
+    let routes = http::routes()
         .merge(admin::routes())
         .merge(user_routes::routes())
         .merge(openapi::routes(&state))
@@ -206,6 +206,7 @@ pub fn router(state: AppState) -> Router {
         .route("/ws/room", get(ws::ws_room))
         .route("/ws/admin/rooms", get(admin_socket::ws_admin_rooms))
         .layer(axum::middleware::from_fn_with_state(state.clone(), observability::capture_errors))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), http::cors))
-        .with_state(state)
+        .with_state(state.clone());
+    // MethodRouter adds Allow after route middleware completes. CORS needs the final response.
+    Router::new().fallback_service(routes).layer(axum::middleware::from_fn_with_state(state, http::cors))
 }

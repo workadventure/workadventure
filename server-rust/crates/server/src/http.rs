@@ -100,27 +100,35 @@ fn serve_metrics(state: &AppState, headers: &HeaderMap) -> Response {
     ([(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
-/// The pusher's cors() middleware: ALLOWED_CORS_ORIGIN, where "*" reflects the caller's origin; "*" when unset.
+/// An omitted origin disables CORS. Only an explicit wildcard reflects the caller.
 pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let allowed = state.config.allowed_cors_origin.as_str();
-    let origin = request.headers().get(header::ORIGIN).cloned();
-    let preflight =
-        request.method() == Method::OPTIONS && request.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
-    let mut response = if preflight { StatusCode::NO_CONTENT.into_response() } else { next.run(request).await };
-    let h = response.headers_mut();
-    let allow = match (allowed, origin) {
-        ("*", Some(o)) => Some(o),
-        ("", _) => Some(HeaderValue::from_static("*")),
-        (a, _) => HeaderValue::from_str(a).ok(),
-    };
-    if let Some(a) = allow {
-        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, a);
-        if !allowed.is_empty() {
-            h.append(header::VARY, HeaderValue::from_static("Origin"));
+    let options = request.method() == Method::OPTIONS;
+    if allowed.is_empty() {
+        let response = next.run(request).await;
+        // Express answers OPTIONS on a known route with its supported methods.
+        if options
+            && response.status() == StatusCode::METHOD_NOT_ALLOWED
+            && let Some(methods) = response.headers().get(header::ALLOW)
+            && let Ok(text) = methods.to_str()
+        {
+            return ([(header::ALLOW, methods.clone())], text.to_owned()).into_response();
         }
+        return response;
     }
+    let origin = if allowed == "*" {
+        request.headers().get(header::ORIGIN).cloned()
+    } else {
+        HeaderValue::from_str(allowed).ok()
+    };
+    let mut response = if options { StatusCode::NO_CONTENT.into_response() } else { next.run(request).await };
+    let h = response.headers_mut();
+    if let Some(origin) = origin {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    h.append(header::VARY, HeaderValue::from_static("Origin"));
     h.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
-    if preflight {
+    if options {
         h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET,POST,OPTIONS,PUT,PATCH,DELETE"));
         h.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
