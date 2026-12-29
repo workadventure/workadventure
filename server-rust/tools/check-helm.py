@@ -1,6 +1,7 @@
 """Render the locked WorkAdventure chart with Helm 3 and validate listener, storage and LiveKit wiring."""
 
 import re
+from base64 import b64decode
 from itertools import product
 from pathlib import Path
 from subprocess import PIPE, CalledProcessError, check_output
@@ -13,7 +14,12 @@ PREFIX = "probe-workadventure-"
 
 
 def render(*, stderr=None, string_values=(), **options):
-    values = {"mapstorage.secretEnv.AUTHENTICATION_PASSWORD": "fixture", **options}
+    values = {
+        "mapstorage.secretEnv.AUTHENTICATION_PASSWORD": "fixture",
+        # The Rust server needs a front source.
+        "front.enabled": options.get("server.enabled", False),
+        **options,
+    }
     flags = ",".join(f"{key}={str(value).lower() if isinstance(value, bool) else value}" for key, value in values.items())
     command = ["helm", "template", "probe", str(CHART), "--set", flags]
     for value in string_values:
@@ -358,7 +364,113 @@ def check_moderation():
     print("moderation discovery and listener isolation passed")
 
 
+def play_pod(docs):
+    return docs["Deployment", PREFIX + "play"]["spec"]["template"]["spec"]
+
+
+def inherited_env(docs):
+    """What the play container gets from envFrom. Kubernetes keeps the last source of a duplicate key."""
+    env = {}
+    for source in play_pod(docs)["containers"][0]["envFrom"]:
+        if "configMapRef" in source:
+            env.update(docs.get(("ConfigMap", source["configMapRef"]["name"]), {"data": {}})["data"])
+        else:
+            data = docs["Secret", source["secretRef"]["name"]].get("data") or {}
+            env.update({key: b64decode(value or "").decode() for key, value in data.items()})
+    return env
+
+
+def rejected(message, **options):
+    try:
+        render(stderr=PIPE, **options)
+    except CalledProcessError as error:
+        assert message in error.stderr.decode(), error.stderr.decode()
+    else:
+        raise AssertionError(f"accepted {options}")
+
+
+def check_front_source():
+    rust = {"server.enabled": True, "front.enabled": False}
+    rejected("front.enabled", **rust)
+    rejected("front.enabled", **rust, **{"play.env.ASSETS_INTERNAL_URL": ""})
+    for source in (
+        {"play.env.ASSETS_INTERNAL_URL": "http://front.test"},
+        {"commonEnv.ASSETS_URL": "https://assets.test"},
+        {"play.env.FRONT_ASSETS_DIRECTORY": "/front"},
+        {"play.secretEnv.ASSETS_URL": "https://assets.test"},
+        {"play.extraEnvVars[0].name": "ASSETS_URL", "play.extraEnvVars[0].value": "https://assets.test"},
+        # The chart cannot read these.
+        {"play.externalConfigMapName": "play-settings"},
+        {"back.externalSecretName": "back-settings"},
+    ):
+        probe = play_pod(render(**rust, **source))["containers"][0]["readinessProbe"]
+        assert probe["httpGet"]["path"] == "/ready", source
+    typescript = play_pod(render())["containers"][0]["readinessProbe"]
+    assert typescript["httpGet"]["path"] == "/ping"
+    print("front source passed")
+
+
+def check_server_env():
+    rust = {"server.enabled": True}
+    dsn = "https://key@sentry.test/1"
+    for values in ("back.env", "back.secretEnv"):
+        env = inherited_env(render(**rust, **{f"{values}.SENTRY_DSN": dsn}))
+        assert env["SENTRY_DSN"] == dsn, f"{values}.SENTRY_DSN became {env['SENTRY_DSN']!r}"
+    env = inherited_env(render(**rust, **{"back.secretEnv.AWS_ACCESS_KEY_ID": "back-key"}))
+    assert env["AWS_ACCESS_KEY_ID"] == "back-key"
+    env = inherited_env(render(**rust, **{"mapstorage.env.SENTRY_DSN": dsn, "mapstorage.env.S3_MAX_PARALLEL_REQUESTS": 0}))
+    assert (env["SENTRY_DSN"], env["S3_MAX_PARALLEL_REQUESTS"], env["USE_DOMAIN_NAME_IN_PATH"]) == (dsn, "0", "false")
+    separate = render(**{"back.env.SENTRY_DSN": dsn})
+    assert separate["ConfigMap", PREFIX + "env-mapstorage"]["data"]["SENTRY_DSN"] == ""
+    print("combined environment passed")
+
+
+def volume(component, index, name, path, source="emptyDir.medium", value="Memory"):
+    return {
+        f"{component}.extraVolumes[{index}].name": name,
+        f"{component}.extraVolumes[{index}].{source}": value,
+        f"{component}.extraVolumeMounts[{index}].name": name,
+        f"{component}.extraVolumeMounts[{index}].mountPath": path,
+    }
+
+
+def check_server_volumes():
+    rust = {"server.enabled": True}
+    claim = ("persistentVolumeClaim.claimName", "own-maps")
+    own = {
+        **volume("mapstorage", 0, "maps-data", "/data", *claim),
+        **volume("back", 0, "back-ca", "/etc/back-ca", "secret.secretName", "ca"),
+        **volume("play", 0, "extra", "/extra"),
+    }
+    docs = render(**rust, **own)
+    pod = play_pod(docs)
+    mounts = {m["name"]: m["mountPath"] for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts == {"maps-data": "/data", "back-ca": "/etc/back-ca", "extra": "/extra"}, mounts
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert set(volumes) == set(mounts)
+    assert volumes["maps-data"]["persistentVolumeClaim"] == {"claimName": "own-maps"}
+    # Like the map-storage Deployment: two pods must not hold the maps claim during an upgrade.
+    assert docs["Deployment", PREFIX + "play"]["spec"]["strategy"]["type"] == "Recreate"
+    config_only = render(**rust, **volume("mapstorage", 0, "ca", "/etc/ca", "secret.secretName", "ca"))
+    assert "strategy" not in config_only["Deployment", PREFIX + "play"]["spec"]
+
+    shared = {**volume("back", 0, "ca", "/etc/ca"), **volume("mapstorage", 0, "ca", "/etc/ca")}
+    pod = play_pod(render(**rust, **shared))
+    assert [v["name"] for v in pod["volumes"]] == ["ca"] and len(pod["containers"][0]["volumeMounts"]) == 1
+    rejected("extraVolumes", **rust, **{
+        **volume("back", 0, "ca", "/etc/back"), **volume("play", 0, "ca", "/etc/play", "secret.secretName", "ca"),
+    })
+    rejected("extraVolumeMounts", **rust, **{**volume("back", 0, "a", "/etc/ca"), **volume("play", 0, "b", "/etc/ca")})
+
+    separate = play_pod(render(**own))
+    assert [v["name"] for v in separate["volumes"]] == ["extra"]
+    print("combined volumes passed")
+
+
 if __name__ == "__main__":
+    check_front_source()
+    check_server_env()
+    check_server_volumes()
     check_prefixes()
     check_service_names()
     check_room_ingress()
