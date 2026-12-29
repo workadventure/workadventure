@@ -64,8 +64,18 @@ async fn expire(room: &str, moderator: bool) {
     use redis::AsyncCommands;
     let port = std::env::var("WA_TEST_REDIS_PORT").unwrap();
     let client = redis::Client::open(format!("redis://127.0.0.1:{port}")).unwrap();
-    let mut redis = client.get_multiplexed_async_connection().await.unwrap();
+    let mut redis = client.get_connection_manager().await.unwrap();
     let prefix = "wa:matrix:v1:{matrix.test}";
+    // Synapse can expose restored power before the sweeper commits its Redis snapshot.
+    let lock = format!("{prefix}:lock:{room}");
+    let owner = uuid::Uuid::new_v4().to_string();
+    tokio::time::timeout(WAIT, async {
+        while !wa_server::redis_store::try_acquire_lease(&mut redis, &lock, &owner, 30).await.unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Matrix cleanup did not release the room lease");
     let key = format!("{prefix}:room:{room}");
     let raw: String = redis.get(&key).await.unwrap();
     let mut state: Value = serde_json::from_str(&raw).unwrap();
@@ -82,6 +92,7 @@ async fn expire(room: &str, moderator: bool) {
         .query_async::<()>(&mut redis)
         .await
         .unwrap();
+    wa_server::redis_store::delete_if_value(&mut redis, &lock, &owner).await;
 }
 
 // Optional peer running play/tests/pusher/SharedMatrixAreas.test.ts on the same disposable Redis.
