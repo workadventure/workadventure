@@ -244,7 +244,10 @@ impl PendingRecording {
     fn stop_if_ready(&mut self, app: &AppState) {
         if self.start_confirmed && std::mem::take(&mut self.stop_on_start) {
             let id = self.recording.egress_id.clone().expect("confirmed start has an egress ID");
-            app.spawn_recording_task(stop_egress(Some(self.livekit.clone()), id, None));
+            let livekit = self.livekit.clone();
+            app.spawn_recording_task(async move {
+                stop_egress(Some(livekit), &id).await;
+            });
         }
     }
 }
@@ -383,6 +386,8 @@ struct Out<'a> {
 /// What the media events of a space need: LiveKit, the name of the space's room there, an HTTP client.
 struct Media {
     recording_shutdown: tokio::sync::watch::Sender<bool>,
+    // Each in-flight egress RPC holds a receiver until the provider answers.
+    egress_calls: tokio::sync::watch::Sender<()>,
     lease: Lease,
     opening: Option<Completion>,
     ready: bool,
@@ -408,17 +413,24 @@ async fn request_egress_stop(livekit: &Livekit, egress_id: &str) -> Result<(), S
 impl Media {
     /// stopEgress, off the actor; a recording that already ended is not an error.
     fn stop_egress(&self, egress_id: &str) {
-        crate::spawn_recording_task(
-            self.recording_shutdown.subscribe(),
-            stop_egress(self.livekit.clone(), egress_id.to_owned(), self.replies.upgrade()),
-        );
+        let call = self.egress_calls.subscribe();
+        let replies = self.replies.upgrade();
+        let livekit = self.livekit.clone();
+        let egress_id = egress_id.to_owned();
+        crate::spawn_recording_task(self.recording_shutdown.subscribe(), async move {
+            let success = stop_egress(livekit, &egress_id).await;
+            drop(call);
+            if let Some(tx) = replies {
+                let _ = tx.send(SpaceCmd::EgressStopAnswer { egress_id, success }).await;
+            }
+        });
     }
 }
 
-async fn stop_egress(lk: Option<Livekit>, egress_id: String, replies: Option<SpaceHandle>) {
+async fn stop_egress(lk: Option<Livekit>, egress_id: &str) -> bool {
     let success = match lk {
         Some(lk) => matches!(
-            tokio::time::timeout(std::time::Duration::from_secs(60), request_egress_stop(&lk, &egress_id)).await,
+            tokio::time::timeout(std::time::Duration::from_secs(60), request_egress_stop(&lk, egress_id)).await,
             Ok(Ok(()))
         ),
         None => false,
@@ -426,9 +438,7 @@ async fn stop_egress(lk: Option<Livekit>, egress_id: String, replies: Option<Spa
     if !success {
         tracing::warn!(%egress_id, "could not stop a recording");
     }
-    if let Some(tx) = replies {
-        let _ = tx.send(SpaceCmd::EgressStopAnswer { egress_id, success }).await;
-    }
+    success
 }
 
 /// Each RPC resolves all queries that joined it, without keeping disconnected sessions alive.
@@ -498,7 +508,14 @@ impl Out<'_> {
         self.media.ready = false;
         self.media.opening = open.then(|| done.clone());
         let replies = self.media.replies.clone();
+        // Reserve the deletion revision now, but let the last publisher's recording
+        // settle before deleting. A reopened room gets its own set of calls.
+        let closing =
+            (!open).then(|| std::mem::replace(&mut self.media.egress_calls, tokio::sync::watch::Sender::new(())));
         tokio::spawn(async move {
+            if let Some(calls) = closing {
+                calls.closed().await;
+            }
             let success = done.await.is_ok();
             if open && let Some(tx) = replies.upgrade() {
                 let _ = tx.send(SpaceCmd::RoomReady { revision, success }).await;
@@ -621,6 +638,7 @@ async fn run(
     let admin_livekit = app.admin.clone().filter(|a| a.has("api/livekit/credentials"));
     let mut media = Media {
         recording_shutdown: app.recording_shutdown.clone(),
+        egress_calls: tokio::sync::watch::Sender::new(()),
         lease,
         opening: None,
         ready: false,
@@ -951,6 +969,7 @@ async fn run(
                                     out.change_room(true);
                                 }
                                 let opening = out.media.opening.clone();
+                                let call = out.media.egress_calls.subscribe();
                                 let (lk, me) = (media.livekit.clone(), media.replies.upgrade());
                                 let (http, room, key) = (media.http.clone(), media.room.clone(), key.clone());
                                 let webhooks = app.recording_webhooks.clone();
@@ -980,6 +999,7 @@ async fn run(
                                         }
                                         _ => Err("PLAY_URL and LiveKit are needed to record".to_owned()),
                                     };
+                                    drop(call);
                                     let index = (key, plan.session_id.clone());
                                     if let Ok(id) = &result {
                                         if let Some(mut pending) = webhooks.get_mut(&index) {
@@ -1417,6 +1437,7 @@ mod tests {
             };
             let mut media = Media {
                 recording_shutdown: tokio::sync::watch::Sender::new(false),
+                egress_calls: tokio::sync::watch::Sender::new(()),
                 replies: tokio::sync::mpsc::channel(1).0.downgrade(),
                 livekit: None,
                 room: "hall".into(),
@@ -1509,6 +1530,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let media = Media {
             recording_shutdown: tokio::sync::watch::Sender::new(false),
+            egress_calls: tokio::sync::watch::Sender::new(()),
             livekit: Some(livekit),
             room: "hall".into(),
             lease: crate::livekit_room::Rooms::default().claim("hall".into()),

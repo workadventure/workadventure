@@ -166,9 +166,7 @@ async fn join_recordable_space(api: Router) -> (String, wa_bot::Bot, wa_bot::Inb
 
 #[tokio::test]
 async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_first() {
-    use base64::Engine;
     use prost::Message;
-    use sha2::{Digest, Sha256};
 
     let (started, mut requests) = mpsc::unbounded_channel();
     let release = Arc::new(tokio::sync::Notify::new());
@@ -207,6 +205,23 @@ async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_f
     inbox.expect(WAIT, answer_to(fence)).await.unwrap();
     assert!(inbox.seen().iter().find_map(answer_to(stop)).is_none());
 
+    confirm_started(&server, &request).await;
+    assert!(matches!(inbox.expect(WAIT, answer_to(start)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+    assert_eq!(tokio::time::timeout(WAIT, stops.recv()).await.unwrap().as_deref(), Some("EG_1"));
+    release.notify_one();
+    for id in [stop, duplicate] {
+        let result = inbox.expect(WAIT, answer_to(id)).await.unwrap();
+        assert!(matches!(result, Answer::Error(ref e) if e.message.contains("Failed to stop recording")), "{result:?}");
+    }
+    assert!(stops.try_recv().is_err());
+    bot.close().await;
+    fixture.abort();
+}
+
+async fn confirm_started(server: &str, request: &livekit_protocol::RoomCompositeEgressRequest) {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+
     let body =
         serde_json::json!({"event":"egress_started", "egressInfo":{"egressId":"EG_1","roomName":request.room_name}})
             .to_string();
@@ -217,7 +232,7 @@ async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_f
         "fixture",
         &serde_json::json!({"iss":"test","sha256":hash,"exp":wa_server::jwt::now_secs()+60,"nbf":wa_server::jwt::now_secs()}),
     );
-    let hook = request.webhooks[0].url.replacen("http://play.test", &server, 1);
+    let hook = request.webhooks[0].url.replacen("http://play.test", server, 1);
     let response = reqwest::Client::new()
         .post(hook)
         .header("authorization", token)
@@ -228,14 +243,63 @@ async fn a_stop_during_start_waits_for_its_own_result_when_the_webhook_arrives_f
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn last_publisher_leaves_without_deleting_the_room_before_stop_egress_returns() {
+    use prost::Message;
+    use wa_proto::messages as pb;
+
+    let (started, mut requests) = mpsc::unbounded_channel();
+    let (events, mut calls) = mpsc::unbounded_channel();
+    let stopped = events.clone();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let api = Router::new()
+        .route("/twirp/livekit.RoomService/ListRooms", post(|| async { Vec::<u8>::new() }))
+        .route("/twirp/livekit.RoomService/CreateRoom", post(|| async { Vec::<u8>::new() }))
+        .route(
+            "/twirp/livekit.Egress/StartRoomCompositeEgress",
+            post(move |body: axum::body::Bytes| {
+                started.send(livekit_protocol::RoomCompositeEgressRequest::decode(body).unwrap()).unwrap();
+                async {
+                    livekit_protocol::EgressInfo { egress_id: "EG_1".into(), ..Default::default() }.encode_to_vec()
+                }
+            }),
+        )
+        .route(
+            "/twirp/livekit.Egress/StopEgress",
+            post(move |body: axum::body::Bytes| {
+                let gate = gate.clone();
+                assert_eq!(livekit_protocol::StopEgressRequest::decode(body).unwrap().egress_id, "EG_1");
+                stopped.send("stop").unwrap();
+                async move {
+                    gate.notified().await;
+                    Vec::<u8>::new()
+                }
+            }),
+        )
+        .route(
+            "/twirp/livekit.RoomService/DeleteRoom",
+            post(move || {
+                events.send("delete").unwrap();
+                async { Vec::<u8>::new() }
+            }),
+        );
+    let (server, mut bot, mut inbox, fixture) = join_recordable_space(api).await;
+    let start = bot.query(state_query("hall", Query::StartRecording(Default::default()))).await.unwrap();
+    let request = tokio::time::timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert!(matches!(inbox.expect(WAIT, answer_to(start)).await.unwrap(), Answer::SpaceStateAnswer(_)));
-    assert_eq!(tokio::time::timeout(WAIT, stops.recv()).await.unwrap().as_deref(), Some("EG_1"));
+    confirm_started(&server, &request).await;
+    let leave = bot
+        .query(pb::query_message::Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: "hall".into() }))
+        .await
+        .unwrap();
+    assert!(matches!(inbox.expect(WAIT, answer_to(leave)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+    assert_eq!(tokio::time::timeout(WAIT, calls.recv()).await.unwrap(), Some("stop"));
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(200), calls.recv()).await.is_err());
     release.notify_one();
-    for id in [stop, duplicate] {
-        let result = inbox.expect(WAIT, answer_to(id)).await.unwrap();
-        assert!(matches!(result, Answer::Error(ref e) if e.message.contains("Failed to stop recording")), "{result:?}");
-    }
-    assert!(stops.try_recv().is_err());
+    assert_eq!(tokio::time::timeout(WAIT, calls.recv()).await.unwrap(), Some("delete"));
     bot.close().await;
     fixture.abort();
 }
