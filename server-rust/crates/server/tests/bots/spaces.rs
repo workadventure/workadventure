@@ -1157,7 +1157,8 @@ async fn area_chat_rooms_are_made_in_synapse_and_players_go_in_and_out() {
 
     // An admin of the world walks in: invited and moderator; leaving and closing kick them.
     let expect_chat_id = async |chat_id: &str| {
-        let update = serde_json::json!({"userIdentifier":"a@test","roomUrl":"http://play.test/~/area.wam","chatId":chat_id});
+        let update =
+            serde_json::json!({"userIdentifier":"a@test","roomUrl":"http://play.test/~/area.wam","chatId":chat_id});
         tokio::time::timeout(WAIT, async {
             while !admin_calls
                 .lock()

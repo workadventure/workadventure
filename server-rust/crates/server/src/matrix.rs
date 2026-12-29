@@ -91,7 +91,8 @@ pub struct Matrix {
 fn is_room_id(id: &str) -> bool {
     id.len() <= 255
         && id.strip_prefix('!').is_some_and(|opaque| {
-            !opaque.is_empty() && !opaque.contains(|c: char| c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%'))
+            !opaque.is_empty()
+                && !opaque.contains(|c: char| c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%'))
         })
 }
 

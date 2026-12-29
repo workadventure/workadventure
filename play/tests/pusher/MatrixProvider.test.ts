@@ -144,7 +144,9 @@ describe("MatrixProvider admin access token", () => {
         ];
         const results = await Promise.allSettled(actions.map((action) => action()));
         expect(results.map(({ status }) => status)).toEqual(actions.map(() => "rejected"));
-        const paths = [client.get, client.post, client.put].flatMap((method) => method.mock.calls.map(([path]) => path));
+        const paths = [client.get, client.post, client.put].flatMap((method) =>
+            method.mock.calls.map(([path]) => path),
+        );
         expect(paths.filter((path) => path.includes("/rooms/"))).toEqual([]);
     });
 

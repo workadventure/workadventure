@@ -210,8 +210,7 @@ async fn an_interrupted_entry_is_cleaned_up_by_another_replica() {
     let prefix = format!("wa:matrix:v1:{{{domain}}}");
     let extra = [("REDIS_HOST", "127.0.0.1"), ("REDIS_PORT", port.as_str()), ("MATRIX_DOMAIN", domain.as_str())];
     let (synapse, calls) = synapse().await;
-    let storage =
-        storage(&[("here.wam", chat_map(&[("!hang:d", &[]), ("!lost:d", &[]), ("!refused:d", &[])]))]);
+    let storage = storage(&[("here.wam", chat_map(&[("!hang:d", &[]), ("!lost:d", &[]), ("!refused:d", &[])]))]);
     let first = server(&synapse, &storage, &extra).await;
     let _second = server(&synapse, &storage, &extra).await;
 

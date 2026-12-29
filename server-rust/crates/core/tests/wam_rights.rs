@@ -480,8 +480,10 @@ fn a_desk_claim_compares_livekit_and_access_defaults_without_changing_permission
 
 #[test]
 fn a_chat_room_opens_only_through_an_area_the_player_may_enter() {
-    let chat = |room: &str| json!({"id":room,"type":"matrixRoomPropertyData","shouldOpenAutomatically":false,
-        "displayName":"","serverData":{"matrixRoomId":room}});
+    let chat = |room: &str| {
+        json!({"id":room,"type":"matrixRoomPropertyData","shouldOpenAutomatically":false,
+        "displayName":"","serverData":{"matrixRoomId":room}})
+    };
     let rights = |read: Value, write: Value| json!({"id":"r","type":"restrictedRightsPropertyData","readTags":read,"writeTags":write});
     let area = |id: &str, properties: Value| json!({"id":id,"x":0,"y":0,"width":9,"height":9,"name":"","visible":true,"properties":properties});
     let w = Wam::parse(
