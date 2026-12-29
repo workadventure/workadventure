@@ -33,12 +33,16 @@ it("restores availability when closing a BBB tab inside the meeting area", async
     const area = new AbortController();
     const hash = vi.spyOn(bbbFactory, "parametrizeMeetingId").mockResolvedValue("meeting");
     try {
-        const join = () => Promise.resolve({ clientURL: "https://bbb.example/join" });
+        const clientURL = "https://bbb.example/join?checksum=example";
+        const join = () => Promise.resolve({ clientURL });
         await bbbFactory.join("board", join, area.signal);
         await bbbFactory.join("replacement", join, area.signal);
         expect(get(coWebsites)).toHaveLength(1);
+        const [meeting] = get(coWebsites);
+        expect(meeting.getUrl().href).toBe(clientURL);
+        expect(meeting.getHideUrl()).toBe(true);
         expect(get(inBbbStore)).toBe(true);
-        coWebsites.remove(get(coWebsites)[0]);
+        coWebsites.remove(meeting);
         expect(get(inBbbStore)).toBe(false);
     } finally {
         area.abort();
