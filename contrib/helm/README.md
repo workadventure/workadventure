@@ -48,9 +48,15 @@ still have active sessions until a new access check or a separate eviction.
 For cross-pod announcements, add a separate `SERVER_ANNOUNCEMENT_TOKEN` to
 the same Secret and set `server.moderation.relayAnnouncements: true`. The
 setting covers in-game announcements, HTTP messages and capacity warnings.
-It works independently of `relayBans`. Both options default to false. With
-discovery enabled, disabled write credentials override inherited environment
-values with empty strings. Use distinct keys and values for each permission.
+To relay room refreshes, global script events and external module messages,
+add `SERVER_ADMIN_EVENT_TOKEN` and set `server.moderation.relayAdminEvents: true`.
+The read credential alone allows `GET /rooms` to aggregate counts across pods.
+Counts and global events can still reach available pods during a partial DNS
+response if the caller is present and the expected pod count is not exceeded.
+
+All three relay options are independent and default to false. With discovery
+enabled, disabled write credentials override inherited environment values
+with empty strings. Use distinct keys and values for each permission.
 
 **Upgrades interrupt active sessions.** Discovery uses `Recreate` to prevent
 old and new replica groups from serving at once. DNS can lag pod replacements.

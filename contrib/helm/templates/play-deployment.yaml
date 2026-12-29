@@ -119,7 +119,7 @@ spec:
                 secretKeyRef:
                   name: {{ required "server.moderation.existingSecret is required" .Values.server.moderation.existingSecret | quote }}
                   key: SERVER_MODERATION_TOKEN
-            {{- range $key, $enabled := dict "SERVER_MODERATION_BAN_TOKEN" .Values.server.moderation.relayBans "SERVER_ANNOUNCEMENT_TOKEN" .Values.server.moderation.relayAnnouncements }}
+            {{- range $key, $enabled := dict "SERVER_MODERATION_BAN_TOKEN" .Values.server.moderation.relayBans "SERVER_ANNOUNCEMENT_TOKEN" .Values.server.moderation.relayAnnouncements "SERVER_ADMIN_EVENT_TOKEN" .Values.server.moderation.relayAdminEvents }}
             - name: {{ $key }}
               {{- if $enabled }}
               valueFrom:

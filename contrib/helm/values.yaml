@@ -195,6 +195,8 @@ server:
     relayBans: false
     # Requires a separate SERVER_ANNOUNCEMENT_TOKEN in existingSecret.
     relayAnnouncements: false
+    # Room refresh, global events and external modules require SERVER_ADMIN_EVENT_TOKEN.
+    relayAdminEvents: false
 
 # #########################################################
 # play service

@@ -1,8 +1,7 @@
-{{- if and .Values.server.moderation.relayBans (not .Values.server.moderation.enabled) }}
-{{- fail "server.moderation.relayBans requires server.moderation.enabled" }}
+{{- range $option := list "relayBans" "relayAnnouncements" "relayAdminEvents" }}
+{{- if and (index $.Values.server.moderation $option) (not $.Values.server.moderation.enabled) }}
+{{- fail (printf "server.moderation.%s requires server.moderation.enabled" $option) }}
 {{- end }}
-{{- if and .Values.server.moderation.relayAnnouncements (not .Values.server.moderation.enabled) }}
-{{- fail "server.moderation.relayAnnouncements requires server.moderation.enabled" }}
 {{- end }}
 {{- if .Values.server.moderation.enabled }}
 {{- if not .Values.server.enabled }}
@@ -13,8 +12,8 @@
 {{- end }}
 {{- range $component := list .Values.back .Values.mapstorage .Values.play }}
 {{- range $entry := (include "common.tplvalues.render" (dict "value" $component.extraEnvVars "context" $) | fromYamlArray) }}
-{{- if or (hasPrefix "SERVER_MODERATION_" $entry.name) (eq $entry.name "SERVER_ANNOUNCEMENT_TOKEN") }}
-{{- fail "Remove moderation and announcement overrides from extraEnvVars when moderation discovery is enabled" }}
+{{- if or (hasPrefix "SERVER_MODERATION_" $entry.name) (eq $entry.name "SERVER_ANNOUNCEMENT_TOKEN" "SERVER_ADMIN_EVENT_TOKEN") }}
+{{- fail "Remove peer credential and discovery overrides from extraEnvVars when moderation discovery is enabled" }}
 {{- end }}
 {{- end }}
 {{- end }}
