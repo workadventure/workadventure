@@ -6,6 +6,8 @@
 mod bearer;
 mod digest;
 mod files;
+mod index;
+pub(crate) use index::IndexEdit;
 mod mutate;
 mod objects;
 mod publication;
@@ -361,35 +363,6 @@ impl Storage {
             state.file_changes.remove(rel);
         }
         Ok(())
-    }
-
-    /// Read, change and write back a JSON file under the write lock (`default` when it does not exist yet). A file
-    /// that exists but cannot be read or parsed refuses the change: writing over it would lose it.
-    /// Returning None leaves storage untouched, including when the file was absent.
-    pub async fn update_json<T: Send + 'static>(
-        &self,
-        rel: &str,
-        default: serde_json::Value,
-        f: impl FnOnce(&mut serde_json::Value) -> Result<Option<T>, String> + Send + 'static,
-    ) -> Result<Option<T>, String> {
-        let _guard = self.write.lock().await;
-        let _disk = self.disk_guard().await.map_err(|error| error.to_string())?;
-        let mut doc = match self.load(rel).await {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| {
-                tracing::error!(%rel, error = %e, "stored JSON is corrupt: left as it is");
-                "The stored file is corrupt".to_owned()
-            })?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => default,
-            Err(e) => {
-                tracing::error!(%rel, error = %e, "could not read a stored JSON file");
-                return Err("The stored file cannot be read".into());
-            }
-        };
-        let result = f(&mut doc)?;
-        if result.is_some() {
-            self.store(rel, doc.to_string().into_bytes()).await.map_err(|e| e.to_string())?;
-        }
-        Ok(result)
     }
 
     pub async fn remove_asset(&self, rel: &str) {

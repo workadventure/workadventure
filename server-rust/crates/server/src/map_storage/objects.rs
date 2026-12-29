@@ -187,7 +187,7 @@ impl Objects {
     }
 
     async fn put_key(&self, key: &str, bytes: impl Into<axum::body::Bytes>) -> io::Result<()> {
-        self.write_object(key, bytes.into(), None).await.map(drop)
+        self.write_object(key, bytes.into(), None, None).await.map(drop)
     }
 
     pub(super) async fn replace(
@@ -196,7 +196,11 @@ impl Objects {
         bytes: axum::body::Bytes,
         etag: String,
     ) -> io::Result<Option<String>> {
-        self.write_object(&key(path)?, bytes, Some(etag)).await
+        self.write_object(&key(path)?, bytes, Some(etag), None).await
+    }
+
+    pub(super) async fn create(&self, path: &str, bytes: axum::body::Bytes) -> io::Result<()> {
+        self.write_object(&key(path)?, bytes, None, Some("*")).await.map(drop)
     }
 
     async fn write_object(
@@ -204,6 +208,7 @@ impl Objects {
         key: &str,
         bytes: axum::body::Bytes,
         etag: Option<String>,
+        if_none_match: Option<&str>,
     ) -> io::Result<Option<String>> {
         let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
@@ -214,6 +219,7 @@ impl Objects {
             .content_type(super::read::content_type(key))
             .key(key)
             .set_if_match(etag)
+            .set_if_none_match(if_none_match.map(str::to_owned))
             .body(aws_sdk_s3::primitives::ByteStream::from(bytes))
             .send()
             .await

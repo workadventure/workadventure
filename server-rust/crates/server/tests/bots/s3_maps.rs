@@ -65,6 +65,17 @@ async fn s3(State(bucket): State<Bucket>, method: Method, uri: Uri, headers: Hea
             if key.ends_with(".wasm") && headers.get(header::CONTENT_TYPE).is_none_or(|v| v != "application/wasm") {
                 return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
             }
+            if key.starts_with("assets/entities/") {
+                let expected = if objects.contains_key(key) {
+                    key.ends_with("/entities.json") && headers.get(header::IF_MATCH).is_some_and(|v| v == "\"fixture\"")
+                } else {
+                    headers.get(header::IF_NONE_MATCH).is_some_and(|v| v == "*")
+                };
+                if !expected {
+                    return (StatusCode::PRECONDITION_FAILED, "<Error><Code>PreconditionFailed</Code></Error>")
+                        .into_response();
+                }
+            }
             objects.insert(key.into(), payload(&headers, &body));
             StatusCode::OK.into_response()
         }
@@ -1423,4 +1434,84 @@ async fn concurrent_s3_patches_never_replace_a_newer_version() {
     let saved: Value = serde_json::from_slice(&bucket.lock().1).unwrap();
     assert_eq!(saved["metadata"]["left"], true);
     assert_eq!(saved["metadata"]["right"], true);
+}
+
+#[tokio::test]
+async fn s3_custom_entities_create_images_once_and_update_the_observed_collection() {
+    use wa_proto::messages::UploadEntityMessage;
+    use wa_server::custom_entities::upload;
+    let (_, state, bucket) = setup().await;
+    let lamp = UploadEntityMessage {
+        id: "lamp".into(),
+        name: "Lamp".into(),
+        owner_id: Some("alice".into()),
+        image_path: "lamp.png".into(),
+        file: vec![1, 2].into(),
+        ..Default::default()
+    };
+    let desk = UploadEntityMessage {
+        id: "desk".into(),
+        name: "Desk".into(),
+        owner_id: Some("bob".into()),
+        image_path: "desk.png".into(),
+        file: vec![3].into(),
+        ..Default::default()
+    };
+    let storage = &state.storage;
+    upload(storage, "", &lamp).await.unwrap();
+    upload(storage, "", &lamp).await.unwrap();
+    let collision = UploadEntityMessage { id: lamp.id.clone(), ..desk.clone() };
+    assert!(upload(storage, "", &collision).await.is_err());
+    assert!(!bucket.lock().contains_key("assets/entities/desk.png"));
+    upload(storage, "", &desk).await.unwrap();
+    let objects = bucket.lock();
+    assert_eq!(objects["assets/entities/lamp.png"], [1, 2]);
+    assert_eq!(objects["assets/entities/desk.png"], [3]);
+    let index: Value = serde_json::from_slice(&objects["assets/entities/entities.json"]).unwrap();
+    assert_eq!(index["collection"].as_array().unwrap().len(), 2);
+    assert_eq!(index["collection"][0]["ownerId"], "alice");
+    assert_eq!(index["collection"][1]["ownerId"], "bob");
+}
+
+#[tokio::test]
+async fn simultaneous_s3_custom_entity_uploads_merge_distinct_entries() {
+    use wa_proto::messages::UploadEntityMessage;
+    use wa_server::custom_entities::upload;
+    let bucket = Bucket::default();
+    let both_missing = Arc::new(tokio::sync::Barrier::new(2));
+    let app = axum::Router::new()
+        .fallback(move |state: State<Bucket>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+            let barrier = both_missing.clone();
+            async move {
+                let reading = method == Method::GET && uri.path().ends_with("/entities.json");
+                let response = s3(state, method, uri, headers, body).await;
+                if reading && response.status() == StatusCode::NOT_FOUND {
+                    barrier.wait().await;
+                }
+                response
+            }
+        })
+        .with_state(bucket.clone());
+    let endpoint = serve_test_app(app).await;
+    let (_, a) = map_server(&endpoint, false).await;
+    let (_, b) = map_server(&endpoint, false).await;
+    let item = |name: &str| UploadEntityMessage {
+        id: name.into(),
+        owner_id: Some(name.into()),
+        image_path: format!("{name}.png"),
+        file: name.as_bytes().to_vec().into(),
+        ..Default::default()
+    };
+    let (lamp, desk) = (item("lamp"), item("desk"));
+    let (left, right) = tokio::join!(upload(&a.storage, "", &lamp), upload(&b.storage, "", &desk));
+    left.unwrap();
+    right.unwrap();
+    let objects = bucket.lock();
+    let index: Value = serde_json::from_slice(&objects["assets/entities/entities.json"]).unwrap();
+    let entries = index["collection"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for name in ["lamp", "desk"] {
+        assert!(entries.iter().any(|e| e["id"] == name && e["ownerId"] == name));
+        assert_eq!(objects[&format!("assets/entities/{name}.png")], name.as_bytes());
+    }
 }

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use wa_core::wam::{Editor, FileKind, uploaded_file_path};
 use wa_proto::messages as pb;
 
-use crate::map_storage::Storage;
+use crate::map_storage::{IndexEdit, Storage};
 use crate::wire;
 
 const COLLECTION: &str = "assets/entities/entities.json";
@@ -78,14 +78,14 @@ fn collision_grid(raw: Option<&prost_types::Value>) -> Result<Option<Value>, Str
     Ok(grid)
 }
 
-/// `uploadEntityMessage`: anyone may add one; its owner is the sender (set by the caller).
+/// The room actor stamps the owner. A retry must match both the stored entry and its image.
 pub async fn upload(storage: &Storage, dir: &str, m: &pb::UploadEntityMessage) -> Result<(), String> {
     let grid = collision_grid(m.collision_grid.as_ref())?;
     let image = basename(&m.image_path).to_owned();
     if !extension_in(&image, &["jpg", "jpeg", "png", "webp"]) {
         return Err(format!("Invalid image extension for {image}"));
     }
-    storage.put_asset(format!("{dir}assets/entities/{image}"), m.file.to_vec()).await.map_err(|e| e.to_string())?;
+    let path = format!("{dir}assets/entities/{image}");
     let direction = ["Up", "Right", "Down", "Left"].get(m.direction as usize).copied().unwrap_or("Down");
     let mut entry = json!({
         "id": m.id, "name": m.name, "tags": m.tags, "imagePath": m.image_path,
@@ -98,14 +98,21 @@ pub async fn upload(storage: &Storage, dir: &str, m: &pb::UploadEntityMessage) -
         entry["depthOffset"] = depth.into();
     }
     storage
-        .update_json(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
+        .edit_index(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
             let list = c["collection"].as_array_mut().ok_or("Invalid custom entity collection")?;
-            list.retain(|e| e["id"] != entry["id"]);
-            list.push(entry);
-            Ok(Some(()))
+            if let Some(previous) = list.iter().find(|e| e["id"] == entry["id"]) {
+                if previous == &entry && m.owner_id.is_some() {
+                    return Ok(IndexEdit::Verify(path.clone(), m.file.clone()));
+                }
+                return Err("Custom entity ID already exists".into());
+            }
+            if list.iter().any(|e| e["imagePath"].as_str().map(basename) == Some(image.as_str())) {
+                return Err("Custom entity image already exists".into());
+            }
+            list.push(entry.clone());
+            Ok(IndexEdit::Create(path.clone(), m.file.clone()))
         })
         .await
-        .map(|_| ())
 }
 
 /// A sibling map may have deleted the shared prefab. Only a full editor can
@@ -157,18 +164,20 @@ pub async fn modify(
 /// Removes the entry and its image; the caller removes the map's entities made from it.
 pub async fn delete(storage: &Storage, dir: &str, id: &str, editor: Editor<'_>) -> Result<(), String> {
     let (id, can_edit, uuid) = (id.to_owned(), editor.can_edit, editor.uuid.to_owned());
-    let image = storage
-        .update_json(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
+    storage
+        .edit_index(&format!("{dir}{COLLECTION}"), empty_collection(), move |c| {
             let list = c["collection"].as_array_mut().ok_or("Invalid custom entity collection")?;
-            let Some(i) = editable_index(list, &id, &uuid, can_edit)? else { return Ok(None) };
+            let Some(i) = editable_index(list, &id, &uuid, can_edit)? else { return Ok(IndexEdit::Skip) };
             let entry = list.remove(i);
-            Ok(Some(entry["imagePath"].as_str().map(|p| basename(p).to_owned())))
+            let Some(image) = entry["imagePath"].as_str().map(basename) else { return Ok(IndexEdit::Save) };
+            if !extension_in(image, &["jpg", "jpeg", "png", "webp"])
+                || list.iter().any(|e| e["imagePath"].as_str().map(basename) == Some(image))
+            {
+                return Ok(IndexEdit::Save);
+            }
+            Ok(IndexEdit::Remove(format!("{dir}assets/entities/{image}")))
         })
-        .await?;
-    if let Some(Some(image)) = image {
-        storage.remove_asset(&format!("{dir}assets/entities/{image}")).await;
-    }
-    Ok(())
+        .await
 }
 
 /// `uploadFileMessage`: the file of an openFile or playAudio property, as `<folder>/<name>-<propertyId><ext>` in

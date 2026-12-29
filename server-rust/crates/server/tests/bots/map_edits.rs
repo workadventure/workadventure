@@ -1385,9 +1385,24 @@ async fn the_editor_files_of_a_world_stay_in_its_folder() {
     assert!(!world.join("assets/entities/lamp.png").exists());
     assert!(!world.join("assets/entities/entities.json").exists());
     let entity = pb::UploadEntityMessage { collision_grid: Some(valid_grid), ..entity };
-    assert_eq!(send("cmd-entity", E::UploadEntityMessage(entity)).await, None);
+    assert_eq!(send("cmd-entity", E::UploadEntityMessage(entity.clone())).await, None);
     let collection = world.join("assets/entities/entities.json");
     let before = std::fs::read(&collection).unwrap();
+    let stored: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    let owner = stored["collection"][0]["ownerId"].as_str().unwrap();
+    let (mut bob, mut ib) = bot(&server, "http://play.test/~/maps/t.wam", "Bob", 100, 100).await;
+    // The wire owner is untrusted. Even an otherwise identical retry belongs to its sender.
+    let duplicate = pb::UploadEntityMessage { owner_id: Some(owner.into()), ..entity };
+    bob.send(edit("duplicate", E::UploadEntityMessage(duplicate))).await.unwrap();
+    ib.expect(WAIT, |m| {
+        let command = edit_echo(m).filter(|c| c.id == "duplicate")?;
+        matches!(command.edit_map_message.as_ref()?.message.as_ref()?, E::ErrorCommandMessage(_)).then_some(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&collection).unwrap(), before);
+    assert_eq!(std::fs::read(world.join("assets/entities/lamp.png")).unwrap(), [1]);
+    drop(bob);
     let modify = pb::ModifyCustomEntityMessage {
         id: "entity-1".into(),
         name: "Desk".into(),
@@ -3548,4 +3563,83 @@ async fn shared_disk_refreshes_the_editor_when_a_replacement_wins_before_notific
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn custom_entity_uploads_preserve_existing_owners_and_images() {
+    use wa_core::wam::Editor;
+    use wa_server::{custom_entities, map_storage::Storage};
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path());
+    let original = pb::UploadEntityMessage {
+        id: "lamp".into(),
+        name: "Lamp".into(),
+        owner_id: Some("alice".into()),
+        image_path: "lamp.png".into(),
+        file: vec![1, 2].into(),
+        ..Default::default()
+    };
+    let upload = async |message: pb::UploadEntityMessage| custom_entities::upload(&storage, "", &message).await;
+    upload(original.clone()).await.unwrap();
+    let path = dir.path().join("assets/entities");
+    let collection = path.join("entities.json");
+    let before = std::fs::read(&collection).unwrap();
+    upload(original.clone()).await.unwrap();
+    for conflict in [
+        pb::UploadEntityMessage { owner_id: Some("bob".into()), ..original.clone() },
+        pb::UploadEntityMessage { name: "Desk".into(), ..original.clone() },
+        pb::UploadEntityMessage { file: vec![3].into(), ..original.clone() },
+        pb::UploadEntityMessage { id: "desk".into(), image_path: "nested/lamp.png".into(), ..original.clone() },
+        pb::UploadEntityMessage { image_path: "other.png".into(), ..original.clone() },
+    ] {
+        assert!(upload(conflict).await.is_err());
+        assert_eq!(std::fs::read(&collection).unwrap(), before);
+        assert_eq!(std::fs::read(path.join("lamp.png")).unwrap(), [1, 2]);
+        assert!(!path.join("other.png").exists());
+    }
+    let bob = Editor { uuid: "bob", can_edit: false, tags: &[] };
+    let rename = pb::ModifyCustomEntityMessage { id: "lamp".into(), name: "Bob".into(), ..Default::default() };
+    assert!(custom_entities::modify(&storage, "", &rename, bob).await.is_err());
+    assert!(custom_entities::delete(&storage, "", "lamp", bob).await.is_err());
+    assert_eq!(std::fs::read(&collection).unwrap(), before);
+    std::fs::write(&collection, b"broken").unwrap();
+    assert!(upload(pb::UploadEntityMessage { image_path: "new.png".into(), ..original }).await.is_err());
+    assert!(!path.join("new.png").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shared_disk_custom_entity_uploads_have_one_winner_and_rollback_failed_publications() {
+    use wa_server::custom_entities::upload;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = [
+        ("SECRET_KEY", "fixture"),
+        ("SERVER_MODERATION_TOKEN", "reader"),
+        ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+        ("STORAGE_DIRECTORY", dir.path().to_str().unwrap()),
+    ];
+    let (_, _, a) = start_state(&settings).await;
+    let (_, _, b) = start_state(&settings).await;
+    let image = |owner: &str| pb::UploadEntityMessage {
+        id: "lamp".into(),
+        owner_id: Some(owner.into()),
+        image_path: format!("{owner}.png"),
+        file: owner.as_bytes().to_vec().into(),
+        ..Default::default()
+    };
+    let (alice, bob) = (image("alice"), image("bob"));
+    let folder = dir.path().join("assets/entities");
+    let blocker = folder.join("entities.json.tmp");
+    std::fs::create_dir_all(&blocker).unwrap();
+    assert!(upload(&a.storage, "", &alice).await.is_err());
+    assert!(!folder.join("alice.png").exists());
+    std::fs::remove_dir(blocker).unwrap();
+    let (left, right) = tokio::join!(upload(&a.storage, "", &alice), upload(&b.storage, "", &bob));
+    assert_ne!(left.is_ok(), right.is_ok());
+    let (winner, loser) = if left.is_ok() { ("alice", "bob") } else { ("bob", "alice") };
+    let index: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.join("entities.json")).unwrap()).unwrap();
+    assert_eq!(index["collection"][0]["ownerId"], winner);
+    assert_eq!(std::fs::read(folder.join(format!("{winner}.png"))).unwrap(), winner.as_bytes());
+    assert!(!folder.join(format!("{loser}.png")).exists());
 }
