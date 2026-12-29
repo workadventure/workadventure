@@ -351,6 +351,57 @@ describe("Space test", () => {
 
         await userPromise;
     });
+    it("keeps the replacement peer for a hidden listener who later takes the stage", async () => {
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+        );
+        const subjects = getStreamableSubjects(space);
+        const previous = createStreamable("old", "viewer");
+        const replacement = createStreamable("new", "viewer");
+        const errors = vi.spyOn(console, "error");
+        try {
+            subjects.videoPeerAdded.next(previous);
+            subjects.videoPeerAdded.next(replacement);
+            subjects.videoPeerRemoved.next(previous);
+            expect(space.getVideoPeerVideoBox("viewer")).toBeUndefined();
+            space.addUser(createSpaceUser({ spaceUserId: "viewer", megaphoneState: true, cameraState: true }));
+            const box = space.getVideoPeerVideoBox("viewer");
+            assert.isDefined(box);
+            expect(get(box.streamable)).toBe(replacement);
+            expect(errors).not.toHaveBeenCalled();
+        } finally {
+            errors.mockRestore();
+            await space.destroy();
+        }
+    });
+
+    it.each(["before", "after"])("attaches screen sharing when the peer arrives %s promotion", async (order) => {
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+        );
+        const subjects = getStreamableSubjects(space);
+        const screen = createStreamable("screen", "viewer", "screenSharing");
+        if (order === "before") {
+            subjects.screenSharingPeerAdded.next(screen);
+        }
+        space.addUser(createSpaceUser({ spaceUserId: "viewer", megaphoneState: true, screenSharingState: true }));
+        if (order === "after") {
+            subjects.screenSharingPeerAdded.next(screen);
+        }
+        const box = space.getScreenSharingPeerVideoBox("viewer");
+        assert.isDefined(box);
+        expect(get(box.streamable)).toBe(screen);
+        await space.destroy();
+    });
+
     it("should promote a pending video streamable when the active video peer is removed", async () => {
         const space = await Space.create(
             "space-name",
@@ -462,6 +513,7 @@ describe("Space test", () => {
         subjects.screenSharingPeerAdded.next(activeStreamable);
         subjects.screenSharingPeerAdded.next(pendingStreamable);
         subjects.screenSharingPeerRemoved.next(activeStreamable);
+        expect(space.spacePeerManager.getScreenSharingForUser("alice-id")).toBe(pendingStreamable);
 
         const videoBox = space.getScreenSharingPeerVideoBox("alice-id");
         expect(videoBox).toBeDefined();
