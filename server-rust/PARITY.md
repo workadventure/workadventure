@@ -15,7 +15,7 @@ Un paramètre lu ou un test sans assertion ne vaut pas `validé`. « Spec » = P
 `dev/dev stack up rust --variant server`, comptes préchauffés (`dev/warm-auth.mjs`). « Réf. TS » = même spec sur la
 stack `ts` du socle.
 
-**Dernier passage :** comparaison avec `upstream/master` (`4db52edbb`) le 2026-12-28. Remote checks used isolated services in Colab and Docker on a Linux server. Production integrations remain a separate gate.
+**Dernier passage :** comparaison avec `upstream/master` (`4db52edbb`) le 2026-12-29. Remote checks used isolated services in Colab and Docker on a Linux server. Production integrations remain a separate gate.
 
 **Verrou :** remplacement de production interdit tant que les lignes Admin SaaS, white label, LiveKit,
 enregistrement, persistance Redis et Room API ne sont pas `validé`.
@@ -1608,6 +1608,8 @@ links encode physical names such as `Café + #1%20.tmj` so the browser opens the
 The public map list and room picker skip symbolic links beneath the disk
 mount, private tenant paths, staging files and names that cannot round-trip
 through a URL. A nested directory named `office/private` stays public.
+Disk listings also skip files and directories with consecutive dots because disk reads
+reject those paths. The S3 backend preserves literal consecutive dots in object names.
 The room picker marks one current room. It prefers the exact URL, then
 matches same-origin local WAM paths by decoding each segment once. A query
 or fragment does not hide the selection. Encoded slashes and double-encoded
@@ -2229,6 +2231,9 @@ Recording lists follow the S3 marker or the last key on a truncated page. A miss
 non-advancing cursor fails the listing before deletion can begin. Each deletion removes
 up to eight thumbnails concurrently, then deletes the video. A thumbnail failure leaves
 the video visible for retry. Previously deleted thumbnails are not restored.
+The TypeScript pusher follows the same naming, pagination and deletion rules.
+`RecordingServiceThumbnails.test.ts` exercises auxiliary objects, numeric order,
+missing and repeated markers and a failed frame deletion with a simulated S3 client.
 Once the session admits a deletion, closing the WebSocket releases the session while
 the server finishes the S3 work within the shared shutdown deadline. The operation
 is in memory and can still be interrupted by a crash or an expired deadline.
@@ -2674,6 +2679,9 @@ The server validates writes, attributes each element to its sender, limits each 
   viewer subscribes or takes the stage, a threshold crossing announces LiveKit
   before the invitation, with no intermediate WebRTC connection. The core
   regression covers both paths and an inactive viewer reporting CPU pressure.
+  Leaving without watching or publishing cannot promote an ongoing WebRTC call.
+  The browser clears the active speaker list once when it destroys the LiveKit room
+  so that stale speaker priority does not carry over to WebRTC.
 - The Room API acknowledges `broadcastEvent` after dispatch to room listeners
   and sessions. This does not guarantee client receipt. An absent room stays
   absent. Closing a full mailbox while the RPC waits returns `UNAVAILABLE`.
