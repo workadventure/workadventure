@@ -350,6 +350,20 @@ fn entity_moderators_follow_javascript_order_after_edit_and_reload() {
 }
 
 #[test]
+fn deleting_an_entity_from_a_file_without_an_entity_list_changes_nothing() {
+    for entities in [None, Some(Value::Null), Some(json!([])), Some(json!("chairs"))] {
+        let mut file = doc(&Wam::fresh("./a.tmj", b"{}"));
+        let fields = file.as_object_mut().unwrap();
+        fields.shift_remove("entities");
+        fields.extend(entities.map(|value| ("entities".to_owned(), value)));
+        let mut w = wam(file.clone());
+        let refusal = w.apply("delete", Edit::DeleteEntity("chair".into()), ADMIN).unwrap_err();
+        assert!(refusal.contains("entities"), "{refusal}");
+        assert_eq!(doc(&w), file);
+    }
+}
+
+#[test]
 fn area_updates_keep_server_data_for_empty_editor_values_but_accept_replacements() {
     let mut w = wam(json!({
         "version":"2.1.0", "mapUrl":"./a.tmj", "entityCollections":[], "entities":{},

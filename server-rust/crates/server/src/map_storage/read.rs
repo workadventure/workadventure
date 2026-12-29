@@ -661,6 +661,74 @@ mod tests {
         server.abort();
     }
 
+    async fn bucket_with_a_large_file(parallel_requests: &str, request_timeout: &str) -> super::super::objects::Objects {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let mock = axum::Router::new()
+            .route("/maps/large", axum::routing::get(|| async { vec![0_u8; 8 * 1024 * 1024] }))
+            .route("/maps/next", axum::routing::get(|| async { "ok" }))
+            .fallback(|| async { "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>" });
+        tokio::spawn(async move { axum::serve(listener, mock).await });
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("AWS_ACCESS_KEY_ID", "example"),
+            ("AWS_SECRET_ACCESS_KEY", "example"),
+            ("AWS_BUCKET", "maps"),
+            ("AWS_URL", &endpoint),
+            ("S3_MAX_PARALLEL_REQUESTS", parallel_requests),
+            ("S3_REQUEST_TIMEOUT", request_timeout),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let config = crate::config::Config::load(crate::config::Env::new(vars)).unwrap();
+        super::super::objects::Objects::from_config(&config).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_client_that_stops_reading_gives_its_s3_slot_back() {
+        use futures_util::StreamExt;
+        let storage = bucket_with_a_large_file("1", "500").await;
+        let response = serve_object(&storage, "large", &Method::GET, &HeaderMap::new()).await.unwrap();
+        let mut chunks = response.into_body().into_data_stream();
+        chunks.next().await.unwrap().unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(3), storage.get("next")).await;
+        assert_eq!(next.expect("the idle download still holds the only slot").unwrap(), b"ok");
+        // The client learns that its file is incomplete.
+        assert!(chunks.next().await.unwrap().is_err());
+
+        // A client that reads slowly, but does read, gets the whole file.
+        let response = serve_object(&storage, "large", &Method::GET, &HeaderMap::new()).await.unwrap();
+        let mut chunks = response.into_body().into_data_stream();
+        let mut size = 0;
+        for pause in (0..4).map(|_| 200).chain(std::iter::repeat(0)) {
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+            let Some(chunk) = chunks.next().await else { break };
+            size += chunk.unwrap().len();
+        }
+        assert_eq!(size, 8 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    async fn downloads_leave_s3_slots_for_rooms_saves_and_health_checks() {
+        let storage = bucket_with_a_large_file("4", "60000").await;
+        let headers = HeaderMap::new();
+        let mut open = Vec::new();
+        while let Ok(response) =
+            tokio::time::timeout(Duration::from_secs(1), serve_object(&storage, "large", &Method::GET, &headers)).await
+        {
+            open.push(response.unwrap());
+        }
+        assert!(open.len() >= 2, "only {} downloads at once", open.len());
+        let next = tokio::time::timeout(Duration::from_secs(3), storage.get("next")).await;
+        assert_eq!(next.expect("downloads hold every slot").unwrap(), b"ok");
+        assert!(tokio::time::timeout(Duration::from_secs(3), storage.health()).await.unwrap());
+        // A finished download makes room for the next one.
+        open.pop();
+        let next = serve_object(&storage, "next", &Method::GET, &headers);
+        assert!(tokio::time::timeout(Duration::from_secs(3), next).await.unwrap().is_ok());
+    }
+
     #[tokio::test]
     async fn s3_missing_assets_are_not_cached_and_failed_listings_do_not_report_empty_maps() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

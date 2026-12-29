@@ -276,6 +276,36 @@ mod tests {
     }
 
     #[test]
+    fn repeated_copies_cannot_multiply_the_document() {
+        let mut doc = json!({"vendor":{"a":"x"}});
+        let ops: Vec<_> =
+            (0..21).map(|i| json!({"op":"copy","from":"/vendor","path":format!("/vendor/k{i}")})).collect();
+        apply(&mut doc, &ops[..5]).unwrap();
+        assert_eq!(doc["vendor"].as_object().unwrap().len(), 6);
+        assert!(apply(&mut doc, &ops[5..]).is_err());
+    }
+
+    #[test]
+    fn operations_cannot_nest_deeper_than_a_stored_file_may() {
+        let nest = [
+            json!({"op":"add","path":"/next","value":{}}),
+            json!({"op":"move","from":"/tree","path":"/next/tree"}),
+            json!({"op":"move","from":"/next","path":"/tree"}),
+        ];
+        let mut doc = json!({"tree":{}});
+        apply(&mut doc, &nest.repeat(50)).unwrap();
+        assert!(apply(&mut doc, &nest.repeat(100)).is_err());
+        let mut doc = json!({"tree":{}});
+        let copies: Vec<_> = (0..200).map(|_| json!({"op":"copy","from":"/tree","path":"/tree/x"})).collect();
+        assert!(apply(&mut doc, &copies).is_err());
+        let mut doc = json!({"tree":{}});
+        let adds: Vec<_> = (1..200)
+            .map(|depth| json!({"op":"add","path":format!("/tree{}", "/x".repeat(depth)),"value":{}}))
+            .collect();
+        assert!(apply(&mut doc, &adds).is_err());
+    }
+
+    #[test]
     fn like_fast_json_patch() {
         // compare({hands: [a, b, c]}, {hands: [b, c]}): shift by replacing, then drop the last index.
         let ops = diff(&json!({"h": ["a", "b", "c"]}), &json!({"h": ["b", "c"]}));
