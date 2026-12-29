@@ -5,7 +5,7 @@ pub(crate) mod control;
 use super::*;
 use crate::budget::Budget;
 use crate::moderation_peers::routing::grpc;
-use crate::outbox::Sub;
+use crate::outbox::{LAGGING_BYTES, Limits, Sub};
 pub(crate) use grpc::remote;
 use pb::replica_command::Action;
 use pb::replica_frame::Frame as Payload;
@@ -22,19 +22,59 @@ pub(crate) fn service(state: AppState) -> SpaceReplicaServer<Owner> {
     SpaceReplicaServer::new(Owner(state)).max_decoding_message_size(limit).max_encoding_message_size(limit)
 }
 
+/// Commands waiting for the space owner.
 const CAPACITY: usize = 64;
 
-struct Charge(Arc<Budget>, usize);
+/// The size of a queued frame, held until the stream takes it.
+struct Charge {
+    backlog: Arc<Budget>,
+    shared: Arc<Budget>,
+    bytes: usize,
+}
+
+impl Charge {
+    /// The policy of a browser's outbox: the first frame always fits, and only a participant that lags pays for
+    /// a full shared budget.
+    fn claim(backlog: &Arc<Budget>, shared: &Arc<Budget>, bytes: usize) -> Option<Self> {
+        let queued = backlog.used();
+        if queued == 0 {
+            backlog.add(bytes);
+        } else if !backlog.try_add(bytes) {
+            return None;
+        }
+        if queued <= LAGGING_BYTES {
+            shared.add(bytes);
+        } else if !shared.try_add(bytes) {
+            backlog.sub(bytes);
+            return None;
+        }
+        Some(Self { backlog: backlog.clone(), shared: shared.clone(), bytes })
+    }
+}
+
 impl Drop for Charge {
     fn drop(&mut self) {
-        self.0.sub(self.1);
+        self.backlog.sub(self.bytes);
+        self.shared.sub(self.bytes);
     }
 }
 
 struct Remote {
-    budget: Arc<Budget>,
+    /// What this participant has not received yet.
+    backlog: Arc<Budget>,
+    shared: Arc<Budget>,
     queue: mpsc::Sender<(pb::ReplicaFrame, Charge)>,
     overflow: tokio::sync::Notify,
+}
+
+impl Remote {
+    /// One change of the space can send a participant one frame per member, before its stream can take any.
+    fn new(shared: Arc<Budget>) -> (Self, mpsc::Receiver<(pb::ReplicaFrame, Charge)>) {
+        let limits = Limits::default();
+        let (queue, frames) = mpsc::channel(limits.max_frames);
+        let backlog = Arc::new(Budget::new(limits.max_bytes));
+        (Self { backlog, shared, queue, overflow: Default::default() }, frames)
+    }
 }
 
 impl Recipient for Remote {
@@ -46,7 +86,9 @@ impl Recipient for Remote {
         };
         let frame = pb::ReplicaFrame { frame: Some(payload) };
         let bytes = frame.encoded_len();
-        if !self.budget.try_add(bytes) || self.queue.try_send((frame, Charge(self.budget.clone(), bytes))).is_err() {
+        let sent = Charge::claim(&self.backlog, &self.shared, bytes)
+            .is_some_and(|charge| self.queue.try_send((frame, charge)).is_ok());
+        if !sent {
             self.overflow.notify_one();
         }
     }
@@ -92,8 +134,8 @@ impl SpaceReplica for Owner {
         }
         let id =
             join.user.as_ref().ok_or_else(|| Status::invalid_argument("Missing participant"))?.space_user_id.clone();
-        let (queue, rx) = mpsc::channel(CAPACITY);
-        let peer = Arc::new(Remote { budget: self.0.budgets.outboxes.clone(), queue, overflow: Default::default() });
+        let (peer, rx) = Remote::new(self.0.budgets.outboxes.clone());
+        let peer = Arc::new(peer);
         let space = get_or_spawn(&self.0, &join.key, &join.local_name);
         tokio::spawn(async move {
             let leave = tokio::select! {
