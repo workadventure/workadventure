@@ -1645,3 +1645,62 @@ async fn missing_room_bbb_secret_never_uses_global_settings() {
     assert!(error.message.contains("room's BigBlueButton secret"), "{}", error.message);
     assert!(calls.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn room_api_reuses_only_explicit_production_grants_for_the_same_room_and_key() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let hits = Arc::new(AtomicUsize::new(0));
+    let calls = hits.clone();
+    let route = get(move |headers: HeaderMap| {
+        let n = calls.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let policy = match headers["x-api-key"].to_str().unwrap() {
+                "private" => "private, max-age=60",
+                "expired" => "max-age=0",
+                _ => "public, max-age=60",
+            };
+            let answer = match headers["x-api-key"].to_str().unwrap() {
+                "denied" => json!({"success":false,"error":"PERMISSION_DENIED","message":"denied"}),
+                "invalid" => json!({"success":"true"}),
+                "valid" if n > 0 => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                _ => json!({"success":true}),
+            };
+            Ok(([(header::CACHE_CONTROL, policy)], Json(answer)))
+        }
+    });
+    let base = serve(
+        Router::new()
+            .route("/api/capabilities", get(|| async { Json(json!({})) }))
+            .route("/api/room-api/authorization", route),
+    )
+    .await;
+    for mode in ["production", "development"] {
+        hits.store(0, Ordering::SeqCst);
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("NODE_ENV".into(), mode.into()),
+                ("ADMIN_API_URL".into(), base.clone()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&AppState::new(config)))
+            .await
+            .unwrap()
+            .unwrap();
+        admin.room_api_authorize("valid", LOBBY).await.unwrap();
+        assert_eq!(admin.room_api_authorize("valid", LOBBY).await.is_ok(), mode == "production");
+        assert!(admin.room_api_authorize("valid", HALL).await.is_err());
+        for key in ["private", "expired", "denied", "invalid"] {
+            let before = hits.load(Ordering::SeqCst);
+            for _ in 0..2 {
+                assert_eq!(admin.room_api_authorize(key, LOBBY).await.is_ok(), matches!(key, "private" | "expired"));
+            }
+            assert_eq!(hits.load(Ordering::SeqCst) - before, 2, "{mode} {key}");
+        }
+    }
+}

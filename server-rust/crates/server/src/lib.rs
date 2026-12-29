@@ -18,6 +18,7 @@ pub mod custom_entities;
 pub mod embed;
 pub mod error;
 pub mod front;
+mod grants;
 pub mod html;
 pub mod http;
 pub mod json_patch;

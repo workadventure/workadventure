@@ -67,7 +67,7 @@ pub struct MapRef {
 pub type MapSlot = Arc<tokio::sync::Mutex<Option<CachedMap>>>;
 
 pub struct Storage {
-    grants: Option<bearer::Grants>,
+    grants: Option<crate::grants::Grants>,
     challenges: digest::Challenges,
     uploads: upload::UploadQueue,
     // One initial notification per physical map directory, shared by reads and writes.
@@ -123,7 +123,7 @@ impl Storage {
 
     pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
-            grants: config.raw.get("NODE_ENV").is_some_and(|v| v == "production").then(bearer::Grants::default),
+            grants: crate::grants::Grants::for_config(config),
             objects: Objects::from_config(config),
             ..Self::with_read_limit((&config.storage_directory).into(), config.max_simultaneous_fs_reads)
         }

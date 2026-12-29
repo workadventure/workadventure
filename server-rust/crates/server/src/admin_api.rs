@@ -59,6 +59,7 @@ pub struct AdminApi {
     public: String,
     pub(crate) token: String,
     http: reqwest::Client,
+    room_grants: Option<crate::grants::Grants>,
     observability: Option<Arc<Observability>>,
     /// A1, read once at startup.
     pub capabilities: Value,
@@ -203,6 +204,7 @@ impl AdminApi {
             base,
             token: get("ADMIN_API_TOKEN").unwrap_or_default(),
             http,
+            room_grants: crate::grants::Grants::for_config(config),
             observability: Some(state.observability.clone()),
             capabilities,
         }))
@@ -215,6 +217,7 @@ impl AdminApi {
             public: base.into(),
             token: token.into(),
             http,
+            room_grants: None,
             observability: None,
             capabilities,
         })
@@ -573,11 +576,16 @@ impl AdminApi {
 
     /// AdminAuthenticator: `GET /api/room-api/authorization?roomUrl=` with the key.
     pub async fn room_api_authorize(&self, key: &str, room: &str) -> Result<(), tonic::Status> {
+        let room = encoded_room(room);
+        crate::grants::Grants::authorize(self.room_grants.as_ref(), &room, key, self.check_room_key(key, &room)).await
+    }
+
+    async fn check_room_key(&self, key: &str, room: &str) -> Result<Option<Duration>, tonic::Status> {
         let response = self
             .http
             .get(format!("{}/api/room-api/authorization", self.base))
             .header("X-API-Key", key)
-            .query(&[("roomUrl", encoded_room(room))])
+            .query(&[("roomUrl", room)])
             .timeout(Duration::from_secs(10))
             .send()
             .await
@@ -586,6 +594,7 @@ impl AdminApi {
                 tonic::Status::internal("Internal error, please contact us!")
             })?;
         let status = response.status();
+        let ttl = crate::grants::response_lifetime(&response);
         let invalid = || tonic::Status::internal("Unexpected error! Please contact us!");
         let text = response.text().await.map_err(|_| invalid())?;
         let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
@@ -603,7 +612,7 @@ impl AdminApi {
             return Err(tonic::Status::new(code, message));
         }
         match body["success"].as_bool() {
-            Some(true) => return Ok(()),
+            Some(true) => return Ok(ttl),
             Some(false) => {}
             None => return Err(invalid()),
         }
