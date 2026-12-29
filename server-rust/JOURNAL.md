@@ -845,3 +845,21 @@ then passed 59 bot tests, 105 storage tests and 26 front tests.
 At `3b30b8252` the remote Rust 1.94.1 workspace passed formatting, locked
 all-target Clippy with warnings denied and all 902 default tests. The 26
 opt-in tests were excluded from this run.
+
+### 2026-12-28 — Restricted uploads, Matrix sign-in and screen annotation order
+
+- `2a7601bc4` uses each area's first rights property for uploads when
+  it contains tags. Desk ownership still allows placement at the desk. An area
+  with only read tags grants no upload rights on its own.
+- `26a25157b` resolves the Matrix redirect and callback at their HTTP origins.
+  The regression previously redirected to `/web/`. The callback test at
+  `ea41b4e79` covers an account hint containing a plus sign.
+- `df09a3c67` keeps strokes in insertion order using IndexMap. Before the
+  fix the third client's snapshot painted the overlay first. The WebSocket
+  regression now observes the same drawing order for a late joiner.
+
+At `ea41b4e79` the remote Rust 1.94.1 workspace passed formatting, locked
+all-target Clippy with warnings denied and 904 default tests.
+The same test executables passed all 26 opt-in cases against fresh Redis 7,
+Synapse 1.140.0 and LiveKit 1.13.11. The isolated containers shared a
+network namespace with loopback ports for the service checks.
