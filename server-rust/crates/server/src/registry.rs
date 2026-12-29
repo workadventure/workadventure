@@ -6,12 +6,30 @@
 //! every message already in its mailbox. A dead entry is replaced on the next lookup, so a message can never
 //! be sent to an actor that is going away.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
 use tokio::sync::mpsc;
 
 pub struct ActorRegistry<C> {
-    map: DashMap<String, mpsc::WeakSender<C>>,
+    map: DashMap<String, Actor<C>>,
+}
+
+struct Actor<C> {
+    sender: mpsc::WeakSender<C>,
+    ready: Readiness,
+}
+
+/// Tied to one mailbox, so late initialization cannot mark its replacement ready.
+#[derive(Clone, Default)]
+pub(crate) struct Readiness(Arc<AtomicBool>);
+
+impl Readiness {
+    pub(crate) fn mark_ready(self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl<C> ActorRegistry<C> {
@@ -20,31 +38,37 @@ impl<C> ActorRegistry<C> {
     }
 
     // A session can still hold a sender after the actor has dropped its receiver.
-    fn live_sender(handle: &mpsc::WeakSender<C>) -> Option<mpsc::Sender<C>> {
-        handle.upgrade().filter(|tx| !tx.is_closed())
+    fn live_sender(handle: &Actor<C>) -> Option<mpsc::Sender<C>> {
+        handle.sender.upgrade().filter(|tx| !tx.is_closed())
     }
 
     /// The actor for `key`, spawned by `spawn` if there is none alive. `spawn` runs under the shard lock: it
     /// must only create the channel and spawn the task.
     pub fn get_or_spawn(&self, key: &str, spawn: impl FnOnce() -> mpsc::Sender<C>) -> mpsc::Sender<C> {
+        self.get_or_spawn_loading(key, |ready| {
+            ready.mark_ready();
+            spawn()
+        })
+    }
+
+    pub(crate) fn get_or_spawn_loading(
+        &self,
+        key: &str,
+        spawn: impl FnOnce(Readiness) -> mpsc::Sender<C>,
+    ) -> mpsc::Sender<C> {
         if let Some(tx) = self.get(key) {
             return tx;
         }
-        match self.map.entry(key.to_owned()) {
-            Entry::Occupied(mut e) => {
-                if let Some(tx) = Self::live_sender(e.get()) {
-                    return tx;
-                }
-                let tx = spawn();
-                e.insert(tx.downgrade());
-                tx
-            }
-            Entry::Vacant(e) => {
-                let tx = spawn();
-                e.insert(tx.downgrade());
-                tx
-            }
+        let entry = self.map.entry(key.to_owned());
+        if let Entry::Occupied(e) = &entry
+            && let Some(tx) = Self::live_sender(e.get())
+        {
+            return tx;
         }
+        let ready = Readiness::default();
+        let tx = spawn(ready.clone());
+        entry.insert(Actor { sender: tx.downgrade(), ready });
+        tx
     }
 
     pub fn get(&self, key: &str) -> Option<mpsc::Sender<C>> {
@@ -62,11 +86,19 @@ impl<C> ActorRegistry<C> {
     }
 
     pub fn live_with_prefix(&self, prefix: &str) -> Vec<mpsc::Sender<C>> {
-        self.live_matching(|key| key.starts_with(prefix))
+        self.matching(|key, _| key.starts_with(prefix))
     }
 
-    pub(crate) fn live_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<mpsc::Sender<C>> {
-        self.map.iter().filter(|entry| matches(entry.key())).filter_map(|e| Self::live_sender(e.value())).collect()
+    pub(crate) fn ready_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<mpsc::Sender<C>> {
+        self.matching(|key, actor| matches(key) && actor.ready.0.load(Ordering::Acquire))
+    }
+
+    fn matching(&self, matches: impl Fn(&str, &Actor<C>) -> bool) -> Vec<mpsc::Sender<C>> {
+        self.map
+            .iter()
+            .filter(|entry| matches(entry.key(), entry.value()))
+            .filter_map(|e| Self::live_sender(e.value()))
+            .collect()
     }
 
     pub(crate) fn live_keys(&self) -> Vec<String> {
@@ -114,6 +146,29 @@ mod tests {
         let senders: Vec<_> = futures_util::future::join_all(handles).await.into_iter().map(Result::unwrap).collect();
         assert_eq!(spawned.load(Ordering::SeqCst), 1);
         drop(senders);
+    }
+
+    #[test]
+    fn readiness_belongs_to_the_current_mailbox_only() {
+        let reg = ActorRegistry::<u32>::new();
+        let (tx, rx) = mpsc::channel(1);
+        let mut old = None;
+        let _stale = reg.get_or_spawn_loading("room", |ready| {
+            old = Some(ready);
+            tx
+        });
+        drop(rx);
+        let (tx, _rx) = mpsc::channel(1);
+        let mut next = None;
+        let current = reg.get_or_spawn_loading("room", |ready| {
+            next = Some(ready);
+            tx
+        });
+        old.unwrap().mark_ready();
+        assert!(reg.get("room").unwrap().same_channel(&current));
+        assert!(reg.ready_matching(|_| true).is_empty());
+        next.unwrap().mark_ready();
+        assert!(reg.ready_matching(|_| true)[0].same_channel(&current));
     }
 
     #[test]

@@ -303,10 +303,10 @@ impl Clock for SystemClock {
 }
 
 pub fn get_or_spawn(app: &AppState, url: &str) -> RoomHandle {
-    app.rooms.get_or_spawn(url, || {
+    app.rooms.get_or_spawn_loading(url, |ready| {
         let (tx, rx) = tokio::sync::mpsc::channel(MAILBOX);
         let room = Room::new(url, app.room_config, Box::new(SystemClock));
-        tokio::spawn(run(room, rx, app.clone()));
+        tokio::spawn(run(room, rx, app.clone(), ready));
         tx
     })
 }
@@ -513,7 +513,7 @@ pub async fn world_users(app: &AppState, world: &str) -> Option<Vec<WorldUser>> 
     if reqwest::Url::parse(world).is_err() {
         return Some(Vec::new());
     }
-    let rooms = app.rooms.live_matching(|url| {
+    let rooms = app.rooms.ready_matching(|url| {
         url.strip_prefix(world)
             .is_some_and(|suffix| suffix.is_empty() || world.ends_with('/') || suffix.starts_with('/'))
     });
@@ -571,7 +571,12 @@ struct RoomActor {
     refresh_again: bool,
 }
 
-async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app: AppState) {
+async fn run(
+    room: Room,
+    mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>,
+    app: AppState,
+    ready: crate::registry::Readiness,
+) {
     let room = room;
     let registry = app.rooms.clone();
     let url = room.url().to_owned();
@@ -648,6 +653,8 @@ async fn run(room: Room, mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>, app:
         pending_refresh_load: None,
         refresh_again: false,
     };
+    // Before this point the actor cannot have admitted a session.
+    ready.mark_ready();
     loop {
         let viewer_delay = a.room.viewer_budget_delay_ms().map(std::time::Duration::from_millis);
         let viewer_timer = async {

@@ -1792,8 +1792,18 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
     let recorded = bans.clone();
     let release = Arc::new(tokio::sync::Notify::new());
     let gate = release.clone();
+    let loading = Arc::new(tokio::sync::Notify::new());
+    let loading_map = loading.clone();
+    let finish = Arc::new(tokio::sync::Notify::new());
+    let finish_map = finish.clone();
     let admin = Router::new()
-        .route("/api/map", get(|| async { Json(json!({"group":"world","mapUrl":"http://127.0.0.1/m.tmj"})) }))
+        .route("/api/map", get(move |Query(q): Query<HashMap<String, String>>| async move {
+            if q["playUri"].ends_with("/loading") {
+                loading_map.notify_one();
+                finish_map.notified().await;
+            }
+            Json(json!({"group":"world","mapUrl":"http://127.0.0.1/m.tmj"}))
+        }))
         .route(
             "/api/room/access",
             get(move |Query(q): Query<HashMap<String, String>>| async move {
@@ -1908,6 +1918,9 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         (state.rooms.get_or_spawn("http://other.test/lobby", || tx), rx)
     };
+    // A sibling waiting for its initial map cannot have admitted any sessions.
+    let _pending_room = wa_server::room_actor::get_or_spawn(&state, "http://play.test/@/org/world/loading");
+    tokio::time::timeout(WAIT, loading.notified()).await.unwrap();
     for (uuid, expected) in [("delayed-empty", "banned"), ("delayed-unavailable", "kicked")] {
         let (mut admin, mut admin_inbox) =
             bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), uuid, "mod").await;
@@ -1960,6 +1973,7 @@ async fn recorded_bans_and_kick_fallbacks_match_admin_access_and_player_notifica
         assert_eq!(notice.message, "spam");
     }
 
+    finish.notify_one();
     let (mut admin, mut inbox) = bot_with_ids(&server, room, "Mod", 50, 50, token("moderator"), "last", "last").await;
     let (_first, _first_inbox) = bot_with_ids(&remote, room, "First", 100, 100, token("multi"), "one", "one").await;
     let (_second, _second_inbox) =
