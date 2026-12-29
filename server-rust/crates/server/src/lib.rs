@@ -203,7 +203,7 @@ pub fn router(state: AppState) -> Router {
         .merge(front::routes())
         .merge(oidc::routes())
         .merge(matrix::routes())
-        .route("/ws/room", get(ws::ws_room))
+        .route("/ws/room", moderation_peers::routing::public_route(&state))
         .route("/ws/admin/rooms", get(admin_socket::ws_admin_rooms))
         .layer(axum::middleware::from_fn_with_state(state.clone(), observability::capture_errors))
         .with_state(state.clone());

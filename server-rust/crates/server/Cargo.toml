@@ -38,6 +38,8 @@ percent-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"
 hmac = "0.13"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 parking_lot.workspace = true
 prometheus.workspace = true
 prost.workspace = true

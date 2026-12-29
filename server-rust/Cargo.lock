@@ -4089,6 +4089,8 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac 0.13.0",
+ "hyper",
+ "hyper-util",
  "jsonwebtoken",
  "livekit-api",
  "livekit-protocol",

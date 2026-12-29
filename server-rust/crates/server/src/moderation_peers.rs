@@ -8,6 +8,7 @@ use std::time::Duration;
 mod delivery;
 mod events;
 mod maps;
+pub(crate) mod routing;
 pub(crate) use delivery::{Targets, announce, relay_ban};
 pub(crate) use events::{AdminEvent, remote_rooms};
 pub(crate) use maps::relay_map_change;
@@ -32,6 +33,7 @@ const TOKEN: &str = "authorization";
 pub(crate) struct Settings {
     token: MetadataValue<Ascii>,
     map_token: Option<MetadataValue<Ascii>>,
+    routing: Option<routing::RoomRouting>,
     event_token: Option<MetadataValue<Ascii>>,
     announcement_token: Option<MetadataValue<Ascii>>,
     ban_token: Option<MetadataValue<Ascii>>,
@@ -97,6 +99,7 @@ impl Settings {
         let announce = write_token("SERVER_ANNOUNCEMENT_TOKEN")?;
         let event = write_token("SERVER_ADMIN_EVENT_TOKEN")?;
         let map = write_token("SERVER_MAP_CHANGE_TOKEN")?;
+        let route = write_token("SERVER_ROOM_ROUTING_TOKEN")?;
         if let Some(settings) = settings.as_mut() {
             settings.ban_token = ban;
             settings.announcement_token = announce;
@@ -127,6 +130,15 @@ impl Settings {
                     "Set SERVER_MODERATION_SERVICE, SERVER_MODERATION_POD_IP and SERVER_MODERATION_REPLICAS together",
                 );
             }
+        }
+        match (route, env.str("SERVER_ROOM_ROUTING_POD")) {
+            (None, None) => {}
+            (Some(token), Some(pod)) => {
+                let settings = settings.as_mut().ok_or("Room routing requires peer discovery")?;
+                let discovery = settings.discovery.as_ref().ok_or("Room routing requires SERVER_MODERATION_SERVICE")?;
+                settings.routing = Some(routing::RoomRouting::new(token, discovery, settings.port, &pod)?);
+            }
+            _ => return Err("Set SERVER_ROOM_ROUTING_TOKEN and SERVER_ROOM_ROUTING_POD together"),
         }
         Ok(settings)
     }
@@ -164,6 +176,7 @@ impl Settings {
         Ok(Some(Self {
             token,
             map_token: None,
+            routing: None,
             event_token: None,
             announcement_token: None,
             ban_token: None,
@@ -229,7 +242,11 @@ pub fn listener(state: &AppState) -> Option<((String, u16), axum::Router)> {
     if let Some(token) = &settings.map_token {
         routes = routes.add_service(maps::service(state.clone(), token.clone()));
     }
-    Some(((host, settings.port), routes.into_axum_router()))
+    let mut router = routes.into_axum_router();
+    if let Some(routing) = &settings.routing {
+        router = router.merge(routing.private_router(state.clone()));
+    }
+    Some(((host, settings.port), router))
 }
 
 struct Peer {
