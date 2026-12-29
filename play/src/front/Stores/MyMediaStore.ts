@@ -1,4 +1,4 @@
-import { writable } from "svelte/store";
+import { derived, writable } from "svelte/store";
 
 /**
  * A store that contains whether the proximity meeting is turn on.
@@ -27,8 +27,18 @@ export const myMicrophoneStore = writable(false);
  */
 export const myMicrophoneBlockedStore = writable(false);
 
-/**
- * Store that contains if the current player is in external video/audio service like Jitsi or BBB.
- * If true, microphone and camera is disabled.
- */
-export const inExternalServiceStore = writable(false);
+const externalServices = writable(0);
+
+export const inExternalServiceStore = derived(externalServices, (count) => count > 0);
+
+/** Keep local capture paused until the last external meeting unmounts. */
+export function enterExternalService(): () => void {
+    externalServices.update((count) => count + 1);
+    let active = true;
+    return () => {
+        if (active) {
+            active = false;
+            externalServices.update((count) => count - 1);
+        }
+    };
+}

@@ -11,7 +11,7 @@
     import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
     import { currentPlayerWokaStore } from "../../Stores/CurrentPlayerWokaStore";
     import { jitsiParticipantsCountStore, userIsJitsiDominantSpeakerStore } from "../../Stores/GameStore";
-    import { inExternalServiceStore } from "../../Stores/MyMediaStore";
+    import { enterExternalService } from "../../Stores/MyMediaStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { coWebsites } from "../../Stores/CoWebsiteStore";
 
@@ -126,9 +126,9 @@
         return;
     }
 
-    onMount(() => {
-        inExternalServiceStore.set(true);
+    onMount(enterExternalService);
 
+    onMount(() => {
         jitsiExternalApiFactory
             .loadJitsiScript(domain)
             .then(() => {
@@ -224,7 +224,6 @@
         }
 
         wakeLock?.then((release) => release?.()).catch((e) => console.error(e));
-        inExternalServiceStore.set(false);
     });
 </script>
 

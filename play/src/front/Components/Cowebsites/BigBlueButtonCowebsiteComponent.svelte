@@ -2,7 +2,7 @@
     import { onMount } from "svelte";
     import type { BBBCoWebsite } from "../../WebRtc/CoWebsite/BBBCoWebsite";
     import { screenWakeLock } from "../../Utils/ScreenWakeLock";
-    import { inExternalServiceStore } from "../../Stores/MyMediaStore";
+    import { enterExternalService } from "../../Stores/MyMediaStore";
 
     interface Props {
         actualCowebsite: BBBCoWebsite;
@@ -11,14 +11,14 @@
 
     let { actualCowebsite, visible }: Props = $props();
 
+    onMount(enterExternalService);
+
     onMount(() => {
-        inExternalServiceStore.set(true);
         const wakeLock = screenWakeLock.requestWakeLock().catch((error) => {
             console.error(error);
             return undefined;
         });
         return () => {
-            inExternalServiceStore.set(false);
             wakeLock.then((release) => release?.()).catch((error) => console.error(error));
         };
     });
