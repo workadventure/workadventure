@@ -771,16 +771,16 @@ impl RoomActor {
                     && self.unresolved_refresh_wam(details, wam.as_ref())
                 {
                     // Resume queued edits against the working WAM, before finish() can replace it.
-                    let outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish_failed());
-                    self.deliver_map(outcomes);
+                    let outcome = self.map.as_mut().and_then(|m| m.finish_failed());
+                    self.deliver_map(outcome);
                     self.finish_refresh();
                     return;
                 }
-                let mut outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish(done));
+                let mut outcome = self.map.as_mut().and_then(|m| m.finish(done));
                 if refresh_load.is_some() {
-                    outcomes.retain(|o| !matches!(o, map_file::Outcome::Reloaded));
+                    outcome = outcome.filter(|o| !matches!(o, map_file::Outcome::Reloaded));
                 }
-                self.deliver_map(outcomes);
+                self.deliver_map(outcome);
                 if let Some((epoch, details)) = refresh_load
                     && epoch == self.map_epoch
                 {
@@ -789,8 +789,8 @@ impl RoomActor {
             }
             Err(error) => {
                 tracing::error!(%error, room = %self.url, "map file task failed");
-                let outcomes = self.map.as_mut().map_or_else(Vec::new, |m| m.finish_failed());
-                self.deliver_map(outcomes);
+                let outcome = self.map.as_mut().and_then(|m| m.finish_failed());
+                self.deliver_map(outcome);
                 if let Some((epoch, _)) = self.pending_refresh_load
                     && self.map.as_ref().is_none_or(|m| !m.has_refresh_load(epoch))
                 {
@@ -939,13 +939,13 @@ impl RoomActor {
     }
 
     fn handle_edit(&mut self, session: Arc<Session>, command: pb::EditMapCommandMessage) {
-        let outcomes = match &mut self.map {
+        let outcome = match &mut self.map {
             Some(m) => m.submit(Pending::Edit { session, command }),
             None => {
-                vec![Outcome::Edited { session, id: command.id, result: Err("This map cannot be edited".to_owned()) }]
+                Some(Outcome::Edited { session, id: command.id, result: Err("This map cannot be edited".to_owned()) })
             }
         };
-        self.deliver_map(outcomes);
+        self.deliver_map(outcome);
     }
 
     fn handle_map_files(&mut self, change: MapChange) {
@@ -953,8 +953,8 @@ impl RoomActor {
         match change {
             // The users are asked to reload: the file they have is not the one the room now uses.
             MapChange::Replaced(_) | MapChange::PublishedFiles(_) => {
-                let outcomes = m.submit(Pending::Load { refresh: None });
-                self.deliver_map(outcomes);
+                let outcome = m.submit(Pending::Load { refresh: None });
+                self.deliver_map(outcome);
             }
             // Like the back: deleteMapMessage, then the connection closes ("Map was deleted.").
             MapChange::Deleted(_) | MapChange::DeletedFiles(_) => {

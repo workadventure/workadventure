@@ -228,8 +228,8 @@ impl RoomActor {
         }
         if previous == next {
             if let Some(map) = self.map.as_mut() {
-                let outcomes = map.submit(Pending::Load { refresh: Some(epoch) });
-                self.deliver_map(outcomes);
+                let outcome = map.submit(Pending::Load { refresh: Some(epoch) });
+                self.deliver_map(outcome);
                 self.pending_refresh_load = Some((epoch, details));
             } else {
                 self.spawn_reload_metadata(epoch, details);

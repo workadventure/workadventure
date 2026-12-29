@@ -108,9 +108,9 @@ impl Sink for Fanout<'_> {
 }
 
 impl RoomActor {
-    pub(super) fn deliver_map(&mut self, outcomes: Vec<Outcome>) {
+    pub(super) fn deliver_map(&mut self, mut first: Option<Outcome>) {
         use pb::sub_message::Message as Sub;
-        for outcome in outcomes {
+        while let Some(outcome) = first.take().or_else(|| self.map.as_mut()?.pump()) {
             let ok = match &outcome {
                 Outcome::Edited { result, .. } => result.is_ok(),
                 Outcome::Reloaded => true,

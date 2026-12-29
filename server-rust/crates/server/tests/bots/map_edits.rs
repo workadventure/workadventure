@@ -330,8 +330,8 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
     let dir = std::env::temp_dir().join(format!("wa-rust-slow-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("maps")).unwrap();
-    let wam = r#"{"version":"1.0.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]}"#;
-    std::fs::write(dir.join("maps/t.wam"), wam).unwrap();
+    let map = wa_core::wam::Wam::fresh("./t.tmj", b"{}");
+    std::fs::write(dir.join("maps/t.wam"), map.to_json()).unwrap();
     let (server, _maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
         ("STORAGE_DIRECTORY", dir.to_str().unwrap()),
@@ -342,6 +342,39 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
     let (mut alice, _ia) = bot(&server, room, "Alice", 100, 100).await;
     let (_bob, mut ib) = bot(&server, room, "Bob", 200, 200).await;
     let a = alice.user_id;
+
+    let office = pb::CreateAreaMessage {
+        id: "office".into(),
+        x: 50,
+        y: 50,
+        width: 100,
+        height: 100,
+        properties: vec![wa_server::wire::json_to(&serde_json::json!({"id":"door","type":"lockableAreaPropertyData"}))],
+        ..Default::default()
+    };
+    alice.send(edit("office", E::CreateAreaMessage(office))).await.unwrap();
+    ib.expect(WAIT, |m| (edit_echo(m)?.id == "office").then_some(())).await.unwrap();
+    let lock = |m: &Incoming| match m {
+        Incoming::Sub(Sub::AreaPropertyVariableMessage(v))
+            if v.area_id == "office" && v.property_id == "door" && v.key == "lock" =>
+        {
+            Some(v.value.clone())
+        }
+        _ => None,
+    };
+    alice
+        .send(pb::client_to_server_message::Message::SetAreaPropertyVariableMessage(
+            pb::SetAreaPropertyVariableMessage {
+                area_id: "office".into(),
+                property_id: "door".into(),
+                key: "lock".into(),
+                value: "true".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(ib.expect(WAIT, lock).await.unwrap(), "true");
+    ib.clear();
 
     // The disk hangs: the custom entity cannot be written.
     let disk = state.storage.hold_writes().await;
@@ -355,6 +388,11 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
     alice.send(edit("cmd-upload", E::UploadEntityMessage(upload))).await.unwrap();
     let area = pb::CreateAreaMessage { id: "area-1".into(), x: 0, y: 0, width: 32, height: 32, ..Default::default() };
     alice.send(edit("cmd-area", E::CreateAreaMessage(area))).await.unwrap();
+    // The office is temporarily vacant between the two queued edits.
+    for (id, x) in [("away", 400), ("back", 50)] {
+        let moved = pb::ModifyAreaMessage { id: "office".into(), x: Some(x), ..Default::default() };
+        alice.send(edit(id, E::ModifyAreaMessage(moved))).await.unwrap();
+    }
     // Meanwhile the room still delivers moves.
     alice.move_to(130, 100, true, SCREEN).await.unwrap();
     ib.expect(WAIT, |m| match m {
@@ -372,12 +410,20 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
             let mut ids = Vec::new();
             move |m| {
                 ids.extend(edit_echo(m).map(|c| c.id.clone()));
-                (ids.len() == 2).then(|| ids.clone())
+                (ids.len() == 4).then(|| ids.clone())
             }
         })
         .await
         .unwrap();
-    assert_eq!(ids, ["cmd-upload", "cmd-area"]);
+    assert_eq!(ids, ["cmd-upload", "cmd-area", "away", "back"]);
+    assert_eq!(ib.seen().iter().filter_map(lock).collect::<Vec<_>>(), ["false"]);
+    let (late, _) = bot(&server, room, "Late", 500, 500).await;
+    assert!(
+        late.joined
+            .area_property_variable
+            .iter()
+            .any(|v| v.area_id == "office" && v.property_id == "door" && v.key == "lock" && v.value == "false")
+    );
     let owner = ib.seen().iter().find_map(|m| match edit_echo(m)?.edit_map_message.as_ref()?.message.as_ref()? {
         E::UploadEntityMessage(u) => u.owner_id.clone(),
         _ => None,
@@ -394,7 +440,7 @@ async fn the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order() 
     };
     alice.send(edit("cmd-desk", E::UploadEntityMessage(upload))).await.unwrap();
     let echoed = ib.expect(WAIT, |m| edit_echo(m).filter(|cmd| cmd.id == "cmd-desk").cloned()).await.unwrap();
-    assert_eq!(replay_edits(&server, room, Some("cmd-area")).await, [echoed]);
+    assert_eq!(replay_edits(&server, room, Some("back")).await, [echoed]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

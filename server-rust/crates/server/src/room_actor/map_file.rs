@@ -201,29 +201,24 @@ impl MapFile {
         self.revision = revision;
     }
 
-    pub(super) fn submit(&mut self, pending: Pending) -> Vec<Outcome> {
+    pub(super) fn submit(&mut self, pending: Pending) -> Option<Outcome> {
         self.queue.push_back(pending);
         self.pump()
     }
 
-    /// The I/O in flight finished: what it means, then the next ones in the queue.
-    pub(super) fn finish(&mut self, done: Done) -> Vec<Outcome> {
+    pub(super) fn finish(&mut self, done: Done) -> Option<Outcome> {
         self.in_flight_refresh = None;
-        let mut out = Vec::new();
         match done {
-            Done::Edit { session, command, result, claim } => out.push(self.complete(session, command, result, claim)),
-            Done::Loaded { seq, refresh: _, generation, revision, wam } => {
-                if seq >= self.min_load_seq {
-                    self.loaded(generation, revision, wam);
-                    out.push(Outcome::Reloaded);
-                }
+            Done::Edit { session, command, result, claim } => Some(self.complete(session, command, result, claim)),
+            Done::Loaded { seq, generation, revision, wam, .. } if seq >= self.min_load_seq => {
+                self.loaded(generation, revision, wam);
+                Some(Outcome::Reloaded)
             }
+            Done::Loaded { .. } => None,
         }
-        out.extend(self.pump());
-        out
     }
 
-    pub(super) fn finish_failed(&mut self) -> Vec<Outcome> {
+    pub(super) fn finish_failed(&mut self) -> Option<Outcome> {
         self.in_flight_refresh = None;
         self.pump()
     }
@@ -233,33 +228,28 @@ impl MapFile {
             || self.queue.iter().any(|p| matches!(p, Pending::Load { refresh: Some(e) } if *e == epoch))
     }
 
-    /// Applies what waits, up to the next I/O, which starts.
-    pub(super) fn pump(&mut self) -> Vec<Outcome> {
-        let mut out = Vec::new();
-        while self.io.is_empty()
-            && let Some(pending) = self.queue.pop_front()
-        {
-            let storage = self.storage.clone();
-            match pending {
-                Pending::Load { refresh } => {
-                    let rel = self.rel.clone();
-                    let seq = self.load_seq;
-                    self.load_seq += 1;
-                    self.in_flight_refresh = refresh;
-                    self.io.spawn(async move {
-                        let (generation, revision, bytes) = storage.read_versioned(&rel).await;
-                        let wam = bytes.and_then(|bytes| room_map::parse_wam(&rel, &bytes));
-                        Done::Loaded { seq, refresh, generation, revision, wam }
-                    });
-                }
-                Pending::Edit { session, command } => {
-                    if let Some(outcome) = self.start(storage, session, command) {
-                        out.push(outcome);
-                    }
-                }
-            }
+    /// Stop after one edit so the room observes its geometry before the next edit changes it.
+    pub(super) fn pump(&mut self) -> Option<Outcome> {
+        if !self.io.is_empty() {
+            return None;
         }
-        out
+        let pending = self.queue.pop_front()?;
+        let storage = self.storage.clone();
+        match pending {
+            Pending::Load { refresh } => {
+                let rel = self.rel.clone();
+                let seq = self.load_seq;
+                self.load_seq += 1;
+                self.in_flight_refresh = refresh;
+                self.io.spawn(async move {
+                    let (generation, revision, bytes) = storage.read_versioned(&rel).await;
+                    let wam = bytes.and_then(|bytes| room_map::parse_wam(&rel, &bytes));
+                    Done::Loaded { seq, refresh, generation, revision, wam }
+                });
+                None
+            }
+            Pending::Edit { session, command } => self.start(storage, session, command),
+        }
     }
 
     fn preflight(&self, command: &pb::EditMapCommandMessage, info: &SessionInfo) -> Result<Vec<String>, String> {
@@ -592,15 +582,16 @@ impl MapFile {
 
     /// The room is ending: whatever is queued still applies and saves (nobody is left to tell).
     pub(super) async fn drain(&mut self) {
-        let _ = self.pump();
-        while let Some(done) = self.io.join_next().await {
+        loop {
+            while self.pump().is_some() {}
+            let Some(done) = self.io.join_next().await else { break };
             match done {
                 Ok(done) => {
                     let _ = self.finish(done);
                 }
                 Err(error) => {
                     tracing::error!(%error, "map file task failed during drain");
-                    let _ = self.finish_failed();
+                    self.in_flight_refresh = None;
                 }
             }
         }
