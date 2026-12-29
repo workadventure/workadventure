@@ -177,7 +177,7 @@ impl MapFile {
             }
             _ => {
                 let (generation, revision, bytes) = storage.read_versioned(&map.rel).await;
-                let wam = bytes.and_then(|bytes| Wam::parse(&bytes));
+                let wam = bytes.and_then(|bytes| room_map::parse_wam(&map.rel, &bytes));
                 map.loaded(generation, revision, wam);
             }
         }
@@ -185,6 +185,9 @@ impl MapFile {
     }
 
     pub(super) fn loaded(&mut self, generation: u64, revision: u64, wam: Option<Wam>) {
+        if wam.is_some() && !self.rel.ends_with(".wam") {
+            self.storage.register_wam_alias(&self.rel, generation);
+        }
         self.generation = generation;
         self.wam = wam;
         self.revision = revision;
@@ -237,7 +240,7 @@ impl MapFile {
                     self.in_flight_refresh = refresh;
                     self.io.spawn(async move {
                         let (generation, revision, bytes) = storage.read_versioned(&rel).await;
-                        let wam = bytes.and_then(|bytes| Wam::parse(&bytes));
+                        let wam = bytes.and_then(|bytes| room_map::parse_wam(&rel, &bytes));
                         Done::Loaded { seq, refresh, generation, revision, wam }
                     });
                 }

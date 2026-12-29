@@ -63,7 +63,7 @@ async fn read_bounded(reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -
 
 impl Storage {
     // A missing path is distinct from an oversized upload or a failed read.
-    async fn read_upload(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+    pub(super) async fn read_limited(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
         if let Some(objects) = &self.objects {
             let (object, _permit) = objects.fetch(path, None, None).await.map_err(|status| {
                 if status == axum::http::StatusCode::NOT_FOUND {
@@ -89,7 +89,7 @@ impl Storage {
 
     pub(super) async fn retire_upload_locked(&self, map: &str, generation: u64, path: String, editor: Weak<Session>) {
         if editor.strong_count() > 0 {
-            match self.read_upload(&path, MAX_BYTES).await {
+            match self.read_limited(&path, MAX_BYTES).await {
                 Ok(None) => self.versions.lock().undo.forget_matching(|saved| saved == path),
                 Ok(Some(bytes)) => self.versions.lock().undo.remember(SavedFile {
                     map: map.to_owned(),
@@ -112,7 +112,7 @@ impl Storage {
     pub(super) async fn restore_upload_locked(&self, map: &str, generation: u64, path: &str, editor: &Weak<Session>) {
         let Some(bytes) = self.versions.lock().undo.take(map, generation, path, editor) else { return };
         // External uploads can also replace an asset without using put_asset.
-        if let Err(error) = self.read_upload(path, 0).await
+        if let Err(error) = self.read_limited(path, 0).await
             && error.kind() == std::io::ErrorKind::NotFound
             && let Err(error) = self.store(path, bytes).await
         {

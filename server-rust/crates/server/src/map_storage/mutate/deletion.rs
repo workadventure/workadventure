@@ -23,6 +23,7 @@ enum RemovedUpload {
 
 #[derive(Default)]
 struct Deletion {
+    aliases: HashSet<String>,
     maps: HashSet<String>,
     // A dispatched S3 DELETE can lose its response after committing.
     uncertain: Option<String>,
@@ -107,6 +108,21 @@ impl crate::map_storage::RevisionClaim {
 }
 
 impl Deletion {
+    fn include_aliases(&mut self, storage: &Storage, tenant: &str) {
+        let versions = storage.versions.lock();
+        self.aliases.extend(
+            versions
+                .revisions
+                .iter()
+                .filter(|(key, state)| state.wam_alias && key.starts_with(tenant))
+                .map(|(key, _)| key.clone()),
+        );
+    }
+
+    fn is_map(&self, path: &str) -> bool {
+        path.ends_with(".wam") || self.aliases.contains(path)
+    }
+
     fn removed(&mut self, key: String, bytes: &[u8]) {
         self.maps.insert(key);
         let Some(wam) = Wam::parse(bytes) else { return };
@@ -188,7 +204,7 @@ impl Deletion {
 
     async fn remove_keys(&mut self, objects: &Objects, keys: Vec<String>) -> io::Result<()> {
         for key in keys {
-            if key.ends_with(".wam") {
+            if self.is_map(&key) {
                 let bytes = objects.get(&key).await?;
                 let before = objects.writes();
                 if let Err(error) = objects.delete(&key).await {
@@ -206,10 +222,9 @@ impl Deletion {
     }
 
     async fn check_objects(&mut self, objects: &Objects, tenant: &str) -> io::Result<()> {
-        let keys = objects.list(tenant).await?;
-        let mut reads = stream::iter(keys.into_iter().filter(|key| key.ends_with(".wam")))
-            .map(|key| async move { objects.get(&key).await })
-            .buffer_unordered(8);
+        let mut keys = objects.list(tenant).await?;
+        keys.retain(|key| self.is_map(key));
+        let mut reads = stream::iter(keys).map(|key| async move { objects.get(&key).await }).buffer_unordered(8);
         while self.has_candidates() {
             let Some(bytes) = reads.next().await else { break };
             self.preserve_shared_resources(&bytes?);
@@ -234,7 +249,10 @@ impl Deletion {
 
     fn check_disk(&mut self, root: &Path, tenant: &str) {
         let checked = walk(&root.join(tenant), |file, kind| {
-            if self.has_candidates() && kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
+            if self.has_candidates()
+                && kind.is_file()
+                && self.is_map(&file.strip_prefix(root).expect("walk stays under storage root").to_string_lossy())
+            {
                 self.preserve_shared_resources(&std::fs::read(file)?);
             }
             Ok(())
@@ -289,15 +307,15 @@ impl Deletion {
             Ok(_) => {}
         }
         walk(target, |file, kind| {
+            let rel = file.strip_prefix(root).expect("walk stays under storage root").to_string_lossy();
             if kind.is_dir() {
                 if file != root {
                     std::fs::remove_dir(file)?;
                 }
-            } else if kind.is_file() && file.extension().is_some_and(|ext| ext == "wam") {
+            } else if kind.is_file() && self.is_map(&rel) {
                 let bytes = std::fs::read(file)?;
                 std::fs::remove_file(file)?;
-                let rel = file.strip_prefix(root).expect("walk stays under storage root");
-                self.removed(rel.to_string_lossy().into_owned(), &bytes);
+                self.removed(rel.into_owned(), &bytes);
             } else {
                 std::fs::remove_file(file)?;
             }
@@ -362,6 +380,7 @@ impl Storage {
 impl Deletion {
     async fn release_unreferenced(self, app: &AppState, tenant: String, guard: tokio::sync::MutexGuard<'_, ()>) {
         let mut deleted = self;
+        deleted.include_aliases(&app.storage, &tenant);
         if let Some(objects) = &app.storage.objects {
             let checked = deleted.check_objects(objects, &tenant).await;
             deleted.checked_references(checked);
@@ -443,8 +462,9 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         return (StatusCode::CONFLICT, "Map change pending. Retry the deletion.").into_response();
     };
     let guard = state.storage.write.lock().await;
+    let mut deleted = Deletion::default();
+    deleted.include_aliases(&state.storage, &tenant);
     let (mut deleted, result) = if let Some(objects) = &state.storage.objects {
-        let mut deleted = Deletion::default();
         let result = deleted.objects(objects, &path, &tenant).await;
         (deleted, result)
     } else {
@@ -452,14 +472,18 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         let rel = path.clone();
         let tenant = tenant.clone();
         tokio::task::spawn_blocking(move || {
-            let mut deleted = Deletion::default();
             let result = deleted.disk(&root, &rel, &tenant);
             (deleted, result)
         })
         .await
         .expect("storage task panicked")
     };
-    state.storage.invalidate_matching(|key| deleted.maps.contains(key) || deleted.uncertain.as_deref() == Some(key));
+    // A reader may have opened an alias before the DELETE and still be validating its bytes.
+    state.storage.invalidate_matching(|key| {
+        deleted.maps.contains(key)
+            || deleted.uncertain.as_deref() == Some(key)
+            || (result.is_ok() && !key.ends_with(".wam") && map_storage::concerns(&path, key))
+    });
     deleted.check_pending(&state, &tenant);
     drop(guard);
     drop(reservation);

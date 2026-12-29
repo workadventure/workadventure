@@ -393,6 +393,84 @@ async fn generated_map_links_round_trip_reserved_characters_in_the_room_picker()
 }
 
 #[tokio::test]
+async fn local_wam_aliases_validate_contents_and_keep_editor_permissions() {
+    use super::harness::{bot, edit, edit_echo};
+    use wa_proto::messages::{ModifiyWamMetadataMessage, edit_map_message::Message};
+
+    let mut fixture = Fixture::start().await;
+    std::fs::create_dir_all(fixture.dir.join("maps")).unwrap();
+    std::fs::write(fixture.dir.join("maps/old.tmj"), TILED_MAP).unwrap();
+    let ordinary = br#"{"version":"2.1.0","mapUrl":"./old.tmj","metadata":{"name":"Ordinary"}}"#;
+    let cases: [(&str, &str, &[u8], bool); 4] = [
+        ("Café Hall.json", "Caf%C3%A9%20Hall.json", WAM.as_bytes(), true),
+        ("lobby", "lobby", WAM.as_bytes(), true),
+        ("ordinary.json", "ordinary.json", ordinary, false),
+        ("binary", "binary", b"\x89PNG\r\n", false),
+    ];
+    for (file, encoded, bytes, allowed) in cases {
+        let path = fixture.dir.join("maps").join(file);
+        std::fs::write(&path, bytes).unwrap();
+        let room = format!("http://play.test/~/maps/{encoded}?entry=start");
+        let (mut editor, mut inbox) = bot(&fixture.play, &room, "Alice", 100, 100).await;
+        let rename = ModifiyWamMetadataMessage { name: "Library".into(), ..Default::default() };
+        editor.send(edit("rename", Message::ModifiyWamMetadataMessage(rename))).await.unwrap();
+        let reply = inbox
+            .expect(WAIT, |m| edit_echo(m).filter(|c| c.id == "rename")?.edit_map_message.as_ref()?.message.clone())
+            .await
+            .unwrap();
+        if allowed {
+            assert!(matches!(reply, Message::ModifiyWamMetadataMessage(_)), "{file}");
+            let event = fixture.event().await;
+            assert_eq!(event["mapPath"], format!("maps/{file}"));
+            let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["metadata"]["name"], "Library");
+            assert_eq!(saved["lastCommandId"], "rename");
+            if file.ends_with(".json") {
+                let delete = reqwest::Client::new()
+                    .delete(format!("{}/maps/{encoded}", fixture.maps))
+                    .header("host", "tenant.test:8443")
+                    .bearer_auth("local")
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(delete.status(), 204);
+                fixture.event().await;
+                inbox
+                    .expect(WAIT, |m| {
+                        matches!(m, wa_bot::Incoming::Top(wa_bot::Top::DeleteMapMessage(_))).then_some(())
+                    })
+                    .await
+                    .unwrap();
+                assert!(!path.exists());
+            }
+        } else {
+            assert!(matches!(reply, Message::ErrorCommandMessage(_)), "{file}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    let (restricted, _) = start_with(&[
+        ("SECRET_KEY", "test"),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
+        ("STORAGE_DIRECTORY", fixture.dir.to_str().unwrap()),
+    ])
+    .await;
+    let (mut viewer, mut inbox) = bot(&restricted, "http://play.test/~/maps/lobby", "Bob", 100, 100).await;
+    let rename = ModifiyWamMetadataMessage { name: "Denied".into(), ..Default::default() };
+    viewer.send(edit("denied", Message::ModifiyWamMetadataMessage(rename))).await.unwrap();
+    inbox
+        .expect(WAIT, |m| {
+            let reply = edit_echo(m).filter(|c| c.id == "denied")?;
+            matches!(reply.edit_map_message.as_ref()?.message.as_ref()?, Message::ErrorCommandMessage(_)).then_some(())
+        })
+        .await
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(fixture.dir.join("maps/lobby")).unwrap()).unwrap();
+    assert_eq!(saved["metadata"]["name"], "Library");
+}
+
+#[tokio::test]
 async fn room_picker_accepts_storage_aliases_but_rejects_external_or_invalid_paths() {
     use super::harness::{answer_to, bot};
     use wa_proto::messages::{RoomsFromSameWorldQuery, answer_message::Answer, query_message::Query};

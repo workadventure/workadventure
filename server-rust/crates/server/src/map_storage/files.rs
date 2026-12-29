@@ -50,13 +50,21 @@ pub(super) fn is_private_path(path: &str) -> bool {
     path.trim_start_matches('/').split('/').next().is_some_and(|part| part.eq_ignore_ascii_case("private"))
 }
 
+/// Static GETs translate raw '+' before decoding. An escaped %2B stays a literal plus.
+pub(super) fn served_path(raw: &str) -> std::borrow::Cow<'_, str> {
+    if !raw.ends_with(".wam") && raw.contains('+') { raw.replace('+', " ").into() } else { raw.into() }
+}
+
 /// Everything that is not a named route: serving for reads (and for a POST, as Express falls through to the
 /// static files), writes by method.
 pub(super) async fn any(State(state): State<AppState>, request: Request) -> Response {
     let raw = request.uri().path().to_owned();
     let method = request.method().clone();
-    let proxy_file = matches!(method, Method::GET | Method::HEAD | Method::POST) && !raw.ends_with(".wam");
-    let path = if proxy_file && raw.contains('+') { raw.replace('+', " ") } else { raw.clone() };
+    let path = if matches!(method, Method::GET | Method::HEAD | Method::POST) {
+        served_path(&raw)
+    } else {
+        raw.as_str().into()
+    };
     let Some(decoded) = decode(&path) else {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     };
@@ -290,6 +298,8 @@ mod tests {
         for (path, key) in [
             ("/maps/My%20maps/floor.wam", "tenant.test/My maps/floor.wam"),
             ("/maps-old/floor.wam", "tenant.test/maps-old/floor.wam"),
+            ("/maps/A+B%2B.wam", "tenant.test/A+B+.wam"),
+            ("/maps/A+B%2B.json", "tenant.test/A B+.json"),
         ] {
             let url = format!("https://tenant.test{path}");
             assert_eq!(crate::map_storage::wam_key_of_url(&state.config, &url).as_deref(), Some(key));

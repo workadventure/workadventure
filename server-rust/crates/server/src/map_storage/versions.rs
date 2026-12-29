@@ -49,6 +49,8 @@ impl DeferredCleanup {
 
 #[derive(Default)]
 pub(super) struct RevisionState {
+    // Only validated aliases participate in resource checks alongside canonical WAMs.
+    pub(super) wam_alias: bool,
     pub(super) pending: Option<PendingSave>,
     // Already committed elsewhere, but temporarily protected by this file's pending snapshot.
     pub(super) deferred: Option<DeferredCleanup>,
@@ -138,6 +140,7 @@ impl Versions {
         let generation = self.generations.get_mut(key).expect("only tracked maps can be invalidated");
         *generation += 1;
         if let Some(state) = self.revisions.get_mut(key) {
+            state.wam_alias = false;
             state.claimed = state.written;
             state.pending = None;
             state.failed_revision = None;
@@ -160,6 +163,13 @@ impl Versions {
 }
 
 impl Storage {
+    pub(crate) fn register_wam_alias(&self, key: &str, generation: u64) {
+        let mut versions = self.versions.lock();
+        if versions.generations.get(key) == Some(&generation) {
+            versions.revisions.entry(key.to_owned()).or_default().wam_alias = true;
+        }
+    }
+
     pub(crate) fn map_history(&self, rel: &str) -> SharedHistory {
         let key = rel.trim_start_matches('/');
         let mut versions = self.versions.lock();

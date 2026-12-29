@@ -11,7 +11,7 @@ use wa_core::wam::Wam;
 use crate::AppState;
 use crate::local_admin;
 
-const MAX_MAP: usize = 50 * 1024 * 1024;
+pub(crate) const MAX_MAP: usize = 50 * 1024 * 1024;
 
 const LOCAL_MAP: &str = "You are loading a local map. If you use the scripting API in this map, please be aware that server-side checks and variable persistence is disabled.";
 const UNREACHABLE_MAP: &str = "Your map does not seem accessible from the WorkAdventure servers. Is it behind a firewall or a proxy? Your map should be accessible from the WorkAdventure servers. If you use the scripting API in this map, please be aware that server-side checks and variable persistence is disabled.";
@@ -31,12 +31,24 @@ pub async fn details(app: &AppState, room_url: &str) -> serde_json::Value {
 /// The room's physical WAM path and the independent key for its room-lifetime lock.
 pub fn map_ref(app: &AppState, room_url: &str, details: &serde_json::Value) -> Option<crate::map_storage::MapRef> {
     let path = match details["wamUrl"].as_str() {
-        Some(url) if app.admin.is_some() || app.config.use_domain_name_in_path => {
-            crate::map_storage::wam_key_of_url(&app.config, url)?
+        Some(url) if app.admin.is_some() => crate::map_storage::wam_key_of_url(&app.config, url)?,
+        Some(url) if app.config.use_domain_name_in_path => {
+            // Validate the original room path before URL parsing can erase encoded dot segments.
+            let key = local_admin::wam_path(room_url)?;
+            let tenant = crate::map_storage::domain_folder(reqwest::Url::parse(url).ok()?.host_str()?)?;
+            format!("{tenant}{key}")
         }
+        // Without a tenant's WAM URL, a local fallback could select an unscoped key.
+        None if app.admin.is_some() || app.config.use_domain_name_in_path => return None,
         _ => local_admin::wam_path(room_url)?,
     };
     Some(crate::map_storage::MapRef { path, room_url: room_url.to_owned() })
+}
+
+/// A JSON document, collection or binary asset must never become editable just because
+/// the room URL uses the storage route. Keep the legacy loader for canonical WAMs.
+pub(crate) fn parse_wam(path: &str, bytes: &[u8]) -> Option<Wam> {
+    if path.ends_with(".wam") { Wam::parse(bytes) } else { Wam::parse_checked(bytes).ok() }
 }
 
 /// An alias may have acknowledged an edit that has not reached disk or S3 yet.
@@ -48,7 +60,7 @@ pub(crate) async fn meeting_wam(
     if generation != storage.generation(path) || revision != storage.latest_revision(path) {
         return Err("Map changed during moderator lookup");
     }
-    Ok(bytes.and_then(|data| Wam::parse(&data)))
+    Ok(bytes.and_then(|data| parse_wam(path, &data)))
 }
 
 pub async fn variable_defs(app: &AppState, room_url: &str, wam: Option<(&str, &Wam)>) -> Defs {
@@ -180,7 +192,7 @@ pub async fn tmj_of_page(
     }
     details["wamUrl"].as_str()?;
     let path = map_ref(app, room_url, details)?.path;
-    let wam = Wam::parse(&app.storage.read(&path).await?)?;
+    let wam = parse_wam(&path, &app.storage.read_wam_bytes(&path).await?)?;
     tmj_from_details(app, room_url, details, Some((&path, &wam))).await.ok()
 }
 
@@ -272,6 +284,32 @@ mod tests {
     use super::*;
 
     use crate::config::{Config, Env};
+
+    #[tokio::test]
+    async fn local_wam_aliases_keep_the_configured_tenant_and_validate_the_original_path() {
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "test".into()),
+                ("USE_DOMAIN_NAME_IN_PATH".into(), "true".into()),
+                ("PUBLIC_MAP_STORAGE_URL".into(), "https://team.test:8443/storage/".into()),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let app = AppState::new(config);
+        assert!(map_ref(&app, "https://play.test/~/lobby", &serde_json::Value::Null).is_none());
+        let resolve = |path: &str| {
+            let room = format!("https://play.test/~/{path}");
+            map_ref(&app, &room, &local_admin::map_details(&app.config, &room)).map(|m| m.path)
+        };
+        assert_eq!(resolve("maps/Caf%C3%A9%20Hall.json?x=1").as_deref(), Some("team.test/maps/Café Hall.json"));
+        assert_eq!(resolve("Room+1%2B.json").as_deref(), Some("team.test/Room 1+.json"));
+        assert_eq!(resolve("Room+1%2B.wam").as_deref(), Some("team.test/Room+1+.wam"));
+        assert_eq!(resolve("lobby").as_deref(), Some("team.test/lobby"));
+        for path in ["maps/%2E%2E/lobby", "maps/a%2Fb.json", "private/files/a.json", "maps/a.tmj", "maps/"] {
+            assert_eq!(resolve(path), None, "{path}");
+        }
+    }
 
     #[tokio::test]
     async fn stored_tiled_sources_resolve_encoded_urls_once_and_ignore_query_and_fragment() {

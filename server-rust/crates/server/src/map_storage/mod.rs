@@ -254,6 +254,14 @@ impl Storage {
         })
     }
 
+    /// Aliases can point to arbitrary assets. Bound reads before attempting WAM validation.
+    pub(crate) async fn read_wam_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if path.ends_with(".wam") {
+            return self.read(path).await;
+        }
+        self.read_limited(path, crate::room_map::MAX_MAP).await.ok().flatten()
+    }
+
     /// Rooms may use an acknowledged edit while disk or S3 is still saving it.
     /// HTTP file reads continue to serve only persisted content.
     pub async fn read_versioned(&self, rel: &str) -> (u64, u64, Option<Bytes>) {
@@ -269,7 +277,7 @@ impl Storage {
             let revision = versions.revisions.get(key).map_or(0, |state| state.written);
             (generation, revision)
         };
-        let bytes = self.read(rel).await;
+        let bytes = self.read_wam_bytes(rel).await;
         // An edit can be accepted while this read waits for storage.
         if let Some(edit) = pending() {
             return (edit.generation, edit.revision, Some(edit.bytes));
@@ -581,7 +589,7 @@ pub fn world_folder(config: &crate::config::Config, wam_url: &str) -> String {
 pub fn wam_key_of_url(config: &crate::config::Config, url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
     let dir = if config.use_domain_name_in_path { domain_folder(parsed.host_str()?)? } else { String::new() };
-    storage_key(&url_prefix(config, &parsed)?, &dir, parsed.path())
+    storage_key(&url_prefix(config, &parsed)?, &dir, &files::served_path(parsed.path()))
 }
 
 /// A proxy may strip the public mount before forwarding to an unprefixed storage service.
@@ -617,7 +625,10 @@ pub(crate) fn local_storage_key(path: &str) -> Option<String> {
 }
 
 pub(crate) fn local_wam_key(path: &str) -> Option<String> {
-    local_storage_key(path).filter(|key| key.ends_with(".wam"))
+    // LocalAdmin treats all public storage paths except Tiled rooms as potential WAMs.
+    // An alias must also pass full WAM validation when its contents are loaded.
+    local_storage_key(&files::served_path(path))
+        .filter(|key| !key.is_empty() && !key.ends_with('/') && !key.ends_with(".tmj") && !files::is_private_path(key))
 }
 
 pub(crate) fn resolve(root: &Path, rel: &str) -> Option<PathBuf> {
