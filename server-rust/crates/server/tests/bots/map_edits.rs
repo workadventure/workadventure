@@ -2792,7 +2792,13 @@ async fn tiled_image_validation_matches_the_served_asset_url() {
     .await;
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let url = reqwest::Url::parse(&format!("{maps}/my%20storage/maps/100%2520/main.tmj")).unwrap();
-    for key in ["maps/100%20/Floor Tile.png", "maps/100%20/A+B.png", "tiles/base.png", "private/hidden.png"] {
+    for key in [
+        "maps/100%20/Floor Tile.png",
+        "maps/100%20/A+B.png",
+        "tiles/office..v2.png",
+        "tiles/base.png",
+        "private/hidden.png",
+    ] {
         state.storage.put_asset(format!("a.test/{key}"), vec![1]).await.unwrap();
     }
     let mut map: serde_json::Value = serde_json::from_str(TILED_MAP).unwrap();
@@ -2802,6 +2808,8 @@ async fn tiled_image_validation_matches_the_served_asset_url() {
         ("A%2BB.png", 200),
         ("A+B.png", 404),
         ("../../tiles/base.png", 200),
+        ("../../tiles/office..v2.png", 400),
+        ("../../tiles/office%2E%2Ev2.png", 400),
         ("/my%20storage/tiles/base.png", 200),
         ("/my%20storage/tiles%2Fbase.png", 400),
         ("/my%20storage/private/hidden.png", 404),

@@ -206,7 +206,7 @@ async fn stored_image(state: &AppState, map_path: &str, image: &str) -> bool {
     let Some(relative) = super::storage_key(&prefix, "", &url.path().replace('+', " ")) else {
         return false;
     };
-    if relative.contains("..") || super::files::is_private_path(&relative) {
+    if !state.storage.allows_asset_name(&relative) || super::files::is_private_path(&relative) {
         return false;
     }
     let key = format!("{tenant}{relative}");

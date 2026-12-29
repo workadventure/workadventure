@@ -184,6 +184,11 @@ impl Storage {
         }
     }
 
+    /// After rejecting parent segments, only disk reads also reject dots inside names.
+    fn allows_asset_name(&self, path: &str) -> bool {
+        self.objects.is_some() || !path.contains("..")
+    }
+
     /// A storage path, or None if it climbs out of the root.
     pub fn path(&self, rel: &str) -> Option<PathBuf> {
         resolve(&self.root, rel)

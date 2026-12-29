@@ -350,8 +350,7 @@ async fn serve_object(
 }
 
 pub(super) async fn serve(state: &AppState, path: &str, raw: &str, method: &Method, headers: &HeaderMap) -> Response {
-    // PathMapper already rejects parent segments. Only the disk backend also bans dots inside names.
-    if state.storage.objects.is_none() && path.contains("..") {
+    if !state.storage.allows_asset_name(path) {
         return (StatusCode::BAD_REQUEST, "Invalid path").into_response();
     }
     let not_found = || {

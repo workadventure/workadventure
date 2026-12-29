@@ -510,6 +510,10 @@ async fn s3_asset_names_can_contain_consecutive_dots() {
         let head = http.head(&url).send().await.unwrap();
         assert_eq!(head.status(), 200);
         assert!(head.bytes().await.unwrap().is_empty());
+        let mut map: Value = serde_json::from_str(TILED_MAP).unwrap();
+        map["tilesets"] = json!([{"name":"background","image":format!("../assets/{name}")}]);
+        let put = http.put(format!("{maps}/world/main.tmj")).bearer_auth("token").json(&map).send().await.unwrap();
+        assert_eq!(put.status(), 200, "{name}: {}", put.text().await.unwrap());
     }
 }
 
