@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+import "messages.proto";
+
+// Private server contract. A stream owns one participation in one space.
+service SpaceReplica {
+  rpc CloseSpace(ReplicaSpace) returns (ReplicaResult);
+  rpc RecordingWebhook(ReplicaWebhook) returns (ReplicaResult);
+  rpc ListMembers(ReplicaList) returns (ReplicaMembers);
+  rpc Participate(stream ReplicaCommand) returns (stream ReplicaFrame);
+}
+
+message ReplicaCommand {
+  oneof action {
+    ReplicaJoin join = 1;
+    ReplicaLeave leave = 2;
+    bool watch = 3;
+    ReplicaPatch patch = 4;
+    ReplicaDetails details = 5;
+    ReplicaMetadata metadata = 6;
+    ReplicaQuery state = 7;
+    ReplicaPublic broadcast = 8;
+    ReplicaPrivate whisper = 9;
+    MicrophoneTrackPublishedMessage microphone = 10;
+    ReplicaRestart restart = 11;
+    int32 cancel = 12;
+  }
+}
+
+message ReplicaJoin {
+  string key = 1;
+  string local_name = 2;
+  SpaceUser user = 3;
+  int32 filter = 4;
+  repeated string properties = 5;
+  int32 query_id = 6;
+}
+message ReplicaLeave { optional int32 query_id = 1; }
+message ReplicaFlag { string name = 1; bool value = 2; }
+message ReplicaPatch { repeated ReplicaFlag flags = 1; }
+message ReplicaDetails {
+  int32 availability = 1;
+  optional string chat_id = 2;
+  optional bool show_voice_indicator = 3;
+  repeated CharacterTextureMessage textures = 4;
+}
+message ReplicaEntry { string name = 1; string value = 2; }
+message ReplicaMetadata { repeated ReplicaEntry entries = 1; }
+message ReplicaQuery { int32 query_id = 1; SpaceStateQuery state = 2; }
+message ReplicaPublic { SpaceEvent event = 1; bool moderator = 2; }
+message ReplicaPrivate { PrivateSpaceEvent event = 1; bool moderator = 2; string receiver = 3; }
+message ReplicaRestart { optional string peer = 1; optional string connection_id = 2; }
+
+message ReplicaFrame {
+  oneof frame {
+    bytes direct = 1;
+    bytes batch_entry = 2;
+  }
+}
+
+message ReplicaSpace { string key = 1; }
+message ReplicaResult { uint32 status = 1; }
+message ReplicaWebhook {
+  string key = 1;
+  string session_id = 2;
+  string authorization = 3;
+  bytes body = 4;
+}
+message ReplicaList {}
+message ReplicaMembership {
+  string key = 1;
+  repeated string users = 2;
+}
+message ReplicaMembers {
+  bool complete = 1;
+  repeated ReplicaMembership spaces = 2;
+}
