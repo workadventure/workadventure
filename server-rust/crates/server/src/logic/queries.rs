@@ -246,7 +246,7 @@ impl Logic {
                 let user = self.space_user(space_user_id);
                 let key = self.world_key(&join.space_name);
                 let attempts = self.spaces.entry(join.space_name.clone()).or_default();
-                let Some(handle) = attempts.start(id, || space_actor::get_or_spawn(&self.app, &key, &join.space_name))
+                let Some(handle) = attempts.start(id, || self.space_links.open(&self.app, &key, &join.space_name))
                 else {
                     session.push(wire::answer_error(id, "Duplicate join query id"));
                     return;

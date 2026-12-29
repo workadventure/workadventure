@@ -10,7 +10,41 @@ use tonic::{Request as RpcRequest, Status, body::Body};
 use tower::{service_fn, util::BoxService};
 use wa_proto::room_api::room_api_client::RoomApiClient;
 
-pub(crate) type Client = RoomApiClient<BoxService<Request<Body>, Response<Incoming>, Status>>;
+type Transport = BoxService<Request<Body>, Response<Incoming>, Status>;
+pub(crate) type Client = RoomApiClient<Transport>;
+use wa_proto::messages::space_replica_client::SpaceReplicaClient;
+
+pub(crate) fn remote(state: &AppState, key: &str) -> bool {
+    routing(state).is_some_and(|r| r.owner(key) != r.slot)
+}
+
+pub(crate) fn authenticate<T>(state: &AppState, request: &RpcRequest<T>) -> Result<(), Status> {
+    let routing = routing(state).ok_or_else(unavailable)?;
+    crate::moderation_peers::authorized(request, &routing.token)
+}
+
+pub(crate) async fn space_client(state: &AppState, key: &str) -> Result<SpaceReplicaClient<Transport>, Status> {
+    let routing = routing(state).ok_or_else(unavailable)?;
+    space_peer(state, routing.owner(key)).await
+}
+
+pub(crate) fn other_slots(state: &AppState) -> impl Iterator<Item = usize> {
+    let (size, local) = routing(state).map_or((0, 0), |r| (r.discovery.replicas, r.slot));
+    (0..size).filter(move |slot| *slot != local)
+}
+
+pub(crate) async fn space_peer(state: &AppState, slot: usize) -> Result<SpaceReplicaClient<Transport>, Status> {
+    let routing = routing(state).ok_or_else(unavailable)?;
+    let establish = async {
+        let address = routing.address(slot).await?;
+        transport(routing, slot, address).await
+    };
+    let (service, origin) = timeout(DEADLINE, establish).await.ok().flatten().ok_or_else(unavailable)?;
+    let limit = state.config.grpc_max_message_size;
+    Ok(SpaceReplicaClient::with_origin(service, origin)
+        .max_decoding_message_size(limit)
+        .max_encoding_message_size(limit))
+}
 
 fn unavailable() -> Status {
     Status::unavailable("Room owner unavailable")
@@ -43,6 +77,11 @@ pub(crate) async fn owner_client(state: &AppState, room: &str) -> Result<Option<
 }
 
 pub(super) async fn connect(routing: &RoomRouting, slot: usize, address: SocketAddr, limit: usize) -> Option<Client> {
+    let (service, origin) = transport(routing, slot, address).await?;
+    Some(RoomApiClient::with_origin(service, origin).max_decoding_message_size(limit).max_encoding_message_size(limit))
+}
+
+async fn transport(routing: &RoomRouting, slot: usize, address: SocketAddr) -> Option<(Transport, axum::http::Uri)> {
     let socket = tokio::net::TcpStream::connect(address).await.ok()?;
     socket.set_nodelay(true).ok()?;
     let (mut sender, connection) =
@@ -68,11 +107,7 @@ pub(super) async fn connect(routing: &RoomRouting, slot: usize, address: SocketA
         let pending = sender.send_request(request);
         async move { pending.await.map_err(|_| unavailable()) }
     });
-    Some(
-        RoomApiClient::with_origin(BoxService::new(transport), origin.parse().ok()?)
-            .max_decoding_message_size(limit)
-            .max_encoding_message_size(limit),
-    )
+    Some((BoxService::new(transport), origin.parse().ok()?))
 }
 
 // Protect the gateway even if a verified peer stalls. The returned stream

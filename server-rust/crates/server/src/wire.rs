@@ -33,7 +33,7 @@ pub fn sub(message: pb::sub_message::Message) -> Frame {
     Frame::Sub(sub_entry(message))
 }
 
-fn sub_metadata(message: &pb::sub_message::Message) -> (&'static str, SubCue) {
+pub(crate) fn sub_metadata(message: &pb::sub_message::Message) -> (&'static str, SubCue) {
     use pb::sub_message::Message as M;
     match message {
         M::UserMovedMessage(m) => (

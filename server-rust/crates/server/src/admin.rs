@@ -13,7 +13,7 @@ use axum::routing::{get, post};
 use crate::front::ScalarQuery;
 use crate::moderation_peers::AdminEvent;
 use crate::room_actor::RoomCmd;
-use crate::space_actor::SpaceCmd;
+use crate::space_actor::relay::{control, remote};
 use crate::{
     AppState,
     request_body::{Posted, type_error},
@@ -78,17 +78,13 @@ async fn dump(State(state): State<AppState>, axum::extract::RawQuery(q): axum::e
         return r;
     }
     let deadline = Instant::now() + ROOM_DEADLINE;
-    let spaces = state.spaces.live();
-    let count = spaces.len();
-    let (rooms, spaces) = tokio::join!(
-        snapshots(state.rooms.live(), deadline, RoomCmd::Users),
-        snapshots(spaces, deadline, SpaceCmd::Members)
-    );
-    let complete = spaces.len() == count;
+    let (rooms, spaces) =
+        tokio::join!(snapshots(state.rooms.live(), deadline, RoomCmd::Users), control::members(&state, deadline));
+    let complete = spaces.complete;
     let mut memberships = std::collections::HashMap::<&str, Vec<&str>>::new();
-    for (key, members) in &spaces {
-        for id in members {
-            memberships.entry(id).or_default().push(key);
+    for space in &spaces.spaces {
+        for id in &space.users {
+            memberships.entry(id).or_default().push(&space.key);
         }
     }
     let mut result = Vec::with_capacity(rooms.len());
@@ -124,9 +120,18 @@ async fn close_space_connection(
     if name.is_empty() || query.finish().is_err() {
         return (StatusCode::BAD_REQUEST, "Space name is required!").into_response();
     }
-    let failed = (StatusCode::INTERNAL_SERVER_ERROR, "Error closing space connection");
+    let status =
+        if remote(&state, name) { control::close(&state, name).await } else { close_local(&state, name).await };
+    if status.is_success() {
+        "Space connection closed".into_response()
+    } else {
+        (status, "Error closing space connection").into_response()
+    }
+}
+
+pub(crate) async fn close_local(state: &AppState, name: &str) -> StatusCode {
     let Some(space) = state.spaces.get(name) else {
-        return failed.into_response();
+        return StatusCode::INTERNAL_SERVER_ERROR;
     };
     let (reply, closed) = oneshot::channel();
     let close = async {
@@ -134,8 +139,8 @@ async fn close_space_connection(
         closed.await.ok()
     };
     match tokio::time::timeout(ROOM_DEADLINE, close).await {
-        Ok(Some(())) => "Space connection closed".into_response(),
-        _ => failed.into_response(),
+        Ok(Some(())) => StatusCode::OK,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -325,9 +330,22 @@ async fn egress_webhook(
         .unwrap_or_default()
         .to_owned();
     tracing::info!(%space, %session_id, "egress webhook");
+    if remote(&state, space) {
+        return control::webhook(&state, space, session_id, auth, body).await.into_response();
+    }
+    egress_local(&state, space, session_id, auth, body).await.into_response()
+}
+
+pub(crate) async fn egress_local(
+    state: &AppState,
+    space: &str,
+    session_id: &str,
+    auth: String,
+    body: axum::body::Bytes,
+) -> StatusCode {
     // The space checks it, with the credentials it records with (the admin's, per world, or the server's).
     let Some(actor) = state.spaces.get(space) else {
-        return egress_after_space_teardown(&state, space, session_id, &auth, &body).into_response();
+        return egress_after_space_teardown(state, space, session_id, &auth, &body);
     };
     let (reply, answer) = tokio::sync::oneshot::channel();
     let cmd = crate::space_actor::SpaceCmd::Egress {
@@ -337,11 +355,11 @@ async fn egress_webhook(
         reply,
     };
     if actor.send(cmd).await.is_err() {
-        return egress_after_space_teardown(&state, space, session_id, &auth, &body).into_response();
+        return egress_after_space_teardown(state, space, session_id, &auth, &body);
     }
     match answer.await {
-        Ok(status) => status.into_response(),
-        Err(_) => egress_after_space_teardown(&state, space, session_id, &auth, &body).into_response(),
+        Ok(status) => status,
+        Err(_) => egress_after_space_teardown(state, space, session_id, &auth, &body),
     }
 }
 

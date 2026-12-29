@@ -50,6 +50,7 @@ struct Logic {
     chat_areas: Option<chat::AreaQueue>,
     /// Joined spaces, by the name the front uses.
     spaces: HashMap<String, JoinAttempts>,
+    space_links: space_actor::relay::Links,
     query_tasks: queries::QueryTasks,
     moves: MoveState,
     /// Open analytics intervals; None once the server stopped (they were ended then).
@@ -87,6 +88,7 @@ pub async fn run(parts: SessionParts, app: AppState) {
         availability: Availability::ONLINE,
         show_voice_indicator: false,
         spaces: HashMap::new(),
+        space_links: Default::default(),
         query_tasks: queries::QueryTasks::default(),
         moves: MoveState::new(),
         timed: Some(Default::default()),
@@ -426,13 +428,17 @@ impl Logic {
             M::LeaveChatRoomAreaMessage(m) => self.leave_chat_room_area(m.room_id),
             M::AbortQueryMessage(abort) => {
                 self.query_tasks.abort(abort.id);
-                let local =
-                    self.spaces.iter().find(|(_, m)| m.should_leave_on_abort(abort.id)).map(|(name, _)| name.clone());
-                if let Some(local) = local
-                    && let (Some(space), Some(id)) =
-                        (self.spaces.remove(&local).and_then(JoinAttempts::take_handle), space_user_id)
-                {
-                    let _ = space.send(SpaceCmd::Leave { session, id, query_id: None }).await;
+                if let Some((name, attempts)) = self.spaces.iter().find(|(_, attempts)| attempts.contains(abort.id)) {
+                    let local = name.clone();
+                    if attempts.should_leave_on_abort(abort.id) {
+                        if let (Some(space), Some(id)) =
+                            (self.spaces.remove(&local).and_then(JoinAttempts::take_handle), space_user_id)
+                        {
+                            let _ = space.send(SpaceCmd::Leave { session, id, query_id: None }).await;
+                        }
+                    } else if space_actor::relay::remote(&self.app, &self.world_key(&local)) {
+                        self.to_space(&local, SpaceCmd::CancelJoin(abort.id)).await;
+                    }
                 }
             }
             m @ (M::AddSpaceFilterMessage(_)

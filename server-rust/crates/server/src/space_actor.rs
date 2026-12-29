@@ -21,6 +21,18 @@ use crate::metrics::METRICS;
 use crate::outbox::Frame;
 use crate::session::Session;
 use crate::wire;
+pub(crate) mod relay;
+
+/// The space delivers ordered frames without owning a browser transport.
+pub trait Recipient: Send + Sync {
+    fn push(&self, frame: Frame);
+}
+
+impl Recipient for Session {
+    fn push(&self, frame: Frame) {
+        Session::push(self, frame);
+    }
+}
 
 pub const MAILBOX: usize = 1024;
 
@@ -43,6 +55,10 @@ impl JoinAttempts {
         }
         membership.queries.insert(id, None);
         Some(membership.handle.get_or_insert_with(spawn).clone())
+    }
+
+    pub(crate) fn contains(&self, id: i32) -> bool {
+        self.0.lock().queries.contains_key(&id)
     }
 
     pub(crate) fn handle(&self) -> Option<SpaceHandle> {
@@ -70,6 +86,12 @@ impl JoinAttempts {
 }
 
 pub enum SpaceCmd {
+    CancelJoin(i32),
+    Relayed {
+        session: Arc<dyn Recipient>,
+        id: String,
+        command: Box<SpaceCmd>,
+    },
     Members(tokio::sync::oneshot::Sender<(String, Vec<String>)>),
     CloseConnection(tokio::sync::oneshot::Sender<()>),
     RoomReady {
@@ -77,7 +99,7 @@ pub enum SpaceCmd {
         success: bool,
     },
     Join {
-        session: Arc<Session>,
+        session: Arc<dyn Recipient>,
         user: SpaceUser,
         filter: FilterType,
         properties_to_sync: Vec<String>,
@@ -85,7 +107,7 @@ pub enum SpaceCmd {
         query_id: i32,
     },
     Leave {
-        session: Arc<Session>,
+        session: Arc<dyn Recipient>,
         id: String,
         query_id: Option<i32>,
     },
@@ -108,7 +130,7 @@ pub enum SpaceCmd {
         delta: Vec<(String, String)>,
     },
     StateQuery {
-        session: Arc<Session>,
+        session: Arc<dyn Recipient>,
         id: String,
         query_id: i32,
         cancelled: tokio::sync::oneshot::Receiver<()>,
@@ -174,7 +196,7 @@ impl AwaitingCredentials {
                 while let Some(queued) = self.queued.pop_front() {
                     match queued {
                         SpaceCmd::Join { session: join_session, user, query_id: join_query_id, .. }
-                            if user.space_user_id == id =>
+                            if user.space_user_id == id && Arc::ptr_eq(&join_session, &session) =>
                         {
                             join_session.push(wire::answer_error(join_query_id, "Left space before join completed"));
                         }
@@ -183,11 +205,18 @@ impl AwaitingCredentials {
                             id: query_user_id,
                             query_id: state_query_id,
                             ..
-                        } if query_user_id == id => {
+                        } if query_user_id == id && Arc::ptr_eq(&query_session, &session) => {
                             query_session.push(wire::answer_error(
                                 state_query_id,
                                 "Error received from the back: Error while handling query : Left space before query completed}",
                             ));
+                        }
+                        SpaceCmd::Relayed { session: peer, id: user, command }
+                            if user == id && Arc::ptr_eq(&peer, &session) =>
+                        {
+                            if let SpaceCmd::StateQuery { query_id, .. } = *command {
+                                peer.push(wire::answer_error(query_id, "Error received from the back: Error while handling query : Left space before query completed}"));
+                            }
                         }
                         other => remaining.push_back(other),
                     }
@@ -387,7 +416,7 @@ fn metadata_json(entries: impl Iterator<Item = (String, String)>) -> String {
 
 struct Out<'a> {
     name: &'a str,
-    sessions: &'a HashMap<String, Arc<Session>>,
+    sessions: &'a HashMap<String, Arc<dyn Recipient>>,
     media: &'a mut Media,
 }
 
@@ -449,12 +478,14 @@ async fn stop_egress(lk: Option<Livekit>, egress_id: &str) -> bool {
     success
 }
 
+type RecordingWaiter = (std::sync::Weak<dyn Recipient>, i32);
+
 /// Each RPC resolves all queries that joined it, without keeping disconnected sessions alive.
 #[derive(Default)]
-struct RecordingQueries(HashMap<String, Vec<(std::sync::Weak<Session>, i32)>>);
+struct RecordingQueries(HashMap<String, Vec<RecordingWaiter>>);
 
 impl RecordingQueries {
-    fn wait(&mut self, key: &str, session: &Arc<Session>, query_id: i32) {
+    fn wait(&mut self, key: &str, session: &Arc<dyn Recipient>, query_id: i32) {
         let pending = self.0.entry(key.to_owned()).or_default();
         if pending.len() >= MAILBOX {
             session.push(wire::answer_error(query_id, "Too many pending recording queries"));
@@ -668,7 +699,7 @@ async fn run(
     let mut world_records = false;
     let mut recorder: Option<AutoRecorder> = None;
     let mut backlog: VecDeque<SpaceCmd> = VecDeque::new();
-    let mut sessions: HashMap<String, Arc<Session>> = HashMap::new();
+    let mut sessions: HashMap<String, Arc<dyn Recipient>> = HashMap::new();
     let instance = format!("{:x}", rand_u64());
     // The back's SessionAnalytics: the space is looked at after every change.
     let world = key.strip_suffix(&format!(".{local_name}")).unwrap_or_default().to_owned();
@@ -774,6 +805,19 @@ async fn run(
             awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), Some(cmd)));
             continue;
         }
+        // A previous stream may still be draining when a room restarts and reuses a user ID.
+        let cmd = match cmd {
+            SpaceCmd::Relayed { session, id, command } => {
+                if !sessions.get(&id).is_some_and(|current| Arc::ptr_eq(current, &session)) {
+                    if let SpaceCmd::StateQuery { query_id, .. } = *command {
+                        session.push(wire::answer_error(query_id, "Space participation expired"));
+                    }
+                    continue;
+                }
+                *command
+            }
+            other => other,
+        };
         if let SpaceCmd::Egress { session_id, auth, body, reply } = cmd {
             use axum::http::StatusCode;
             let change = recording_webhook(&app, &key, &session_id, &auth, &body);
@@ -899,6 +943,12 @@ async fn run(
                 }
             }
             SpaceCmd::Leave { session, id, query_id } => {
+                if sessions.get(&id).is_some_and(|current| !Arc::ptr_eq(current, &session)) {
+                    if let Some(q) = query_id {
+                        session.push(wire::answer_error(q, "Space participation expired"));
+                    }
+                    continue;
+                }
                 if let Some(recorder) = &mut recorder {
                     recorder.user_left(&id);
                 }
@@ -959,10 +1009,10 @@ async fn run(
                     continue;
                 }
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
-                let ok = |session: &Session| {
+                let ok = |session: &dyn Recipient| {
                     session.push(wire::answer(query_id, Answer::SpaceStateAnswer(pb::SpaceStateAnswer {})))
                 };
-                let refuse = |session: &Session, e: &str| {
+                let refuse = |session: &dyn Recipient, e: &str| {
                     session.push(wire::answer_error(
                         query_id,
                         format!("Error received from the back: Error while handling query : {e}}}"),
@@ -972,14 +1022,14 @@ async fn run(
                     // The caller checked canRecord. The answer waits for LiveKit to take the egress.
                     Some(Q::StartRecording(_)) => {
                         match space.start_recording(&id, uuid::Uuid::new_v4().to_string(), out) {
-                            Err(e) => refuse(&session, &e),
+                            Err(e) => refuse(session.as_ref(), &e),
                             Ok(None) => {
                                 if let Some(r) =
                                     space.recording_session().filter(|r| starts.0.contains_key(&r.session_id))
                                 {
                                     starts.wait(&r.session_id, &session, query_id);
                                 } else {
-                                    ok(&session);
+                                    ok(session.as_ref());
                                 }
                             }
                             Ok(Some(plan)) => {
@@ -1040,7 +1090,7 @@ async fn run(
                     }
                     Some(Q::StopRecording(_)) => {
                         match space.stop_recording(&id, out) {
-                            Err(e) => refuse(&session, &e),
+                            Err(e) => refuse(session.as_ref(), &e),
                             Ok(Some(egress)) => {
                                 stops.wait(&egress, &session, query_id);
                                 media.stop_egress(&egress);
@@ -1054,7 +1104,7 @@ async fn run(
                                 } else if let Some(r) = active.filter(|r| starts.0.contains_key(&r.session_id)) {
                                     deferred_stops.wait(&r.session_id, &session, query_id);
                                 } else {
-                                    ok(&session);
+                                    ok(session.as_ref());
                                 }
                             }
                         }
@@ -1118,7 +1168,9 @@ async fn run(
                 }
                 stops.finish(&egress_id, (!success).then_some("Failed to stop recording"));
             }
-            SpaceCmd::Egress { .. } | SpaceCmd::Members(_) => unreachable!("handled before space initialization"),
+            SpaceCmd::CancelJoin(_) | SpaceCmd::Relayed { .. } | SpaceCmd::Egress { .. } | SpaceCmd::Members(_) => {
+                unreachable!("handled before space initialization")
+            }
             SpaceCmd::Public { id, mut event, moderator } => {
                 use pb::space_event::Event as E;
                 let Some(sender) = space.member(&id) else { continue };

@@ -33,6 +33,8 @@ pub(super) struct RoomRouting {
     port: u16,
     prefix: String,
     slot: usize,
+    #[cfg(test)]
+    test_peer: Option<SocketAddr>,
 }
 
 pub(crate) fn public_route(app: &AppState) -> MethodRouter<AppState> {
@@ -60,7 +62,15 @@ impl RoomRouting {
         {
             return Err(INVALID);
         }
-        Ok(Self { token, discovery: discovery.clone(), port, prefix: prefix.into(), slot })
+        Ok(Self {
+            token,
+            discovery: discovery.clone(),
+            port,
+            prefix: prefix.into(),
+            slot,
+            #[cfg(test)]
+            test_peer: None,
+        })
     }
 
     pub(super) fn private_router(&self, state: AppState) -> axum::Router {
@@ -79,6 +89,10 @@ impl RoomRouting {
     }
 
     async fn address(&self, slot: usize) -> Option<SocketAddr> {
+        #[cfg(test)]
+        if let Some(address) = self.test_peer {
+            return Some(address);
+        }
         let name = format!("{}-{slot}.{}", self.prefix, self.discovery.service);
         let mut addresses = tokio::net::lookup_host((name.as_str(), self.port))
             .await

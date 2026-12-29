@@ -194,3 +194,164 @@ async fn a_verified_but_stalled_owner_cannot_hold_an_rpc_past_its_deadline() {
     let err = timeout(Duration::from_secs(2), call).await.unwrap().unwrap_err();
     assert_eq!(err.code(), tonic::Code::DeadlineExceeded);
 }
+
+#[tokio::test]
+async fn distinct_room_owners_share_one_space_and_order_immediate_rejoins() {
+    use pb::{answer_message::Answer, query_message::Query};
+    use wa_bot::{Bot, Inbox, Incoming, Options, Sub, Top};
+    let wait = Duration::from_secs(5);
+    let make = |pod| {
+        let mut config = (*app(pod).unwrap().config).clone();
+        config.raw.insert("API_VERSION_HASH".into(), "dev".into());
+        config
+    };
+    let owner = AppState::new(make("play-1"));
+    let address = serve(crate::moderation_peers::listener(&owner).unwrap().1).await;
+    let mut config = make("play-0");
+    config.moderation.as_mut().unwrap().routing.as_mut().unwrap().test_peer = Some(address);
+    let gateway = AppState::new(config);
+    let key = "http://play.test.meeting.hall1";
+    let room_a = "http://play.test/~/room%20A.wam";
+    let room_c = "http://play.test/~/room%20C.wam";
+    let route = router_of(&owner);
+    assert_eq!((route.owner(room_a), route.owner(room_c), route.owner(key)), (0, 1, 1));
+    let connect = async |state: &AppState, room: &str, name: &str| {
+        let address = serve(crate::router(state.clone())).await;
+        let (bot, stream) = Bot::connect(Options {
+            server: format!("http://{address}"),
+            room_url: room.into(),
+            name: name.into(),
+            x: 100,
+            y: 100,
+            viewport: (0, 0, 1000, 1000),
+            availability: 1,
+            token: None,
+            tab_id: None,
+            connection_id: None,
+        })
+        .await
+        .unwrap();
+        (bot, Inbox::spawn(stream))
+    };
+    let (mut a, mut ia) = connect(&gateway, room_a, "Alice").await;
+    let (mut b, mut ib) = connect(&owner, room_c, "Bob").await;
+    let answer = |id| {
+        move |m: &Incoming| match m {
+            Incoming::Top(Top::AnswerMessage(a)) if a.id == id => a.answer.clone(),
+            _ => None,
+        }
+    };
+    let name = "meeting.hall1";
+    for (bot, inbox) in [(&mut a, &mut ia), (&mut b, &mut ib)] {
+        let join = bot.join_space(name, &[]).await.unwrap();
+        assert!(matches!(inbox.expect(wait, answer(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    }
+    assert_eq!(gateway.spaces.count(), 0);
+    assert_eq!(owner.spaces.count(), 1);
+    a.watch_space(name).await.unwrap();
+    let snapshot = ia
+        .expect(wait, |m| match m {
+            Incoming::Sub(Sub::InitSpaceUsersMessage(s)) => Some(s.users.len()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(snapshot, 2);
+    for _ in 0..3 {
+        let leave = a.query(Query::LeaveSpaceQuery(pb::LeaveSpaceQuery { space_name: name.into() })).await.unwrap();
+        let join = a.join_space(name, &[]).await.unwrap();
+        assert!(matches!(ia.expect(wait, answer(leave)).await.unwrap(), Answer::LeaveSpaceAnswer(_)));
+        assert!(matches!(ia.expect(wait, answer(join)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    }
+    let status = crate::space_actor::relay::control::close(&gateway, key).await;
+    assert_eq!(status, StatusCode::OK);
+    for inbox in [&mut ia, &mut ib] {
+        let closed = inbox
+            .expect(wait, |m| match m {
+                Incoming::Sub(Sub::SpaceDestroyedMessage(d)) => Some(d.space_name.clone()),
+                _ => None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(closed, name);
+    }
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn delayed_egress_reaches_the_space_owner_with_its_original_signature_once() {
+    use crate::{jwt, livekit, space_actor};
+    use base64::Engine;
+    use wa_core::space::{FilterType, MediaConfig, Space, SpaceEvent, SpaceSink, SpaceUser};
+    struct Sink;
+    impl SpaceSink for Sink {
+        fn emit(&mut self, _: &[&str], _: SpaceEvent<'_>) {}
+    }
+    struct Clock;
+    impl wa_core::room::Clock for Clock {
+        fn now_ms(&self) -> u64 {
+            1_760_000_000_000
+        }
+    }
+    let (notify, mut events) = tokio::sync::mpsc::channel(4);
+    let admin = serve(Router::new().route(
+        "/api/recordings/events",
+        axum::routing::post(move || async move {
+            notify.send(()).await.unwrap();
+            StatusCode::NO_CONTENT
+        }),
+    ))
+    .await;
+    let mut owner = app("play-1").unwrap();
+    owner.admin = Some(crate::admin_api::AdminApi::with(
+        &format!("http://{admin}"),
+        "fixture",
+        serde_json::json!({"api/recordings/events":"v1"}),
+        reqwest::Client::new(),
+    ));
+    let address = serve(crate::moderation_peers::listener(&owner).unwrap().1).await;
+    let mut config = (*app("play-0").unwrap().config).clone();
+    config.moderation.as_mut().unwrap().routing.as_mut().unwrap().test_peer = Some(address);
+    let gateway = AppState::new(config);
+    let key = "http://play.test.meeting.hall1";
+    let lk = livekit::Livekit { host: "https://lk.test".into(), key: "fixture".into(), secret: "s".repeat(32) };
+    let mut space = Space::new(key.into(), FilterType::AllUsers, vec!["cameraState".into()], "instance".into());
+    space.configure_media(MediaConfig { livekit: true, ..Default::default() }, Box::new(Clock));
+    space
+        .join(
+            FilterType::AllUsers,
+            SpaceUser { space_user_id: "a".into(), uuid: "alice".into(), camera_state: true, ..Default::default() },
+            &mut Sink,
+        )
+        .unwrap();
+    space.after_join("a", &mut Sink);
+    space.start_recording("a", "session".into(), &mut Sink).unwrap();
+    space_actor::retain_pending_recording(&owner, key, &space, Some(&lk));
+    drop(space);
+    let body=serde_json::to_vec_pretty(&serde_json::json!({"event":"egress_ended","egressInfo":{"egressId":"EG_1","roomName":livekit::room_name(key)}})).unwrap();
+    let sha = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&body));
+    let token = jwt::sign(
+        &lk.secret,
+        &serde_json::json!({"iss":"fixture","sha256":sha,"exp":jwt::now_secs()+60,"nbf":jwt::now_secs()}),
+    );
+    let endpoint = serve(crate::router(gateway)).await;
+    let post = async |bytes: Vec<u8>| {
+        reqwest::Client::new()
+            .post(format!("http://{endpoint}/livekit/egress/webhook"))
+            .query(&[("space", key), ("recordingSessionId", "session")])
+            .header("content-type", "application/webhook+json")
+            .bearer_auth(&token)
+            .body(bytes)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(post(b"{}".to_vec()).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(post(body.clone()).await, StatusCode::NO_CONTENT);
+    assert_eq!(post(body).await, StatusCode::NO_CONTENT);
+    owner.drain_recordings().await;
+    assert_eq!(events.try_recv(), Ok(()));
+    assert!(events.try_recv().is_err());
+}
