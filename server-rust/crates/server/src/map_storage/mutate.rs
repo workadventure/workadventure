@@ -90,7 +90,7 @@ pub(super) fn io_failure(error: std::io::Error) -> Refusal {
 
 /// `PUT /<path>`: a multipart `file`, or the raw body. A WAM must be valid; its rooms reload.
 pub(super) async fn put(state: AppState, path: String, request: Request) -> Response {
-    let domain = super::webhook_domain(request.headers()).to_owned();
+    let domain = super::request_domain(request.headers()).to_owned();
     let bytes = match extract_upload_bytes(&state, &path, request).await {
         Ok(bytes) => bytes,
         Err(refused) => return *refused,
@@ -153,7 +153,7 @@ fn patch_document(current: &[u8], ops: &[Value]) -> Result<Vec<u8>, Refusal> {
 
 /// `PATCH <path>.wam`: a JSON Patch applied to the (migrated) WAM, which must stay valid.
 pub(super) async fn patch(state: AppState, path: String, request: Request) -> Response {
-    let domain = super::webhook_domain(request.headers()).to_owned();
+    let domain = super::request_domain(request.headers()).to_owned();
     let body = if is_json(request.headers()) {
         match json_body(&state, request).await {
             Ok((_, body)) => body,
@@ -300,7 +300,7 @@ async fn relocate(state: AppState, request: Request, copy: bool) -> Response {
         source.push('/');
     }
     let destination = format!("{dir}{destination}");
-    let domain = super::webhook_domain(&headers).to_owned();
+    let domain = super::request_domain(&headers).to_owned();
     state.storage.clone().finish_mutation(apply_relocation(state, source, destination, domain, copy)).await
 }
 

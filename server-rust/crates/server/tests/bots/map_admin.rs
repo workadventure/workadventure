@@ -204,8 +204,8 @@ async fn validator_checks_the_target_domain_and_webhooks_distinguish_single_writ
     };
     assert_eq!(put("other.test").send().await.unwrap().status(), 401);
     assert!(!fixture.dir.join("maps/team.wam").exists());
-    assert_eq!(put("tenant.test:8443").send().await.unwrap().status(), 200);
-    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test","mapPath":"maps/team.wam"}));
+    assert_eq!(put("tenant.test:8443, ingress.test").send().await.unwrap().status(), 200);
+    assert_eq!(fixture.event().await, json!({"action":"update","domain":"tenant.test:8443","mapPath":"maps/team.wam"}));
     let deleted =
         http.delete(url.as_str()).header("host", "tenant.test:8080").bearer_auth("local").send().await.unwrap();
     assert_eq!(deleted.status(), 204);

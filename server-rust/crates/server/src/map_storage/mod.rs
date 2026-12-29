@@ -571,22 +571,20 @@ pub(crate) fn domain_dir(state: &AppState, headers: &HeaderMap, rest: bool) -> O
     if !state.config.use_domain_name_in_path {
         return Some(String::new());
     }
-    domain_folder(request_domain(headers, rest))
+    domain_folder(if rest { request_domain(headers) } else { request_hostname(headers) })
 }
 
-fn request_domain(headers: &HeaderMap, direct_upload: bool) -> &str {
+// Authentication and write notifications must address the same world, including a forwarded port.
+fn request_domain(headers: &HeaderMap) -> &str {
+    crate::http::first_hop(headers, "x-map-storage-host")
+        .or_else(|| crate::http::first_hop(headers, "x-forwarded-host"))
+        .unwrap_or_else(|| request_hostname(headers))
+}
+
+fn request_hostname(headers: &HeaderMap) -> &str {
     let get = |name: &str| crate::http::first_hop(headers, name);
-    if direct_upload && let Some(host) = get("x-map-storage-host").or_else(|| get("x-forwarded-host")) {
-        return host;
-    }
     let host = get("x-forwarded-host").or_else(|| get("host")).unwrap_or_default();
     host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|c| c.is_ascii_digit())).map_or(host, |(host, _)| host)
-}
-
-// Direct uploads address a world independently of the proxy serving the request.
-// Ordinary writes keep the same hostname convention as GET /maps.
-fn webhook_domain(headers: &HeaderMap) -> &str {
-    crate::http::first_hop(headers, "x-map-storage-host").unwrap_or_else(|| request_domain(headers, false))
 }
 
 pub(crate) fn invalid_domain() -> Response {
@@ -981,7 +979,7 @@ async fn authenticate(state: &AppState, headers: &HeaderMap, method: &Method, ta
         }
         // A26: another bearer may be one the admin knows, for this domain.
         if let Some(validator) = &bearer.validator
-            && bearer::authorized(state, validator, request_domain(headers, true), token).await
+            && bearer::authorized(state, validator, request_domain(headers), token).await
         {
             return None;
         }

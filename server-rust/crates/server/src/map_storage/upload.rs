@@ -94,7 +94,7 @@ pub(super) async fn upload(State(state): State<AppState>, headers: HeaderMap, fo
         Ok(template) => template,
         Err(refusal) => return refusal.into_response(),
     };
-    let domain = super::request_domain(&headers, true).to_owned();
+    let domain = super::request_domain(&headers).to_owned();
     // Once accepted, finish the writes, invalidations and notifications even on disconnect.
     state
         .storage

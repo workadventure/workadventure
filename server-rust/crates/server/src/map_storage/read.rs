@@ -460,7 +460,7 @@ pub(in crate::map_storage) async fn maps(State(state): State<AppState>, headers:
     // Rust reads the live list rather than rebuilding a cache file. Notify the
     // Admin when this process first discovers maps provisioned outside the API.
     if !entries.is_empty() {
-        super::send_map_update(&state, super::request_domain(&headers, false), None, true);
+        super::send_map_update(&state, super::request_hostname(&headers), None, true);
     }
     let list: serde_json::Map<String, Value> = entries
         .into_iter()
