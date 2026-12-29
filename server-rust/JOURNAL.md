@@ -1141,3 +1141,29 @@ before the scheduling change. After it, the 26 administration scenarios and
 six peer tests passed, along with formatting, Clippy and the two-process run.
 Helm rendering covered disabled and enabled relay configurations, including
 the missing discovery prerequisite. No live cluster was modified.
+
+### Announcements across replicas
+
+Three two-server fixtures failed when the sender and receiver used different
+registries. They covered Admin world URLs, WAM aliases, and explicit HTTP
+messages and capacity warnings. All three passed after adding the private
+RoomManager relay. The origin checks player rights, validates join links and
+selects targets. Each receiving server delivers only to its own rooms.
+An incorrect peer credential triggers HTTP 503 while local recipients still
+receive the message.
+
+The VM passed 780 default server tests and all 28 deferred tests with Redis,
+Synapse and LiveKit. A subsequent review found that waiting for occupancy
+could omit busy rooms. The routing request now reads ready URLs directly.
+A regression test holds the actor mailbox open without answering occupancy
+requests and verifies that the first queued command is the warning.
+
+Helm lint and render checks covered both write permissions independently,
+including inherited credentials and templated overrides. This exercise used
+isolated processes and a fixture Admin. It did not deploy to Kubernetes.
+
+After the occupancy change, 12 registry and peer tests and seven announcement
+scenarios passed. A Node WebSocket client compared the complete announcement
+on two Rust processes and observed one capacity warning on each. The same
+run verified private listener isolation, remote kicks and the account-only
+fallback after a replica stopped.

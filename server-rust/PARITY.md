@@ -769,6 +769,22 @@ Admin write still leads to a kick, while an unreachable peer can miss the
 eviction. Peer delivery has a shared one-second deadline and up to 16 calls
 in flight per peer.
 
+### Announcements across replicas
+
+Set a distinct `SERVER_ANNOUNCEMENT_TOKEN` on all peers to enable
+`sendAdminMessageToRoom` and `sendWorldFullWarningToRoom`. Without this
+credential delivery stays local. The private listener uses the read
+credential for `getRooms`. For local WAM catalogs, the sender requests
+only ready room IDs with `wa-room-ids-only: 1`. This skips occupancy queries
+so a busy actor remains eligible. Each replica receives the original message
+and join link for its matching URLs. Explicit targets bypass room discovery.
+
+HTTP `POST /message` returns 503 on a peer failure or timeout. Some rooms
+may already have received the message. In-game delivery logs peer failures.
+Neither path retries. The one-second peer deadline includes discovery.
+Inactive rooms accept delivery as a no-op. These operations share the
+private network and membership requirements described above.
+
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 
 | RPC | État | Écart / prochaine action |
