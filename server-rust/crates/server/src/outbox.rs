@@ -5,13 +5,15 @@
 //!
 //! Backpressure policy, in this order:
 //! 1. a position update replaces the not-yet-sent one of the same user (it is superseded anyway);
-//! 2. when the queue is still over its frame or byte budget, the consumer is too slow: the outbox closes, every
-//!    later push is refused, and the writer ends the session;
-//! 3. when all the outboxes together hold more than the shared budget, a consumer that is lagging (more than
-//!    LAGGING_BYTES queued) is closed too. A consumer that keeps up is never closed for that.
+//! 2. a queue over its frame or byte limit whose writer is overdue belongs to a consumer that is too slow: the
+//!    outbox closes, every later push is refused, and the writer ends the session;
+//! 3. when all the outboxes together hold more than the shared budget, an overdue consumer that is lagging (more
+//!    than LAGGING_BYTES queued) is closed too.
 //!
-//! The first frame of an empty queue is always accepted, whatever its size: a large broadcast (an uploaded
-//! entity carries the file) must not close every session of the room.
+//! Size alone never closes a queue. The writer holds updates back until the batch deadline, so what was pushed
+//! since says how much the room produced, not how fast the client reads: a large broadcast (an uploaded entity
+//! carries the file) or a burst must not close every session of the room. Lag is the time the oldest frame has
+//! waited past that deadline.
 //!
 //! A replaced move only ever jumps over moves of *other* users, which commute: any other frame is a barrier
 //! that stops coalescing, so a move can never overtake the join or leave of the same user.
@@ -29,6 +31,14 @@ use crate::budget::Budget;
 
 /// Above this, a queue is behind.
 pub const LAGGING_BYTES: usize = 64 * 1024;
+
+/// How long past the batch deadline a writer may leave its queue before memory pressure or the frame limit
+/// closes it. A healthy writer drains within milliseconds.
+const OVERDUE_AFTER: Duration = Duration::from_secs(1);
+
+/// How long past the batch deadline a queue may stay over its own byte limit: as long as one blocked write,
+/// so that a slow link can finish a large frame.
+const STALLED_AFTER: Duration = crate::session::SEND_TIMEOUT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BatchTiming {
@@ -213,6 +223,8 @@ struct State {
     frames: VecDeque<Frame>,
     bytes: usize,
     snapshot_bytes: usize,
+    /// When `frames[0]` was queued.
+    oldest_at: Option<Instant>,
     /// Sequence number of `frames[0]`.
     head_seq: Seq,
     /// Pending position update of each mover since the last barrier, by sequence number.
@@ -274,7 +286,7 @@ impl Outbox {
                         && let Some(idx) = seq.offset_from(st.head_seq)
                         && st.frames.get(idx).is_some()
                     {
-                        self.replace_pending(&mut st, idx, frame)?;
+                        self.replace_pending(&mut st, idx, frame, now)?;
                         return Ok(());
                     }
                 }
@@ -284,7 +296,7 @@ impl Outbox {
         }
         st.has_direct |= direct;
         let wake = direct || st.frames.is_empty();
-        self.append(&mut st, frame)?;
+        self.append(&mut st, frame, now)?;
         let earlier_deadline = match (old_deadline, st.schedule.deadline) {
             (Some(old), Some(new)) => new < old,
             (None, Some(_)) => true,
@@ -312,7 +324,7 @@ impl Outbox {
             && let Some(idx) = seq.offset_from(st.head_seq)
             && st.frames.get(idx).is_some()
         {
-            self.replace_pending(&mut st, idx, Frame::Sub(sub.clone()))?;
+            self.replace_pending(&mut st, idx, Frame::Sub(sub.clone()), now)?;
             st.schedule.push(self.timing, now, sub.urgent());
             let earlier_deadline = match (old_deadline, st.schedule.deadline) {
                 (Some(old), Some(new)) => new < old,
@@ -328,7 +340,7 @@ impl Outbox {
         let wake = st.frames.is_empty();
         let seq = st.head_seq.advance(st.frames.len());
         st.schedule.push(self.timing, now, sub.urgent());
-        self.append(&mut st, Frame::Sub(sub))?;
+        self.append(&mut st, Frame::Sub(sub), now)?;
         st.moves.insert(mover, seq);
         let earlier_deadline = match (old_deadline, st.schedule.deadline) {
             (Some(old), Some(new)) => new < old,
@@ -342,17 +354,24 @@ impl Outbox {
         Ok(())
     }
 
-    fn reserve_growth(&self, st: &mut State, growth: usize) -> Result<(), Closed> {
+    /// How long the oldest frame has waited past the deadline of its batch.
+    fn overdue(&self, st: &State, now: Instant) -> Duration {
+        st.oldest_at
+            .map_or(Duration::ZERO, |at| now.saturating_duration_since(at))
+            .saturating_sub(self.timing.interval())
+    }
+
+    fn reserve_growth(&self, st: &mut State, growth: usize, now: Instant) -> Result<(), Closed> {
         let backlog = st.bytes - st.snapshot_bytes;
-        let fits = backlog.checked_add(growth).is_some_and(|n| n <= self.limits.max_bytes);
-        if st.frames.is_empty() || (fits && backlog <= LAGGING_BYTES) {
+        let overdue = self.overdue(st, now);
+        if overdue >= STALLED_AFTER && backlog.saturating_add(growth) > self.limits.max_bytes {
+            return self.reject_slow(st);
+        }
+        if overdue < OVERDUE_AFTER || backlog <= LAGGING_BYTES {
             self.budget.add(growth);
             return Ok(());
         }
-        if fits && self.budget.try_add(growth) {
-            return Ok(());
-        }
-        self.reject_slow(st)
+        if self.budget.try_add(growth) { Ok(()) } else { self.reject_slow(st) }
     }
 
     fn reject_slow(&self, st: &mut State) -> Result<(), Closed> {
@@ -361,11 +380,11 @@ impl Outbox {
         Err(Closed)
     }
 
-    fn replace_pending(&self, st: &mut State, idx: usize, frame: Frame) -> Result<(), Closed> {
+    fn replace_pending(&self, st: &mut State, idx: usize, frame: Frame, now: Instant) -> Result<(), Closed> {
         let old_len = st.frames.get(idx).ok_or(Closed)?.len();
         let new_len = frame.len();
         if new_len > old_len {
-            self.reserve_growth(st, new_len - old_len)?;
+            self.reserve_growth(st, new_len - old_len, now)?;
         } else if old_len > new_len {
             self.budget.sub(old_len - new_len);
         }
@@ -374,16 +393,16 @@ impl Outbox {
         Ok(())
     }
 
-    fn append(&self, st: &mut State, frame: Frame) -> Result<(), Closed> {
+    fn append(&self, st: &mut State, frame: Frame, now: Instant) -> Result<(), Closed> {
         let len = frame.len();
-        if !st.frames.is_empty() && st.frames.len() >= self.limits.max_frames {
+        if st.frames.len() >= self.limits.max_frames && self.overdue(st, now) >= OVERDUE_AFTER {
             return self.reject_slow(st);
         }
         if matches!(frame, Frame::RoomSnapshot(_)) && st.snapshot_bytes == 0 {
             st.snapshot_bytes = len;
             self.budget.add(len);
         } else {
-            self.reserve_growth(st, len)?;
+            self.reserve_growth(st, len, now)?;
         }
         let group_update = match &frame {
             Frame::Sub(sub) => match sub.cue {
@@ -394,6 +413,7 @@ impl Outbox {
         };
         let seq = st.head_seq.advance(st.frames.len());
         st.bytes += len;
+        st.oldest_at.get_or_insert(now);
         st.frames.push_back(frame);
         if let Some(group) = group_update {
             st.groups.insert(group, seq);
@@ -411,6 +431,7 @@ impl Outbox {
         self.budget.sub(st.bytes);
         st.bytes = 0;
         st.snapshot_bytes = 0;
+        st.oldest_at = None;
         st.moves.clear();
         st.groups.clear();
         st.schedule.flushed(self.timing, Instant::now(), false);
@@ -457,6 +478,7 @@ impl Outbox {
         self.budget.sub(st.bytes);
         st.bytes = 0;
         st.snapshot_bytes = 0;
+        st.oldest_at = None;
         st.moves.clear();
         st.groups.clear();
         st.has_direct = false;
@@ -675,12 +697,14 @@ mod tests {
     #[test]
     fn a_slow_consumer_is_closed_and_its_queue_freed() {
         let o = outbox(Limits { max_frames: 3, max_bytes: 1 << 20 });
+        let now = Instant::now();
         for _ in 0..3 {
-            o.push(Frame::Sub(entry("x"))).unwrap();
+            o.push_at(Frame::Sub(entry("x")), now).unwrap();
         }
-        // The 4th frame overflows: the session is closed, not the frame dropped.
+        let overdue = now + BatchTiming::DEFAULT.interval() + OVERDUE_AFTER;
+        // The next frame overflows: the session is closed, not the frame dropped.
         for _ in 0..100 {
-            o.push_move(7, entry("m")).unwrap_err();
+            o.push_move_at(7, entry("m"), overdue).unwrap_err();
         }
         assert!(o.is_closed());
         assert_eq!(o.queued(), 0);
@@ -700,11 +724,33 @@ mod tests {
     }
 
     #[test]
-    fn the_byte_budget_is_enforced_but_one_big_frame_fits() {
+    fn the_byte_limit_closes_only_a_stalled_writer() {
         let o = outbox(Limits { max_frames: 100, max_bytes: 10 });
-        o.push(Frame::Direct(Bytes::from(vec![0; 50]))).unwrap();
-        assert_eq!(o.push(Frame::Sub(raw_entry(Bytes::from(vec![0; 8])))), Err(Closed));
+        let now = Instant::now();
+        let stalled = now + BatchTiming::DEFAULT.interval() + STALLED_AFTER;
+        o.push_at(Frame::Direct(Bytes::from(vec![0; 50])), now).unwrap();
+        o.push_at(Frame::Sub(entry("on time")), stalled - Duration::from_millis(1)).unwrap();
+        o.drain_at(stalled);
+        o.push_at(Frame::Sub(entry("a drain restarts the clock")), stalled).unwrap();
+        o.drain_at(stalled);
+        o.push_at(Frame::Direct(Bytes::from(vec![0; 50])), now).unwrap();
+        assert_eq!(o.push_at(Frame::Sub(entry("late")), stalled), Err(Closed));
         assert!(o.is_closed());
+    }
+
+    #[test]
+    fn a_burst_within_one_batch_never_closes_the_queue() {
+        let budget = Arc::new(Budget::new(LAGGING_BYTES));
+        let now = Instant::now();
+        for (frames, len) in [(4 * Limits::default().max_frames, 1), (5, 1024 * 1024), (2, 3 * 1024 * 1024)] {
+            let o = Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);
+            for sent in 0..frames {
+                let pushed = o.push_at(Frame::Sub(raw_entry(Bytes::from(vec![0; len]))), now);
+                assert!(pushed.is_ok(), "closed after {sent} frames of {len} bytes");
+            }
+            assert_eq!(o.drain_at(now + BatchTiming::DEFAULT.interval()).frames.len(), frames);
+            assert_eq!(budget.used(), 0);
+        }
     }
 
     #[test]
@@ -745,8 +791,10 @@ mod tests {
         assert_eq!(budget.used(), snapshot.len() + peer.len());
         assert_eq!(queue.drain().frames, [snapshot, peer]);
         assert_eq!(budget.used(), 0);
-        queue.push(Frame::Direct(b("1234567890"))).unwrap();
-        assert_eq!(queue.push(Frame::Sub(entry("x"))), Err(Closed));
+        let now = Instant::now();
+        let stalled = now + BatchTiming::DEFAULT.interval() + STALLED_AFTER;
+        queue.push_at(Frame::Direct(b("1234567890")), now).unwrap();
+        assert_eq!(queue.push_at(Frame::Sub(entry("x")), stalled), Err(Closed));
         assert_eq!(budget.used(), 0);
     }
 
@@ -754,11 +802,13 @@ mod tests {
     fn a_lagging_queue_can_shrink_but_cannot_grow_a_pending_frame_over_budget() {
         let budget = Arc::new(Budget::new(LAGGING_BYTES + 1));
         let queue = Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);
-        let update = |len| queue.push_move(1, raw_entry(Bytes::from(vec![0; len])));
-        update(LAGGING_BYTES + 2).unwrap();
-        update(LAGGING_BYTES + 1).unwrap();
+        let now = Instant::now();
+        let overdue = now + BatchTiming::DEFAULT.interval() + OVERDUE_AFTER;
+        let update = |len, at| queue.push_move_at(1, raw_entry(Bytes::from(vec![0; len])), at);
+        update(LAGGING_BYTES + 2, now).unwrap();
+        update(LAGGING_BYTES + 1, overdue).unwrap();
         assert_eq!(budget.used(), LAGGING_BYTES + 1);
-        assert_eq!(update(LAGGING_BYTES + 2), Err(Closed));
+        assert_eq!(update(LAGGING_BYTES + 2, overdue), Err(Closed));
         assert_eq!(budget.used(), 0);
     }
 
@@ -769,10 +819,15 @@ mod tests {
         let lagging = Outbox::new(limits, budget.clone(), BatchTiming::DEFAULT);
         let fresh = Outbox::new(limits, budget.clone(), BatchTiming::DEFAULT);
         let chunk = || Frame::Sub(raw_entry(Bytes::from(vec![0; 1024])));
-        while lagging.push(chunk()).is_ok() {}
-        assert!(lagging.is_closed());
+        let now = Instant::now();
+        while !budget.exceeded() {
+            lagging.push_at(chunk(), now).unwrap();
+        }
+        let overdue = now + BatchTiming::DEFAULT.interval() + OVERDUE_AFTER;
+        assert_eq!(lagging.push_at(chunk(), overdue), Err(Closed));
         assert_eq!(budget.used(), 0, "a closed outbox gives its bytes back");
-        // The budget was full, yet a consumer that keeps up can always get the next frames.
+        // A consumer that keeps up always gets the next frames, even when the others fill the budget.
+        budget.add(LAGGING_BYTES * 2);
         for _ in 0..10 {
             fresh.push(chunk()).unwrap();
             fresh.drain();

@@ -1444,6 +1444,57 @@ async fn space_relays_transient_screen_events_but_persists_only_authorized_annot
     assert!(deletion.as_array().unwrap().iter().any(|op| op["path"] == patch[0]["path"]));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_space_with_large_annotations_accepts_late_viewers() {
+    use pb::answer_message::Answer;
+    use pb::client_to_server_message::Message as M;
+    use pb::space_state_query::Query as Q;
+
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/large-annotations.json";
+    let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let q = alice.join_space("hall", &MEDIA).await.unwrap();
+    assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), Answer::JoinSpaceAnswer(_)));
+    alice
+        .send(M::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+            space_name: "hall".into(),
+            user: Some(pb::SpaceUser { screen_sharing_state: true, ..Default::default() }),
+            update_mask: Some(prost_types::FieldMask { paths: vec!["screenSharingState".into()] }),
+        }))
+        .await
+        .unwrap();
+    let points: Vec<_> = (0..5000)
+        .map(|i| pb::ScreenAnnotationPoint { x: (i as f32 + 0.1) / 5000.0, y: (i as f32 + 0.7) / 5000.0 })
+        .collect();
+    let strokes = 12;
+    for i in 0..strokes {
+        let upsert = Q::UpsertScreenAnnotation(pb::UpsertScreenAnnotationQuery {
+            target_user_id: alice.space_user_id(),
+            element: Some(pb::ScreenAnnotationElement {
+                id: format!("stroke-{i}"),
+                author_user_id: String::new(),
+                tool: "pen".into(),
+                color: "#ff0000".into(),
+                width: 0.01,
+                points: points.clone(),
+            }),
+        });
+        let q = alice.query(state_query("hall", upsert)).await.unwrap();
+        assert!(matches!(ia.expect(WAIT, answer_to(q)).await.unwrap(), Answer::SpaceStateAnswer(_)));
+        ia.clear();
+    }
+
+    let (mut carol, mut ic) = bot(&server, room, "Carol", 4000, 4000).await;
+    let q = carol.join_space("hall", &MEDIA).await.unwrap();
+    assert!(matches!(ic.expect(WAIT, answer_to(q)).await, Ok(Answer::JoinSpaceAnswer(_))), "the join was not answered");
+    let Ok(snapshot) = ic.expect(WAIT, state_patch).await else { panic!("the late viewer was disconnected") };
+    assert!(snapshot.to_string().len() > 2 * 1024 * 1024, "the state must exceed the queue limit");
+    let elements = snapshot[0]["value"]["annotations"][&alice.space_user_id()]["elements"].as_object().unwrap();
+    assert_eq!(elements.len(), strokes);
+    let q = carol.join_space("lobby", &MEDIA).await.unwrap();
+    assert!(ic.expect(WAIT, answer_to(q)).await.is_ok(), "the session must survive the join");
+}
+
 #[tokio::test]
 async fn prometheus_uses_only_the_dedicated_listener_when_configured() {
     let metrics = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
