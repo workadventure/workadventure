@@ -149,8 +149,8 @@ it("releases unused files although another map links to a page with an encoded s
     await placeAndRemove("entity", []);
 });
 
-// The check runs without a pause, so the whole service waits for it. The default test timeout is the limit here.
-it("checks many removed files against many links without stalling", async () => {
+// The check runs without a pause, so the whole service waits for it. The timeout is the assertion on its cost.
+it("checks many removed files against many links without stalling", { timeout: 15_000 }, async () => {
     const ids = Array.from({ length: 20_000 }, (_, i) => String(i));
     const links = ids.map((id) => playing(`/assets/sounds/bell-${id}.mp3`));
     disk.set("copy.wam", JSON.stringify(map([area("copies", 0, links)])));

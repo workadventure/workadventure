@@ -59,10 +59,9 @@ export function preserveUploads(wam: WAMFileFormat, tenant: string, pending: Set
             if (!pending.size) return;
             const file = uploadedFile(property);
             if (!file?.link) continue;
-            const linked = linkedPaths(file.link);
-            for (const key of pending) {
-                const suffix = "/" + key.slice(tenant.length);
-                if (linked.some((pathname) => pathname.endsWith(suffix))) pending.delete(key);
+            for (const pathname of linkedPaths(file.link)) {
+                // Uploads sit in a folder of two segments, under whatever prefix the link was served from.
+                pending.delete(tenant + pathname.split("/").slice(-3).join("/"));
             }
         }
     }
