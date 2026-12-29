@@ -253,6 +253,30 @@ async fn denied_move_origin_ranks_peers_added_by_its_viewport() {
     assert!(joined_ids.contains(&right_id), "the denied move's origin must rank the right peer first");
 }
 
+#[tokio::test]
+async fn moving_a_bubble_updates_existing_observers_before_a_late_join() {
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/center.json";
+    let (_watcher, mut live) = bot(&server, room, "Watcher", 400, 100).await;
+    let (alice, _) = bot(&server, room, "Alice", 100, 100).await;
+    let (mut bob, _) = bot(&server, room, "Bob", 130, 100).await;
+    let center = |m: &Incoming| match m {
+        Incoming::Sub(Sub::GroupUpdateMessage(g)) if g.user_ids.contains(&alice.user_id) => {
+            let point = g.position.as_ref()?;
+            Some((g.group_id, point.x, point.y))
+        }
+        _ => None,
+    };
+    let (group, x, y) = live.expect(WAIT, center).await.unwrap();
+    assert_eq!((x, y), (115, 100));
+    live.clear();
+    bob.move_to(141, 105, false, SCREEN).await.unwrap();
+    let moved = live.expect(WAIT, center).await.unwrap();
+    assert_eq!(moved, (group, 120, 102));
+    let (_late, mut late) = bot(&server, room, "Late", 600, 100).await;
+    assert_eq!(late.expect(WAIT, center).await.unwrap(), moved);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_players_see_each_other_move_and_form_a_bubble() {
     let server = start().await;

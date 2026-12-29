@@ -2256,6 +2256,12 @@ Both servers wait for both players to stop before opening a proximity conversati
 A player stopping next to someone walking by no longer starts audio for either player.
 Existing groups apply the same rule when picking up a new participant.
 
+When a bubble moves within a zone, existing observers receive its updated center
+in whole pixels. Rust skips position-only messages when both coordinates still
+round down to the same pixels. Proximity checks keep the fractional coordinates.
+`moving_a_bubble_updates_existing_observers_before_a_late_join` compares the live
+WebSocket update with the next observer's snapshot.
+
 Both servers enforce `MAX_PER_GROUP` before creating the first proximity pair. Zero and one
 disable bubbles. Two allows a pair and excludes a third participant. See
 `the_first_pair_obeys_the_bubble_capacity`, `a_full_bubble_lets_nobody_in` and

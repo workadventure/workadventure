@@ -20,6 +20,13 @@ pub struct Group {
     announced: GroupDescriptor,
 }
 
+impl Group {
+    /// Observers see whole pixels, while proximity checks use the exact center.
+    pub fn pixel_center(&self) -> (i32, i32) {
+        (self.x.floor() as i32, self.y.floor() as i32)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct GroupDescriptor {
     group_size: usize,
@@ -285,7 +292,9 @@ impl Room {
         let new_zone = self.group_zone(g, (x, y));
         let group = self.groups.get_mut(&g).expect("group exists");
         let old_zone = group.zone;
+        let old_center = group.pixel_center();
         (group.x, group.y, group.zone) = (x, y, new_zone);
+        let moved = group.pixel_center() != old_center;
         self.group_grid.set(g, x, y);
         let descriptor_changed = self.refresh_group_descriptor(g);
         if new_zone != old_zone {
@@ -297,7 +306,7 @@ impl Room {
             }
         }
         if let Some(zone) = new_zone
-            && (new_zone != old_zone || descriptor_changed)
+            && (new_zone != old_zone || moved || descriptor_changed)
         {
             let to: Vec<UserId> = self.watchers(zone).collect();
             emit(sink, &to, Event::GroupUpdated(&self.groups[&g]));

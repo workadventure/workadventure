@@ -191,9 +191,10 @@ pub fn user_moved(u: &User) -> pb::sub_message::Message {
 }
 
 pub fn group_update(g: &Group) -> pb::sub_message::Message {
+    let (x, y) = g.pixel_center();
     pb::sub_message::Message::GroupUpdateMessage(pb::GroupUpdateMessage {
         group_id: g.id,
-        position: Some(pb::PointMessage { x: g.x.floor() as i32, y: g.y.floor() as i32 }),
+        position: Some(pb::PointMessage { x, y }),
         group_size: Some(g.users.len() as u32),
         locked: Some(g.locked),
         user_ids: g.users.clone(),

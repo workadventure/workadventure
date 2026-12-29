@@ -387,7 +387,7 @@ fn two_players_close_to_each_other_form_a_bubble() {
 }
 
 #[test]
-fn position_only_group_changes_are_suppressed_and_late_watchers_get_current_position() {
+fn current_and_late_watchers_receive_the_same_group_center() {
     let mut room = room();
     let mut log = Log::default();
     let a = join(&mut room, &mut log, "a", at(100, 100));
@@ -395,14 +395,20 @@ fn position_only_group_changes_are_suppressed_and_late_watchers_get_current_posi
     let group_id = room.user(a).unwrap().group.unwrap();
     let mut updates = GroupUpdateLog::default();
 
-    room.move_user(b, at(140, 100), &mut updates);
+    room.move_user(b, at(131, 100), &mut updates);
+    assert_eq!(room.group(group_id).unwrap().x, 115.5);
+    assert!(updates.0.is_empty(), "the center is still in the same pixel");
 
-    assert!(updates.0.is_empty(), "current watchers do not receive a position-only group update");
-    assert_eq!((room.group(group_id).unwrap().x, room.group(group_id).unwrap().y), (120.0, 100.0));
+    room.move_user(b, at(140, 100), &mut updates);
+    assert_eq!(updates.0.len(), 1);
+    let (recipients, moved) = updates.0.pop().unwrap();
+    assert_eq!(recipients, vec![a, b]);
+    assert_eq!((moved.x, moved.y), (120.0, 100.0));
 
     let late = room.join(join_request("late", at(900, 900), Availability::ONLINE, screen()), &mut updates).user_id;
     assert_eq!(updates.0.len(), 1);
     assert_eq!(updates.0[0].0, vec![late]);
+    assert_eq!(updates.0[0].1, moved);
     assert_eq!(
         updates.0[0].1,
         GroupUpdateRecord { id: group_id, users: vec![b, a], x: 120.0, y: 100.0, locked: false }
