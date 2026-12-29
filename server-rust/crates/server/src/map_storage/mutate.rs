@@ -250,7 +250,9 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
     }
     let directory_only = source.ends_with('/');
     let source = source.trim_end_matches('/');
-    let keys = matching_keys(objects.list(source).await.map_err(io_failure)?, source, directory_only);
+    let entries = objects.list_versions(source).await.map_err(io_failure)?;
+    let keys = matching_keys(entries.iter().map(|(key, _)| key.clone()).collect(), source, directory_only);
+    let versions = entries.into_iter().collect();
     if keys.is_empty() {
         return Err((StatusCode::NOT_FOUND, "Source not found".into()));
     }
@@ -262,7 +264,7 @@ async fn relocate_objects(objects: &Objects, source: &str, destination: &str, co
         })
         .collect();
     let has_wam = paths.iter().any(|(from, to)| from.ends_with(".wam") || to.ends_with(".wam"));
-    objects.relocate_keys(&paths, copy).await.map_err(io_failure)?;
+    objects.relocate_keys(&paths, copy, &versions).await.map_err(io_failure)?;
     Ok(has_wam)
 }
 

@@ -1855,12 +1855,22 @@ itself when possible. In this case, entry N of the zero-based JSON array in
 `manifest.json` gives the original bucket key for copy N. This requires server-side
 copy permissions and adds temporary storage and requests. Map listing, download and
 direct HTTP reads exclude these copies. On a failed write, the server restores prior
-objects and deletes new keys in reverse order, including the last dispatched request.
+objects and deletes new keys in reverse order. Single-server mode includes the last dispatched request.
 It removes the copies after success or a confirmed client error followed by successful
 recovery. A timeout, an uncertain response or a failed restore leaves the copies for
 manual recovery. Rust also invalidates affected room revisions. Inspect the logged prefix
 before restoring any objects. A delayed request can still change a restored key.
-The write lock is local to one server. This does not coordinate independent writers.
+With map coordination enabled, S3 moves and ZIP imports use the ETags from the
+listing to guard source copies, replacements and deletions. New destinations must
+be absent. Moves also retain private copies until the server verifies all destinations
+after source deletion. The shared writer disables SDK retries so a lost successful
+response cannot turn into a misleading conflict on retry.
+Rollback uses the ETags returned by successful writes and only recreates
+deleted keys if still absent. A precondition conflict returns HTTP 409. An unknown
+write outcome requires inspection before recovery. The provider must enforce source
+and destination conditions on CopyObject and support conditional PUT and DELETE.
+These checks apply per object. Readers can still observe partial directory changes,
+and identical content can reuse an ETag.
 
 A loopback MinIO test injected an HTTP error after a completed delete. The independent
 `mc` client verified the original object bytes and key list, then verified a successful

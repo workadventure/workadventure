@@ -18,8 +18,10 @@ use crate::config::Config;
 
 pub(crate) struct Objects {
     client: Client,
+    writer: Client,
     builder: Builder,
     bucket: String,
+    coordinated: bool,
     writes: AtomicU64,
     requests: Arc<Semaphore>,
     uploads: Semaphore,
@@ -89,10 +91,25 @@ impl Objects {
         let connect = Duration::from_millis(number("S3_CONNECTION_TIMEOUT", 5_000));
         let request_timeout = Duration::from_millis(number("S3_REQUEST_TIMEOUT", 60_000));
         let client = Client::from_conf(builder.clone().timeout_config(timeouts(connect, request_timeout)).build());
+        let coordinated = config.moderation.as_ref().is_some_and(crate::moderation_peers::Settings::coordinates_maps);
+        // A retry after a lost success response can turn an applied write into a misleading 412.
+        let writer = if coordinated {
+            Client::from_conf(
+                builder
+                    .clone()
+                    .timeout_config(timeouts(connect, request_timeout))
+                    .retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled())
+                    .build(),
+            )
+        } else {
+            client.clone()
+        };
         Some(Self {
             client,
+            writer,
             builder,
             bucket,
+            coordinated,
             request_timeout,
             writes: AtomicU64::new(0),
             requests: Arc::new(Semaphore::new(config.s3_max_parallel_requests)),
@@ -215,7 +232,7 @@ impl Objects {
         let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
-        self.client
+        self.writer
             .put_object()
             .bucket(&self.bucket)
             .content_type(super::read::content_type(key))
@@ -247,37 +264,53 @@ impl Objects {
     async fn delete_version(&self, key: &str, etag: Option<String>) -> io::Result<()> {
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
-        self.client
-            .delete_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .set_if_match(etag)
-            .send()
-            .await
-            .map(drop)
-            .map_err(io::Error::other)
+        self.writer.delete_object().bucket(&self.bucket).key(key).set_if_match(etag).send().await.map(drop).map_err(
+            |error| match error.raw_response().map(|r| r.status().as_u16()) {
+                Some(409 | 412) => io::Error::from(io::ErrorKind::ResourceBusy),
+                _ => io::Error::other(error),
+            },
+        )
     }
 
-    pub(super) async fn copy(&self, from: &str, to: &str) -> io::Result<()> {
-        self.copy_keys(&key(from)?, &key(to)?).await
+    fn verified_tag(&self, tag: Option<String>) -> io::Result<Option<String>> {
+        if self.coordinated && tag.as_deref().is_none_or(str::is_empty) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "missing S3 object ETag"));
+        }
+        Ok(tag.filter(|_| self.coordinated))
     }
 
-    async fn copy_keys(&self, from: &str, destination: &str) -> io::Result<()> {
+    async fn copy_keys(
+        &self,
+        from: &str,
+        destination: &str,
+        source_tag: Option<String>,
+        destination_tag: Option<String>,
+    ) -> io::Result<Option<String>> {
         let source = format!("{}/{}", self.bucket, super::encode_path(from));
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
-        self.client
+        self.writer
             .copy_object()
             .bucket(&self.bucket)
             .copy_source(source)
+            .set_copy_source_if_match(source_tag)
+            .set_if_none_match((self.coordinated && destination_tag.is_none()).then(|| "*".into()))
+            .set_if_match(destination_tag)
             .key(destination)
             .send()
             .await
-            .map(drop)
-            .map_err(io::Error::other)
+            .map_err(|error| match error.raw_response().map(|r| r.status().as_u16()) {
+                Some(409 | 412) => io::Error::from(io::ErrorKind::ResourceBusy),
+                _ => io::Error::other(error),
+            })
+            .and_then(|output| self.verified_tag(output.copy_object_result.and_then(|r| r.e_tag)))
     }
 
     pub(super) async fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        Ok(self.list_versions(prefix).await?.into_iter().map(|(name, _)| name).collect())
+    }
+
+    pub(super) async fn list_versions(&self, prefix: &str) -> io::Result<Vec<(String, Option<String>)>> {
         let prefix = key(prefix)?;
         let mut seen = std::collections::HashSet::new();
         let mut token = None;
@@ -296,9 +329,10 @@ impl Objects {
                 .map_err(io::Error::other)?;
             // Only manage keys that round-trip through the HTTP namespace. Pruning a literal
             // "a//b" through delete() would otherwise remove the distinct object "a/b".
-            for name in page.contents().iter().filter_map(|o| o.key()) {
+            for object in page.contents() {
+                let Some(name) = object.key() else { continue };
                 if name.starts_with(&prefix) && key(name).as_deref().is_ok_and(|normalized| normalized == name) {
-                    keys.push(name.to_owned());
+                    keys.push((name.to_owned(), object.e_tag.clone()));
                 }
             }
             if !page.is_truncated().unwrap_or(false) {
@@ -495,7 +529,7 @@ mod tests {
         let storage = storage().await;
         let err = timeout(Duration::from_secs(3), storage.list("cycle")).await.unwrap().unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-        assert!(storage.copy("a", "../b").await.is_err());
+        assert!(storage.relocate_keys(&[("a".into(), "../b".into())], true, &Default::default()).await.is_err());
         assert!(storage.delete("../b").await.is_err());
         assert_eq!(storage.writes(), 0);
     }
@@ -508,7 +542,10 @@ mod tests {
         assert_eq!(storage.list("/a/").await.unwrap(), ["a/a.tmj", "a/b.tmj"]);
         assert_eq!(storage.uploads.available_permits(), 2);
         storage.put("/a/b.tmj", b"{}".to_vec()).await.unwrap();
-        storage.copy("/a/with space.tmj", "/a/c.tmj").await.unwrap();
+        storage
+            .relocate_keys(&[("/a/with space.tmj".into(), "/a/c.tmj".into())], true, &Default::default())
+            .await
+            .unwrap();
         storage.delete("/a/c.tmj").await.unwrap();
     }
 

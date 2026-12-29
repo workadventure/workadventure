@@ -463,13 +463,13 @@ async fn unpack_objects(
     template: Template,
     changed: &mut HashSet<String>,
 ) -> Result<(), Refusal> {
-    let io = |error: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    let io = super::mutate::io_failure;
     let prefix = object_prefix(directory);
-    let existing = objects.list(&prefix).await.map_err(io)?;
+    let existing = objects.list_versions(&prefix).await.map_err(io)?;
     let (plan, existing) = {
         let prefix = prefix.clone();
         tokio::task::spawn_blocking(move || {
-            let plan = plan_upload(&prefix, existing.iter().cloned(), files, &template)?;
+            let plan = plan_upload(&prefix, existing.iter().map(|(key, _)| key.clone()), files, &template)?;
             Ok::<_, Refusal>((plan, existing.into_iter().collect()))
         })
         .await

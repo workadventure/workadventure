@@ -51,6 +51,32 @@ async fn shared_bucket_rejects_stale_maps_and_preserves_concurrent_entity_upload
     assert_ne!(a.generation(key), generation);
     assert_eq!(a.read_versioned(key).await.2.unwrap(), "winner");
 
+    let peer = b.objects.as_ref().unwrap();
+    super::publish::check_shared_rollback(objects, peer).await;
+    let existing = objects.list_versions("maps/").await.unwrap().into_iter().collect();
+    peer.put("maps/other.bin", "peer").await.unwrap();
+    let paths = [(key.to_owned(), "maps/other.bin".into())];
+    let conflict = std::io::ErrorKind::ResourceBusy;
+    assert_eq!(objects.relocate_keys(&paths, false, &existing).await.unwrap_err().kind(), conflict);
+    let mut changed = Default::default();
+    let writes = vec![("Hall + café.wam".into(), b"zip".to_vec()), ("other.bin".into(), b"overwrite".to_vec())];
+    let result = objects.publish("maps/", existing, writes, vec![], &mut changed).await;
+    assert_eq!(result.unwrap_err().kind(), conflict);
+    assert!(changed.is_empty());
+    assert_eq!(objects.get(key).await.unwrap(), b"winner");
+    assert_eq!(objects.get("maps/other.bin").await.unwrap(), b"peer");
+
+    let versions = objects.list_versions("maps/").await.unwrap().into_iter().collect();
+    let paths = [(key.to_owned(), "maps/moved.wam".into())];
+    peer.put(key, "updated").await.unwrap();
+    assert_eq!(objects.relocate_keys(&paths, false, &versions).await.unwrap_err().kind(), conflict);
+    assert_eq!(objects.get(key).await.unwrap(), b"updated");
+    assert!(!objects.exists("maps/moved.wam").await);
+    let versions = objects.list_versions("maps/").await.unwrap().into_iter().collect();
+    objects.relocate_keys(&paths, false, &versions).await.unwrap();
+    assert!(!objects.exists(key).await);
+    assert_eq!(objects.get("maps/moved.wam").await.unwrap(), b"updated");
+
     let attachment = "private/files/report-p.pdf";
     a.create_attachment(attachment, "initial").await.unwrap();
     let observed = objects.head(attachment).await.unwrap().e_tag.unwrap();

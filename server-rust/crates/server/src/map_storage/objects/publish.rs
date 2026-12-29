@@ -1,5 +1,5 @@
 //! Compensate failed ZIP uploads without buffering the previous maps in memory.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 
 use super::Objects;
@@ -7,7 +7,17 @@ use super::Objects;
 pub(super) const BACKUP_PREFIX: &str = ".wa-upload-backup-";
 const MAX_KEY_BYTES: usize = 1024;
 
+struct Transfer {
+    source: String,
+    target: String,
+    original: Option<String>,
+    copied: Option<String>,
+}
+
 struct Change {
+    original: Option<String>,
+    written: Option<String>,
+    saved: Option<String>,
     key: String,
     backup: Option<String>,
     bytes: Option<Vec<u8>>,
@@ -29,33 +39,71 @@ fn rejected_by_bucket(error: &io::Error) -> bool {
 }
 
 impl Objects {
-    /// The destination was empty when the write lock was acquired. Finish every copy
-    /// before removing sources so each deletion has a recovery copy.
-    pub(in crate::map_storage) async fn relocate_keys(&self, paths: &[(String, String)], copy: bool) -> io::Result<()> {
-        for (index, (source, target)) in paths.iter().enumerate() {
-            if let Err(error) = self.copy(source, target).await {
-                self.remove_copies(&paths[..=index]).await;
-                return Err(error);
+    pub(in crate::map_storage) async fn relocate_keys(
+        &self,
+        paths: &[(String, String)],
+        copy: bool,
+        versions: &HashMap<String, Option<String>>,
+    ) -> io::Result<()> {
+        // Validate the entire plan before dispatching any copies.
+        let mut transfers = paths
+            .iter()
+            .map(|(source, target)| {
+                Ok(Transfer {
+                    source: super::key(source)?,
+                    target: super::key(target)?,
+                    original: self.verified_tag(versions.get(source).cloned().flatten())?,
+                    copied: None,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        for (index, item) in transfers.iter_mut().enumerate() {
+            match self.copy_keys(&item.source, &item.target, item.original.clone(), None).await {
+                Ok(tag) => item.copied = tag,
+                Err(error) => {
+                    // Without a receipt we cannot prove ownership of the last target.
+                    let count = index + usize::from(!self.coordinated);
+                    self.remove_copies(&transfers[..count]).await;
+                    return Err(error);
+                }
             }
         }
         if copy {
             return Ok(());
         }
+        self.finish_move(&transfers).await
+    }
 
-        for (index, (source, _)) in paths.iter().enumerate() {
-            if let Err(error) = self.delete(source).await {
-                // A failed response may arrive after the bucket applied the deletion.
+    async fn finish_move(&self, transfers: &[Transfer]) -> io::Result<()> {
+        if self.coordinated {
+            // The public destination can itself be replaced while the source is being deleted.
+            // Reuse ZIP recovery to keep private copies until every destination is verified.
+            let existing = transfers.iter().map(|t| (t.source.clone(), t.original.clone())).collect();
+            let deletes = transfers.iter().map(|t| t.source.clone()).collect();
+            let mut changed = HashSet::new();
+            let result = self.publish_checked("", existing, vec![], deletes, &mut changed, transfers).await;
+            if result.is_err() && changed.is_empty() {
+                self.remove_copies(transfers).await;
+            }
+            return result;
+        }
+        for (index, item) in transfers.iter().enumerate() {
+            if let Err(error) = self.delete_version(&item.source, item.original.clone()).await {
+                let conflict = error.kind() == io::ErrorKind::ResourceBusy;
+                let count = index + usize::from(!conflict);
                 let mut restored = true;
-                for (original, saved) in paths[..=index].iter().rev() {
-                    if let Err(failure) = self.copy(saved, original).await {
+                for transfer in transfers[..count].iter().rev() {
+                    if let Err(failure) =
+                        self.copy_keys(&transfer.target, &transfer.source, transfer.copied.clone(), None).await
+                    {
                         restored = false;
-                        tracing::error!(%failure, %original, %saved, "S3 move needs recovery");
+                        tracing::error!(%failure, original=%transfer.source, saved=%transfer.target, "S3 move needs recovery");
                     }
                 }
-                if restored && rejected_by_bucket(&error) {
-                    self.remove_copies(paths).await;
+                if restored && (conflict || rejected_by_bucket(&error)) {
+                    self.remove_copies(transfers).await;
                 } else {
-                    tracing::warn!(%source, "keeping S3 move destination after uncertain deletion");
+                    tracing::warn!(source=%item.source, "keeping S3 move destination after uncertain deletion");
                 }
                 return Err(error);
             }
@@ -63,10 +111,10 @@ impl Objects {
         Ok(())
     }
 
-    async fn remove_copies(&self, paths: &[(String, String)]) {
-        for (_, target) in paths.iter().rev() {
-            if let Err(error) = self.delete(target).await {
-                tracing::warn!(%error, %target, "failed to remove partial S3 copy");
+    async fn remove_copies(&self, transfers: &[Transfer]) {
+        for item in transfers.iter().rev() {
+            if let Err(error) = self.delete_version(&item.target, item.copied.clone()).await {
+                tracing::warn!(%error, target=%item.target, "failed to remove partial S3 copy");
             }
         }
     }
@@ -74,10 +122,22 @@ impl Objects {
     pub(in crate::map_storage) async fn publish(
         &self,
         prefix: &str,
-        existing: HashSet<String>,
+        existing: HashMap<String, Option<String>>,
         writes: Vec<(String, Vec<u8>)>,
         deletes: Vec<String>,
         changed: &mut HashSet<String>,
+    ) -> io::Result<()> {
+        self.publish_checked(prefix, existing, writes, deletes, changed, &[]).await
+    }
+
+    async fn publish_checked(
+        &self,
+        prefix: &str,
+        existing: HashMap<String, Option<String>>,
+        writes: Vec<(String, Vec<u8>)>,
+        deletes: Vec<String>,
+        changed: &mut HashSet<String>,
+        transfers: &[Transfer],
     ) -> io::Result<()> {
         let folder = format!("{BACKUP_PREFIX}{}/", uuid::Uuid::new_v4());
         let mut recovery = format!("{prefix}{folder}");
@@ -85,8 +145,10 @@ impl Objects {
         let deletes = deletes.into_iter().map(|key| (key, None));
         let mut changes = Vec::new();
         for (key, bytes) in writes.chain(deletes) {
-            let backup = existing.contains(&key).then(|| format!("{recovery}{}", &key[prefix.len()..]));
-            changes.push(Change { key, backup, bytes });
+            super::key(&key)?;
+            let original = existing.get(&key).map(|tag| self.verified_tag(tag.clone())).transpose()?.flatten();
+            let backup = existing.contains_key(&key).then(|| format!("{recovery}{}", &key[prefix.len()..]));
+            changes.push(Change { key, backup, bytes, original, written: None, saved: None });
         }
 
         // A full-length object name leaves no room for a backup prefix. Number the whole
@@ -114,31 +176,57 @@ impl Objects {
         };
 
         // A failed copy may have reached the bucket. Clean up that key too.
-        for (index, change) in changes.iter().enumerate() {
-            if let Some(backup) = &change.backup
-                && let Err(error) = self.copy_keys(&change.key, backup).await
-            {
-                self.discard_backups(&changes[..=index], manifest.as_deref()).await;
-                return Err(error);
+        for (index, change) in changes.iter_mut().enumerate() {
+            let Some(backup) = &change.backup else { continue };
+            match self.copy_keys(&change.key, backup, change.original.clone(), None).await {
+                Ok(tag) => change.saved = tag,
+                Err(error) => {
+                    self.discard_backups(&changes[..=index], manifest.as_deref()).await;
+                    return Err(error);
+                }
             }
         }
 
         for (index, change) in changes.iter_mut().enumerate() {
-            let name = &change.key[prefix.len()..];
-            changed.insert(name.to_owned());
+            changed.insert(change.key[prefix.len()..].to_owned());
             let result = match change.bytes.take() {
-                Some(bytes) => self.put(&change.key, bytes).await,
-                None => self.delete(&change.key).await,
+                Some(bytes) => {
+                    let create = (self.coordinated && change.backup.is_none()).then_some("*");
+                    self.write_object(&change.key, bytes.into(), change.original.clone(), create)
+                        .await
+                        .and_then(|tag| self.verified_tag(tag))
+                }
+                None => self.delete_version(&change.key, change.original.clone()).await.map(|_| None),
             };
-            if let Err(error) = result {
-                // Include the last dispatch because a lost reply does not imply a failed write.
-                if self.restore(&changes[..=index]).await && rejected_by_bucket(&error) {
+            match result {
+                Ok(tag) => change.written = tag,
+                Err(error) => {
+                    // A shared writer can only compensate operations with confirmed receipts.
+                    let count = index + usize::from(!self.coordinated);
+                    let rejected = if self.coordinated {
+                        error.kind() == io::ErrorKind::ResourceBusy
+                    } else {
+                        rejected_by_bucket(&error)
+                    };
+                    if self.restore(&changes[..count]).await && rejected {
+                        changed.clear();
+                        self.discard_backups(&changes, manifest.as_deref()).await;
+                    } else {
+                        tracing::error!(%recovery, "S3 map upload needs recovery");
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        for transfer in transfers {
+            if !self.head(&transfer.target).await.is_ok_and(|object| object.e_tag == transfer.copied) {
+                if self.restore(&changes).await {
                     changed.clear();
                     self.discard_backups(&changes, manifest.as_deref()).await;
                 } else {
-                    tracing::error!(%recovery, "S3 map upload needs recovery");
+                    tracing::error!(%recovery, "S3 move needs recovery");
                 }
-                return Err(error);
+                return Err(io::ErrorKind::ResourceBusy.into());
             }
         }
         self.discard_backups(&changes, manifest.as_deref()).await;
@@ -149,8 +237,10 @@ impl Objects {
         let mut restored = true;
         for change in dispatched.iter().rev() {
             let result = match &change.backup {
-                Some(backup) => self.copy_keys(backup, &change.key).await,
-                None => self.delete(&change.key).await,
+                Some(backup) => {
+                    self.copy_keys(backup, &change.key, change.saved.clone(), change.written.clone()).await.map(drop)
+                }
+                None => self.delete_version(&change.key, change.written.clone()).await,
             };
             if let Err(error) = result {
                 restored = false;
@@ -167,4 +257,29 @@ impl Objects {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(super) async fn check_shared_rollback(store: &Objects, peer: &Objects) {
+    let source = "race/source.bin";
+    let target = "race/target.bin";
+    store.put(source, "base").await.unwrap();
+    let original = store.head(source).await.unwrap().e_tag;
+    let copied = store.copy_keys(source, target, original.clone(), None).await.unwrap();
+
+    peer.put(target, "new target").await.unwrap();
+    let transfer = Transfer { source: source.into(), target: target.into(), original, copied };
+    assert_eq!(store.finish_move(&[transfer]).await.unwrap_err().kind(), io::ErrorKind::ResourceBusy);
+    assert_eq!(store.get(source).await.unwrap(), b"base");
+    assert_eq!(store.get(target).await.unwrap(), b"new target");
+
+    let backup = "race/backup.bin";
+    let original = store.head(source).await.unwrap().e_tag;
+    let saved = store.copy_keys(source, backup, original.clone(), None).await.unwrap();
+    let written = store.write_object(source, "zip".into(), original.clone(), None).await.unwrap();
+    peer.put(source, "peer edit").await.unwrap();
+    let change = Change { key: source.into(), backup: Some(backup.into()), bytes: None, original, written, saved };
+    assert!(!store.restore(&[change]).await);
+    assert_eq!(store.get(source).await.unwrap(), b"peer edit");
+    assert_eq!(store.get(backup).await.unwrap(), b"base");
 }
