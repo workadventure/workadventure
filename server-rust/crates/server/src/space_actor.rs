@@ -1266,7 +1266,7 @@ pub(crate) fn recording_event(
         .iter()
         .map(|file| {
             serde_json::json!({
-                "filename": file["filename"],
+                "filename": file["filename"].as_str().unwrap_or_default(),
                 "sizeBytes": ns(&file["size"]),
                 "durationSeconds": (ns(&file["duration"]) as f64 / 1e9).round() as i64,
             })

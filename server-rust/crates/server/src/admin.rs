@@ -450,7 +450,7 @@ mod tests {
 
     async fn check_detached_recording(start_before_detach: bool, final_status: StatusCode) {
         const SECRET: &str = "test-livekit-secret-32-bytes-long";
-        const BODY: &[u8] = br#"{"event":"egress_ended","egressInfo":{"egressId":"EG_1","roomName":"space-1","status":"EGRESS_COMPLETE","startedAt":"1760000000000000000","endedAt":"1760000005000000000","fileResults":[{"filename":"recording.mp4","size":"100","duration":"5000000000"}]}}"#;
+        const BODY: &[u8] = br#"{"event":"egress_ended","egressInfo":{"egressId":"EG_1","roomName":"space-1","status":"EGRESS_COMPLETE","startedAt":"1760000000000000000","endedAt":"1760000005000000000","fileResults":[{"filename":"recording.mp4","size":"100","duration":"5000000000"},{}]}}"#;
 
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(1);
         let (stops, mut stopped_ids) = tokio::sync::mpsc::unbounded_channel();
@@ -577,7 +577,10 @@ mod tests {
         assert_eq!(event["phase"], "ended");
         assert_eq!(
             event["files"],
-            serde_json::json!([{"filename":"recording.mp4","sizeBytes":100,"durationSeconds":5}])
+            serde_json::json!([
+                {"filename":"recording.mp4","sizeBytes":100,"durationSeconds":5},
+                {"filename":"","sizeBytes":0,"durationSeconds":0}
+            ])
         );
         assert_eq!(event["recordingSessionId"], "session-1");
         assert_eq!(event["playUri"], "http://play.test/@/world/room");
