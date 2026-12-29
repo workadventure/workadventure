@@ -2,6 +2,7 @@
     import { writable } from "svelte/store";
     import { onMount } from "svelte";
     import { SvelteMap } from "svelte/reactivity";
+    import { localWamKey } from "../../../common/localWamKey";
     import defaultMapImg from "../images/default-map.png";
     import { roomListVisibilityStore } from "../../Stores/ModalStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
@@ -25,7 +26,8 @@
     }
 
     let search = $state("");
-    const currentRoomUrl = gameManager.getCurrentGameScene().room.href;
+    const currentRoom = new URL(gameManager.getCurrentGameScene().room.href);
+    let selectedRoomUrl = $state<string>();
     const roomList = new SvelteMap<string, RoomData>();
     const roomListFiltered = writable<Map<string, RoomData>>(new Map<string, RoomData>());
     const isFetching = writable<boolean>(false);
@@ -42,6 +44,7 @@
                     const map: RoomData = { ...room } as RoomData;
                     roomList.set(room.roomUrl, map);
                 }
+                selectedRoomUrl = findCurrentRoom();
             }
         } catch (e) {
             console.error(e);
@@ -82,8 +85,19 @@
         close();
     }
 
-    function isCurrentRoom(roomUrl: string): boolean {
-        return currentRoomUrl === new URL(roomUrl, window.location.href).toString();
+    function findCurrentRoom(): string | undefined {
+        const key = localWamKey(currentRoom, currentRoom.origin);
+        let alias: string | undefined;
+        for (const roomUrl of roomList.keys()) {
+            const url = new URL(roomUrl, window.location.href);
+            if (currentRoom.href === url.href) {
+                return roomUrl;
+            }
+            if (key && !alias && localWamKey(url, currentRoom.origin) === key) {
+                alias = roomUrl;
+            }
+        }
+        return alias;
     }
 
     function clickRoom(roomUrl: string, roomName: string) {
@@ -145,7 +159,7 @@
                             class="grid gap-4 grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] max-h-[60vh] overflow-y-auto p-1"
                         >
                             {#each Array.from($roomListFiltered) as [roomUrl, roomData] (roomUrl)}
-                                {@const isCurrent = isCurrentRoom(roomData.roomUrl)}
+                                {@const isCurrent = selectedRoomUrl === roomUrl}
                                 <button
                                     type="button"
                                     id={roomUrl}
