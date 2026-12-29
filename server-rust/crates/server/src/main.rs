@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 
 use wa_server::config::{Config, Env};
 use wa_server::metrics::METRICS;
+use wa_server::progress::{TrackedListener, WriteProgress};
 use wa_server::{AppState, http, router};
 
 /// Worker threads follow the CPU quota of the container: `available_parallelism` reads the cgroup limit on
@@ -99,7 +100,7 @@ fn listen(
         let stop = async move {
             let _ = shutdown.wait_for(|stopping| *stopping).await;
         };
-        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        axum::serve(TrackedListener(listener), app.into_make_service_with_connect_info::<WriteProgress>())
             .with_graceful_shutdown(stop)
             .await
             .expect("serve listener");

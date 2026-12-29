@@ -5,8 +5,9 @@
 
 use std::time::Duration;
 
+use axum::Extension;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{RawQuery, State};
+use axum::extract::{ConnectInfo, RawQuery, State};
 use axum::http::{HeaderMap, header};
 use axum::response::Response;
 use wa_proto::messages as pb;
@@ -16,6 +17,7 @@ use crate::front::{ScalarQuery, query_pairs};
 use crate::jwt;
 use crate::local_admin;
 use crate::logic;
+use crate::progress::WriteProgress;
 use crate::session::{self, Session, SessionInfo};
 
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
@@ -378,6 +380,7 @@ pub async fn ws_room(
     State(state): State<AppState>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
+    connection: Option<Extension<ConnectInfo<WriteProgress>>>,
 ) -> Response {
     if *state.shutdown.borrow() {
         return unavailable();
@@ -402,12 +405,14 @@ pub async fn ws_room(
     if *state.shutdown.borrow() {
         return unavailable();
     }
+    let progress = connection.map(|Extension(ConnectInfo(progress))| progress).unwrap_or_default();
     match upgrade {
         Upgrade::Fresh(info) => ws.on_upgrade(move |socket| async move {
             let _slot = slot;
             let parts = Session::start(
                 *info,
                 socket,
+                progress,
                 state.config.socket_idle_timer,
                 crate::resume::ResumeLimits {
                     retention: state.config.client_disconnection_retention,
@@ -423,7 +428,7 @@ pub async fn ws_room(
             if *state.shutdown.borrow() {
                 return session::refuse(socket, 1001, "Server shutting down").await;
             }
-            if !session.resume(socket, last).await {
+            if !session.resume(socket, progress, last).await {
                 tracing::info!(user = %session.info.user_uuid, "transport resume refused");
             }
         }),
