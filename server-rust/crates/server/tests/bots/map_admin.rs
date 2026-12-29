@@ -356,7 +356,10 @@ async fn an_editor_rename_notifies_the_admin_after_the_new_listing_is_readable()
 
     let mut fixture = Fixture::start().await;
     std::fs::create_dir_all(fixture.dir.join("maps")).unwrap();
-    std::fs::write(fixture.dir.join("maps/main.wam"), WAM).unwrap();
+    let path = fixture.dir.join("maps/main.wam");
+    let mut map: Value = serde_json::from_str(WAM).unwrap();
+    map["vendor"] = json!([{"id":"acl-1"}]);
+    std::fs::write(&path, map.to_string()).unwrap();
     std::fs::write(fixture.dir.join("maps/old.tmj"), TILED_MAP).unwrap();
     let (mut editor, mut inbox) = bot(&fixture.play, "http://play.test/~/maps/main.wam", "Alice", 100, 100).await;
     let rename = ModifiyWamMetadataMessage { name: "Library".into(), ..Default::default() };
@@ -365,6 +368,10 @@ async fn an_editor_rename_notifies_the_admin_after_the_new_listing_is_readable()
     assert_eq!(fixture.event().await, json!({"domain":"tenant.test:8443","action":"update","mapPath":"maps/main.wam"}));
     let listing: Value = reqwest::get(format!("{}/maps", fixture.maps)).await.unwrap().json().await.unwrap();
     assert_eq!(listing["maps"]["maps/main.wam"]["metadata"]["name"], "Library");
+    assert_eq!(listing["maps"]["maps/main.wam"]["vendor"], map["vendor"]);
+    let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["metadata"]["name"], "Library");
+    assert_eq!(saved["vendor"], map["vendor"]);
 }
 
 #[tokio::test]

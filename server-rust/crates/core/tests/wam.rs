@@ -430,3 +430,30 @@ fn search_notifications_follow_description_counts_only() {
     assert!(map.apply("hide", update(vec![silent]), ADMIN).unwrap().search_counts_changed);
     assert_eq!(map.search_counts(), (0, 0));
 }
+
+#[test]
+fn metadata_changes_preserve_opaque_vendor_values_and_reject_incompatible_tags() {
+    let rename = |tags| Edit::Metadata { fields: obj(json!({"name":"Library","description":null})), tags };
+    for vendor in [json!([{"id":"acl-1"}]), json!("legacy"), json!(false), json!(0), json!("")] {
+        let mut map = wam(json!({
+            "version":"2.1.0","mapUrl":"./a.tmj","entityCollections":[],"areas":[],"entities":{},
+            "metadata":{"description":"Old","areasSearchable":3},"vendor":vendor
+        }));
+        map.apply("rename", rename(vec![]), ADMIN).unwrap();
+        let saved = doc(&map);
+        assert_eq!(saved["metadata"], json!({"name":"Library","areasSearchable":3}));
+        assert_eq!(saved["vendor"], vendor);
+        assert!(map.apply("tag", rename(vec!["team".into()]), ADMIN).is_err());
+        assert_eq!(doc(&map), saved);
+    }
+    for vendor in [json!(null), json!({"custom":true,"tags":["old"]})] {
+        let mut map = wam(json!({
+            "version":"2.1.0","mapUrl":"./a.tmj","entityCollections":[],"areas":[],"entities":{},"vendor":vendor
+        }));
+        map.apply("tag", rename(vec!["team".into()]), ADMIN).unwrap();
+        assert_eq!(doc(&map)["vendor"]["tags"], json!(["team"]));
+        map.apply("clear", rename(vec![]), ADMIN).unwrap();
+        assert_eq!(doc(&map)["vendor"]["tags"], json!([]));
+        assert_eq!(doc(&map)["vendor"]["custom"], vendor["custom"]);
+    }
+}

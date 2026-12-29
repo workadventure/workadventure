@@ -602,7 +602,7 @@ impl Wam {
                 });
             }
             Edit::Settings { key, value } => self.apply_settings(key, value)?,
-            Edit::Metadata { fields, tags } => self.apply_metadata(fields, tags),
+            Edit::Metadata { fields, tags } => self.apply_metadata(fields, tags)?,
         }
         self.doc.insert("lastCommandId".into(), command_id.into());
         self.check()?;
@@ -691,24 +691,26 @@ impl Wam {
         Ok(())
     }
 
-    fn apply_metadata(&mut self, fields: Map<String, Value>, tags: Vec<String>) {
-        for (key, value) in [("metadata", None), ("vendor", Some(tags))] {
-            let block = self.ensure_object_mut(key);
-            match value {
-                Some(tags) => {
-                    block.insert("tags".into(), tags.into());
-                }
-                None => {
-                    for (k, v) in &fields {
-                        if v.is_null() {
-                            block.remove(k)
-                        } else {
-                            block.insert(k.clone(), v.clone())
-                        };
-                    }
-                }
+    fn apply_metadata(&mut self, fields: Map<String, Value>, tags: Vec<String>) -> Result<(), String> {
+        // The WAM schema permits any JSON in vendor. Only objects can carry named tags.
+        let vendor = self.doc.entry("vendor").or_insert(Value::Null);
+        match vendor {
+            Value::Null => *vendor = json!({"tags": tags}),
+            Value::Object(object) => {
+                object.insert("tags".into(), tags.into());
+            }
+            _ if tags.is_empty() => {}
+            _ => return Err("Cannot set tags on non-object vendor data".into()),
+        }
+        let metadata = self.ensure_object_mut("metadata");
+        for (key, value) in fields {
+            if value.is_null() {
+                metadata.remove(&key);
+            } else {
+                metadata.insert(key, value);
             }
         }
+        Ok(())
     }
 
     /// EntityPermissions at an entity's top-left corner: the editor edits the map, or the point lies in an area
