@@ -1567,7 +1567,10 @@ The compressed buffer allows 64 KiB above this limit for encoding overhead. Over
 requests return 413 before storage changes. Unsupported encodings return 415.
 A single leading UTF-8 byte order mark counts toward the decoded JSON limit and
 is removed before parsing. Marks inside strings survive. Binary and multipart
-uploads keep their own size limit and bytes.
+uploads use `MAX_UNCOMPRESSED_SIZE`. For `application/octet-stream` PUTs, the
+server decodes gzip, deflate or Brotli before checking the limit and storing the
+bytes, including any leading byte order mark. Malformed compressed input returns
+400. Decoding and size errors leave the previous object in place.
 
 With webhooks enabled, the first nonempty `GET /maps` listing of a storage directory
 triggers one A27 update unless a write has already announced that directory. Concurrent
@@ -1903,7 +1906,15 @@ A WAM template takes precedence over `ENTITY_COLLECTION_URLS`. Without a templat
 each nonempty comma-separated entry is checked at startup. Errors identify the entry
 by zero-based index. Generated WAMs preserve the order of the collections.
 
-The Rust server sends pusher errors to `SENTRY_DSN_PUSHER`. Map-storage HTTP 5xx responses
+The Rust server sends pusher errors to `SENTRY_DSN_PUSHER`. Backend errors use
+`SENTRY_DSN` with the service tag `back`. The caller determines the destination for
+failed map lookups. Room access failures go to the pusher. Both paths report invalid
+responses and request failures, while valid business denials pass through without
+an alert. Logs identify the endpoint and failure class without response bodies or
+query strings. Backend alerts include failed LiveKit settings lookups and final
+recording notification failures. A successful retry generates no alert.
+
+Map-storage HTTP 5xx responses
 (excluding health probes) and failed map update webhooks use `SENTRY_DSN`. A webhook
 failure does not roll back the WAM write. Both destinations honor `SENTRY_ENVIRONMENT`
 and `SENTRY_RELEASE`. The integration tests check the JSON envelope header, event ID,
@@ -1943,6 +1954,10 @@ Rust rejects `MAX_SIMULTANEOUS_FS_READS=0` at startup because no file read could
 Public `PUSHER_URL`, `FRONT_URL`, `ADMIN_URL`, `ICON_URL` and `CONTACT_URL` settings
 accept absolute URLs and paths starting with `/`. A bare path such as `pusher/` would
 resolve against the current room URL and fails validation at startup.
+
+An issuer URL with a `/.well-known/` path already identifies the discovery
+document. Other issuer URLs get `/.well-known/openid-configuration` appended to
+their path. In both cases the query stays intact, including tenant policies.
 
 Setting either `OPENID_CLIENT_ID` or `OPID_CLIENT_ID` requires a nonempty `PUSHER_URL`.
 Both login and logout callbacks use that public base, including its port and prefix.

@@ -904,3 +904,24 @@ retries the same recording event and rejects the grant on both attempts.
 Two domains sharing a room path received distinct branding and logout
 destinations. These checks exercise the Rust router against a simulated
 Admin. They do not establish compatibility with a deployed Laravel instance.
+
+### 2026-12-28 — Discovery, binary uploads and backend error reporting
+
+The pinned openid-client 5.7.1 source preserves explicit discovery URLs.
+A loopback provider reproduced a 500 when a suffix was appended to a tenant
+policy query. Login now redirects to the advertised authorization endpoint.
+A gzip PUT containing 1,025 decoded bytes used to succeed under a 1,024-byte
+limit. It now returns 413 and preserves the previous asset. An exact-limit
+binary payload retained its leading byte order mark.
+
+The LiveKit fallback test includes a failing Admin and a loopback Sentry sink.
+A rejected recording notification produces one backend report after retries
+stop. A successful retry produces none. Admin map and room access lookups
+distinguish malformed replies and unavailable services from valid denials.
+
+At `3cb673ed1` the final focused run passed 91 tests across the executable,
+Admin logging, observability, Admin API and bot suites. Fresh executables
+passed all 26 opt-in checks with isolated Redis, Synapse and LiveKit, including
+both deferred LiveKit cases. Earlier targeted runs covered the OIDC and upload
+changes. Formatting and locked wa-server Clippy passed with warnings denied.
+All 13 edited Rust source and test files matched their remote SHA-256 checksums.
