@@ -1351,6 +1351,9 @@ It preserves the external port, strips trailing prefix slashes and honors
 world for authenticated writes and does not change the advertised upload address.
 The Rust Admin fixture checks that PUT, PATCH, copy, move, delete and ZIP webhooks
 carry that world and its explicit port even when the upload proxy has another host.
+Without that override, Admin validation and write webhooks use the first
+`X-Forwarded-Host` value including its port. A plain `Host` header contributes
+only the hostname. The map listing still uses the hostname for its initial update.
 TypeScript tests check the cache domain and room refresh URL for direct PUT, PATCH
 and ZIP requests. Notification paths encode literal map names and omit upload queries.
 
@@ -2515,7 +2518,7 @@ retry delay and button. Invalid access variants produce `ROOM_ACCESS_VALIDATION`
 | `PATH_PREFIX` de map-storage (`/map-storage` en single-domain) | `validé` | test `map_storage_lives_under_path_prefix…` |
 | Room API gRPC sur 50051 (`ROOM_API_PORT`) ; pas d'uploader (3003 retiré) | `validé` (room-api 5/5) | room-api |
 | `/ping` liveness, `/ready` readiness (503 avant le gabarit), `PROMETHEUS_PORT` | `validé` | — |
-| `workadventure-server healthcheck` | `validé` | The production image passed the command in Docker and Compose. A debug build failed on port zero as expected. |
+| `workadventure-server healthcheck` | `validé` | The CLI integration test checks both port settings. Only HTTP 200 with the exact body `pong` passes. A different service returning `OK`, a redirect to a working endpoint and HTTP 503 with `pong` all fail. |
 | gabarit et fichiers du front depuis `ASSETS_INTERNAL_URL` | `validé` (stacks du socle) | — |
 | `apiVersionHash` exposé pour le contrôle du pipeline SaaS | `validé` | `GET /api-version` (texte ; 503 until a hash is pinned or learned from the frontend), test `…the_protocol_hash_is_exposed` |
 | Build contexts `protos`, `pusherdata` and `mapui` | `validé` | Build `ui-export` first as shown in `server-rust/Dockerfile`. CI and rehearsals pass its output to the production target. |
