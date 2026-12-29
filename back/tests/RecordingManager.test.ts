@@ -334,6 +334,39 @@ describe("RecordingManager", () => {
         expect(publishState).toHaveBeenCalledTimes(1);
     });
 
+    it.each(["success", "failure"])("shares a pending stop with the owner's next start on %s", async (outcome) => {
+        const { state, mocks } = createRecordableState();
+        const rpc = new Deferred<void>();
+        mocks.handleStopRecording.mockReturnValueOnce(rpc.promise);
+        const { space, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
+        const manager = new RecordingManager(space, orchestrator, userRegistry, lifecycleManager);
+        const owner = createUser("user-1");
+        await manager.startRecording(owner);
+        const sessionId = getRecordingSessionId(mocks.handleStartRecording);
+        manager.confirmRecordingStartedByWebhook(sessionId, "egress-1", "test-space");
+
+        const stop = manager.stopRecording(owner);
+        const nextStart = manager.startRecording(owner);
+        const replies = Promise.allSettled([stop, nextStart]);
+        await expect(manager.startRecording(createUser("user-2"))).rejects.toThrow("Recording is already stopping");
+        expect(await Promise.race([nextStart, setImmediate("pending")])).toBe("pending");
+        if (outcome === "success") {
+            rpc.resolve();
+            expect(await replies).toEqual([
+                { status: "fulfilled", value: owner },
+                { status: "fulfilled", value: undefined },
+            ]);
+            await expect(manager.startRecording(owner)).rejects.toThrow("Recording is already stopping");
+        } else {
+            const failure = new Error("stop failed");
+            rpc.reject(failure);
+            const rejected = { status: "rejected", reason: failure };
+            expect(await replies).toEqual([rejected, rejected]);
+        }
+        expect(mocks.handleStartRecording).toHaveBeenCalledTimes(1);
+        expect(mocks.handleStopRecording).toHaveBeenCalledTimes(1);
+    });
+
     it("rejects start and stop requests from another user while a recording is owned", async () => {
         const { state, mocks } = createRecordableState();
         const { space, orchestrator, userRegistry, lifecycleManager } = createDependencies(state);
