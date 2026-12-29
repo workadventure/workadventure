@@ -132,7 +132,7 @@ impl Space {
     pub(super) fn switch_to(&mut self, next: Comm, sink: &mut impl SpaceSink) {
         self.finish_switch(next, sink);
         let old = self.comm;
-        for m in &self.members {
+        for m in self.meeting_members() {
             emit(sink, &[m.space_user_id.as_str()], SpaceEvent::Switch(m, next));
         }
         self.comm = next;
@@ -156,10 +156,10 @@ impl Space {
         self.finalize = Some((old, self.clock.now_ms() + FINALIZE_SWITCH_MS));
     }
 
-    /// finalizeSwitchMessage to everyone: the previous strategy is gone.
+    /// finalizeSwitchMessage to current media participants: the previous strategy is gone.
     fn finish_switch(&mut self, next: Comm, sink: &mut impl SpaceSink) {
         let Some((old, _)) = self.finalize.take() else { return };
-        for m in &self.members {
+        for m in self.meeting_members() {
             emit(sink, &[m.space_user_id.as_str()], SpaceEvent::FinalizeSwitch(m, old));
         }
         match old {

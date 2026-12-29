@@ -165,19 +165,26 @@ impl Space {
         Ok(())
     }
 
-    /// What a joiner gets once its join was answered: the state, then the communication strategy.
+    /// Speakers and subscribed listeners need the strategy before their first media signal.
+    fn announce_strategy(&self, user: &SpaceUser, sink: &mut impl SpaceSink) {
+        if self.comm != Comm::None {
+            emit(sink, &[&user.space_user_id], SpaceEvent::Switch(user, self.comm));
+        }
+    }
+
+    /// Inactive broadcast viewers receive state now and the strategy when they subscribe.
     pub fn after_join(&mut self, id: &str, sink: &mut impl SpaceSink) {
         if !self.is_member(id) {
             return;
         }
         emit(sink, &[id], SpaceEvent::StateReplace(&self.state));
-        // The policy first: on a switch, everyone is told, the joiner included.
+        // A policy switch already announces the new strategy to all media participants.
         if self.evaluate(sink) {
             return;
         }
         let Some(user) = self.member(id) else { return };
-        if self.comm != Comm::None && !self.watchers.contains(id) {
-            emit(sink, &[id], SpaceEvent::Switch(user, self.comm));
+        if self.active(user) && !self.watchers.contains(id) {
+            self.announce_strategy(user, sink);
         }
         self.livekit_reconcile(sink);
     }
@@ -193,6 +200,9 @@ impl Space {
         let me = self.member(id).expect("checked above");
         let users: Vec<&SpaceUser> = self.members.iter().filter(|u| self.sees(me, u)).collect();
         emit(sink, &[id], SpaceEvent::InitUsers(users, &self.metadata));
+        if !self.active(me) {
+            self.announce_strategy(me, sink);
+        }
         self.reconcile(id, sink);
         self.livekit_reconcile(sink);
         self.evaluate(sink);
@@ -262,6 +272,9 @@ impl Space {
             self.forget_annotations(id, sink);
         }
         let changes = self.notify_updated(&before, &applied, sink);
+        if active_changed && !self.active(&before) && !self.watchers.contains(id) {
+            self.announce_strategy(&self.members[index], sink);
+        }
         self.follow_lists(changes, sink);
         if active_changed {
             self.reconcile(id, sink);

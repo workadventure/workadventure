@@ -1170,14 +1170,21 @@ fn a_late_restart_cannot_resubscribe_a_viewer() {
     speaker.megaphone_state = true;
     s.join(f, speaker, &mut r).unwrap();
     s.join(f, user("viewer"), &mut r).unwrap();
-    s.watch("viewer", &mut r);
-    assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
-    s.unwatch("viewer", &mut r);
-    r.take();
-    s.restart_connection("viewer", Some("speaker"), Some("old"), &mut r);
-    assert!(kinds(&mut r, "WebRtcStart").is_empty());
-    s.watch("viewer", &mut r);
-    assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
+    s.after_join("viewer", &mut r);
+    assert!(kinds(&mut r, "switch").is_empty());
+    for _ in 0..2 {
+        s.watch("viewer", &mut r);
+        s.watch("viewer", &mut r);
+        let events = r.take();
+        let signaling: Vec<_> = events.iter().filter(|(_, e)| e.starts_with("switch") || e == "WebRtcStart").collect();
+        assert_eq!(signaling.len(), 3);
+        assert_eq!(signaling[0], &(vec!["viewer".to_string()], "switch WEBRTC".to_string()));
+        assert!(signaling[1..].iter().all(|(_, e)| e == "WebRtcStart"));
+        s.unwatch("viewer", &mut r);
+        r.take();
+        s.restart_connection("viewer", Some("speaker"), Some("old"), &mut r);
+        assert!(kinds(&mut r, "WebRtcStart").is_empty());
+    }
 }
 
 #[test]
@@ -1215,6 +1222,16 @@ fn returning_to_the_stage_on_livekit_does_not_start_peer_connections() {
         s.watch(id, &mut r);
     }
     assert_eq!(s.comm(), Comm::Livekit);
+    s.unwatch("viewer", &mut r);
+    r.take();
+    s.watch("viewer", &mut r);
+    let events = r.take();
+    let signals: Vec<_> = events
+        .iter()
+        .filter(|(_, e)| e.starts_with("switch") || e == "LivekitInvite")
+        .map(|(_, e)| e.as_str())
+        .collect();
+    assert_eq!(signals, ["switch LIVEKIT", "LivekitInvite"]);
     r.take();
     for on_air in [false, true] {
         s.update_from_client("a", &client_patch(&[(ClientField::MegaphoneState, on_air)]), &mut r);

@@ -1681,3 +1681,68 @@ async fn only_the_current_join_can_abort_space_membership() {
         assert_eq!(matches!(answer, Answer::SpaceStateAnswer(_)), id != current, "abort {id}: {answer:?}");
     }
 }
+
+#[tokio::test]
+async fn broadcast_resubscription_announces_the_strategy_before_webrtc() {
+    use pb::client_to_server_message::Message as M;
+    use pb::private_space_event::Event;
+    let endpoint = start().await;
+    let (mut speaker, mut events) = bot(&endpoint, "http://play.test/stage", "Speaker", 100, 100).await;
+    let (mut viewer, mut inbox) = bot(&endpoint, "http://play.test/stage", "Viewer", 300, 100).await;
+    let name = "concert";
+    let join = || {
+        pb::query_message::Query::JoinSpaceQuery(pb::JoinSpaceQuery {
+            space_name: name.into(),
+            filter_type: pb::FilterType::LiveStreamingUsers as i32,
+            properties_to_sync: vec!["cameraState".into(), "megaphoneState".into()],
+        })
+    };
+    let id = speaker.query(join()).await.unwrap();
+    events.expect(WAIT, answer_to(id)).await.unwrap();
+    speaker
+        .send(M::UpdateSpaceUserMessage(pb::UpdateSpaceUserMessage {
+            space_name: name.into(),
+            user: Some(pb::SpaceUser { megaphone_state: true, ..Default::default() }),
+            update_mask: Some(prost_types::FieldMask { paths: vec!["megaphoneState".into()] }),
+        }))
+        .await
+        .unwrap();
+    events
+        .expect(WAIT, |m| matches!(private_event(m), Some((_, Event::SwitchMessage(_)))).then_some(()))
+        .await
+        .unwrap();
+    let id = viewer.query(join()).await.unwrap();
+    inbox.expect(WAIT, answer_to(id)).await.unwrap();
+    for round in 1..=2 {
+        inbox.clear();
+        viewer.watch_space(name).await.unwrap();
+        viewer.watch_space(name).await.unwrap();
+        viewer
+            .send(M::UpdateSpaceMetadataMessage(pb::UpdateSpaceMetadataMessage {
+                space_name: name.into(),
+                metadata: serde_json::json!({"round":round}).to_string(),
+            }))
+            .await
+            .unwrap();
+        inbox
+            .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::UpdateSpaceMetadataMessage(_))).then_some(()))
+            .await
+            .unwrap();
+        let signals: Vec<_> = inbox
+            .seen()
+            .iter()
+            .filter_map(|m| match private_event(m)? {
+                (_, Event::SwitchMessage(strategy)) => Some(strategy.strategy.as_str()),
+                (_, Event::WebRtcStartMessage(_)) => Some("start"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(signals, ["WEBRTC", "start"]);
+        viewer
+            .send(M::RemoveSpaceFilterMessage(pb::RemoveSpaceFilterMessage {
+                space_filter_message: Some(pb::SpaceFilterMessage { space_name: name.into() }),
+            }))
+            .await
+            .unwrap();
+    }
+}
