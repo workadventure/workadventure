@@ -800,6 +800,31 @@ describe("GameRoom", () => {
     });
 
     describe("variable listeners", () => {
+        it("keeps the stored JSON and skips Room API echoes when only object key order changes", async () => {
+            vi.spyOn(mapFetcher, "fetchMap").mockRejectedValue(new LocalUrlError("Local map"));
+            const world = await createWorld();
+            const listener = createMockVariableSocket("state");
+            world.addVariableListener(listener.socket);
+            const initial = '{"level":1.0,"steps":[2,2.5]}';
+            await world.setVariable("state", initial, "RoomApi");
+            await world.setVariable("state", '{"steps":[2,2.5],"level":1}', "RoomApi");
+
+            expect((await world.getVariablesForTags(undefined)).get("state")).toBe(initial);
+            expect(listener.write).toHaveBeenCalledOnce();
+            await world.setVariable("state", '{"steps":[2.5,2],"level":1}', "RoomApi");
+            expect(listener.write).toHaveBeenCalledTimes(2);
+            expect(listener.write).toHaveBeenLastCalledWith({ steps: [2.5, 2], level: 1 });
+        });
+
+        it("keeps distinct integer values beyond the safe JavaScript range", async () => {
+            vi.spyOn(mapFetcher, "fetchMap").mockRejectedValue(new LocalUrlError("Local map"));
+            const world = await createWorld();
+            await world.setVariable("state", '{"score":9007199254740993}', "RoomApi");
+            const next = '{"score":9007199254740992}';
+            await world.setVariable("state", next, "RoomApi");
+            expect((await world.getVariablesForTags(undefined)).get("state")).toBe(next);
+        });
+
         it("should not write to a listener that was removed", async () => {
             // Loading the map is irrelevant here: failing the fetch makes GameRoom fall back to a
             // permission-less variable manager, which is enough to dispatch a variable change.

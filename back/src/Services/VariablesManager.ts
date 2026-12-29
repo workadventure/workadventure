@@ -1,6 +1,7 @@
 /**
  * Handles variables shared between the scripting API and the server.
  */
+import { isDeepStrictEqual } from "node:util";
 import type { ITiledMap, ITiledMapLayer, ITiledMapObject } from "@workadventure/tiled-map-type-guard";
 import * as Sentry from "@sentry/node";
 import type { User } from "../Model/User";
@@ -13,6 +14,26 @@ interface Variable {
     persist?: boolean;
     readableBy?: string;
     writableBy?: string;
+}
+
+function parseRoomValue(json: string): unknown {
+    return JSON.parse(json, (_key: string, value: unknown, context?: { source?: string }) => {
+        if (typeof value !== "number" || !Number.isInteger(value)) return value;
+        if (Number.isSafeInteger(value)) return value === 0 ? 0 : value;
+        // Stored integers can be more precise than the doubles used by protobuf Value.
+        return BigInt(context?.source && /^-?\d+$/.test(context.source) ? context.source : value);
+    });
+}
+
+function sameRoomApiValue(current: string, incoming: string): boolean {
+    // Protobuf Struct can reorder keys on a read followed by a save.
+    if (!current || !incoming) return false;
+    try {
+        return isDeepStrictEqual(parseRoomValue(current), parseRoomValue(incoming));
+    } catch {
+        // A malformed stored value must still be replaceable.
+        return false;
+    }
 }
 
 export class VariablesManager {
@@ -205,8 +226,8 @@ export class VariablesManager {
             readableBy = variableObject.readableBy;
         }
 
-        // If the value is not modified, return false
-        if (this._variables.get(name) === value) {
+        const current = this._variables.get(name);
+        if (current === value || (user === "RoomApi" && current !== undefined && sameRoomApiValue(current, value))) {
             return false;
         }
 
