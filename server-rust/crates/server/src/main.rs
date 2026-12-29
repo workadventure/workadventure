@@ -353,6 +353,119 @@ mod shutdown_tests {
         assert_eq!(received[0]["batch"][0]["properties"]["$exception_list"][0]["value"], "last request failed");
     }
 
+    /// Opens one long-lived gRPC stream, keeps it idle and returns how long the listeners took to stop.
+    async fn idle_stream_at_shutdown(kind: &str) -> (Option<std::time::Duration>, tonic::Code) {
+        use std::time::Duration;
+        use tonic::codegen::tokio_stream::wrappers::ReceiverStream;
+        use wa_proto::messages::space_replica_client::SpaceReplicaClient;
+        use wa_proto::replica::admin_replica_client::AdminReplicaClient;
+        use wa_proto::room_api::room_api_client::RoomApiClient;
+        use wa_proto::{messages as pb, room_api as api};
+
+        let vars = [
+            ("SECRET_KEY", "test"),
+            ("FRONT_URL", "http://play.test/"),
+            ("ROOM_API_SECRET_KEY", "public"),
+            ("ADMIN_SOCKETS_TOKEN", "admin"),
+            ("SERVER_MODERATION_TOKEN", "reader"),
+            ("SERVER_MODERATION_SERVICE", "server.test"),
+            ("SERVER_MODERATION_POD_IP", "127.0.0.1"),
+            ("SERVER_MODERATION_REPLICAS", "1"),
+            ("SERVER_ROOM_ROUTING_TOKEN", "route"),
+            ("SERVER_ROOM_ROUTING_POD", "play-0"),
+        ];
+        let env = Env::new(vars.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect());
+        let Ok(config) = Config::load(env) else { panic!("valid config") };
+        let state = AppState::new(config);
+        let mut servers = tokio::task::JoinSet::new();
+        let public = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let private = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let connect = |listener: &tokio::net::TcpListener| {
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            tonic::transport::Endpoint::from_shared(url).unwrap().connect_lazy()
+        };
+        let (rooms, replica) = (connect(&public), connect(&private));
+        listen(&mut servers, &state, public, wa_server::room_api::routes(&state).unwrap());
+        listen(&mut servers, &state, private, wa_server::moderation_peers::listener(&state).unwrap().1);
+
+        fn signed<T>(body: T, key: &'static str, token: &'static str) -> tonic::Request<T> {
+            let mut request = tonic::Request::new(body);
+            request.metadata_mut().insert(key, token.parse().unwrap());
+            request
+        }
+        // Reads until the server ends the stream, whatever it sent before.
+        async fn last_status<T>(mut stream: tonic::Streaming<T>) -> tonic::Code {
+            loop {
+                match stream.message().await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => return tonic::Code::Ok,
+                    Err(status) => return status.code(),
+                }
+            }
+        }
+        let room = "http://play.test/~/maps/idle.wam".to_owned();
+        let client = match kind {
+            "listenVariable" => {
+                let body = api::VariableRequest { room, name: "door".into() };
+                let call = signed(body, "x-api-key", "public");
+                tokio::spawn(last_status(RoomApiClient::new(rooms).listen_variable(call).await.unwrap().into_inner()))
+            }
+            "listenToEvent" => {
+                let call = signed(api::EventRequest { room, name: "door".into() }, "x-api-key", "public");
+                tokio::spawn(last_status(RoomApiClient::new(rooms).listen_to_event(call).await.unwrap().into_inner()))
+            }
+            "watch" => {
+                let (commands, input) = tokio::sync::mpsc::channel(1);
+                let call = signed(ReceiverStream::new(input), "authorization", "route");
+                let stream = AdminReplicaClient::new(replica).watch(call).await.unwrap().into_inner();
+                tokio::spawn(async move {
+                    let _open = commands;
+                    last_status(stream).await
+                })
+            }
+            "participate" => {
+                let (commands, input) = tokio::sync::mpsc::channel(1);
+                let join = pb::ReplicaJoin {
+                    key: "http://play.test.meeting".into(),
+                    local_name: "meeting".into(),
+                    user: Some(pb::SpaceUser { space_user_id: "alice".into(), ..Default::default() }),
+                    query_id: 1,
+                    ..Default::default()
+                };
+                let action = Some(pb::replica_command::Action::Join(join));
+                commands.send(pb::ReplicaCommand { action }).await.unwrap();
+                let call = signed(ReceiverStream::new(input), "authorization", "route");
+                let mut stream = SpaceReplicaClient::new(replica).participate(call).await.unwrap().into_inner();
+                assert!(stream.message().await.unwrap().is_some(), "the join is answered");
+                tokio::spawn(async move {
+                    let _open = commands;
+                    last_status(stream).await
+                })
+            }
+            _ => unreachable!(),
+        };
+        let start = tokio::time::Instant::now();
+        state.shutdown.send_replace(true);
+        let stopped =
+            tokio::time::timeout(Duration::from_secs(2), async { while servers.join_next().await.is_some() {} });
+        let elapsed = stopped.await.ok().map(|()| start.elapsed());
+        servers.shutdown().await;
+        let code = tokio::time::timeout(Duration::from_secs(2), client).await.map_or(tonic::Code::Ok, |c| c.unwrap());
+        (elapsed, code)
+    }
+
+    #[tokio::test]
+    async fn idle_grpc_streams_end_when_the_server_stops() {
+        let mut held = Vec::new();
+        for kind in ["listenVariable", "listenToEvent", "watch", "participate"] {
+            let (elapsed, code) = idle_stream_at_shutdown(kind).await;
+            if elapsed.is_none() || code != tonic::Code::Unavailable {
+                held.push((kind, elapsed, code));
+            }
+        }
+        assert!(held.is_empty(), "streams that held the listener or ended without UNAVAILABLE: {held:?}");
+    }
+
     #[tokio::test]
     async fn a_pending_request_cannot_extend_the_listener_shutdown_deadline() {
         use std::time::Duration;

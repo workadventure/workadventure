@@ -445,4 +445,72 @@ async fn delayed_egress_reaches_the_space_owner_with_its_original_signature_once
     assert!(events.try_recv().is_err());
 }
 
+/// Room 0 belongs to this replica and room 1 to a replica that stays unreachable.
+#[tokio::test]
+async fn admin_commands_without_a_relay_credential_fail_when_another_replica_owns_the_room() {
+    let mut config = (*app("play-0").unwrap().config).clone();
+    config.raw.insert("ADMIN_API_TOKEN".into(), "fixture-admin".into());
+    let state = AppState::new(config);
+    let routing = router_of(&state);
+    let owned_by = |slot| {
+        (0..100).map(|i| format!("http://play.test/~/room{i}.wam")).find(|key| routing.owner(key) == slot).unwrap()
+    };
+    let (local, remote) = (owned_by(0), owned_by(1));
+    let endpoint = serve(crate::router(state)).await;
+    let post = async |path: &str, body: serde_json::Value| {
+        let request = reqwest::Client::new().post(format!("http://{endpoint}{path}")).json(&body);
+        let response = request.header("Authorization", "fixture-admin").send().await.unwrap();
+        (response.status().as_u16(), response.text().await.unwrap())
+    };
+    let refresh = |room: &str| serde_json::json!({ "roomId": room });
+    let module = |room: &str| serde_json::json!({"data": {"roomId": room, "moduleId": "m", "recipientUuid": "u", "message": {}}});
+    let message = |kind: &str, rooms: &[&str]| serde_json::json!({"text": "Notice", "type": kind, "targets": rooms});
+    let ok = (200, "ok".to_owned());
+    let undelivered = (503, "Replica delivery failed. Some targets may have received the command.".to_owned());
+
+    assert_eq!(post("/room/refresh", refresh(&local)).await, ok);
+    assert_eq!(post("/external-module/event", module(&local)).await, ok);
+    assert_eq!(post("/message", message("message", &[&local])).await, ok);
+    assert_eq!(post("/message", message("capacity", &[])).await, ok);
+    // Global events are best effort, with or without a relay.
+    assert_eq!(post("/global/event", serde_json::json!({"name": "notice"})).await, ok);
+
+    let rejected = (500, r#"{"cause":"External module delivery incomplete"}"#.to_owned());
+    let actual = [
+        post("/room/refresh", refresh(&remote)).await,
+        post("/external-module/event", module(&remote)).await,
+        post("/message", message("message", &[&local, &remote])).await,
+        post("/message", message("capacity", &[&remote])).await,
+    ];
+    assert_eq!(actual, [undelivered.clone(), rejected, undelivered.clone(), undelivered]);
+}
+
+#[tokio::test]
+async fn a_refusal_by_the_owner_keeps_its_retry_delay_and_is_not_reported() {
+    let mut config = (*app("play-1").unwrap().config).clone();
+    config.max_connections = Some(0);
+    let owner = AppState::new(config);
+    let address = serve(super::super::listener(&owner).unwrap().1).await;
+    let (sink, mut reports) = tokio::sync::mpsc::unbounded_channel();
+    let sentry =
+        serve(Router::new().route(
+            "/api/42/envelope/",
+            axum::routing::post(move |body: String| async move { sink.send(body).unwrap() }),
+        ))
+        .await;
+    let mut config = (*app("play-0").unwrap().config).clone();
+    config.moderation.as_mut().unwrap().routing.as_mut().unwrap().test_peer = Some(address);
+    config.raw.insert("SENTRY_DSN_PUSHER".into(), format!("http://fixture@{sentry}/42"));
+    let gateway = AppState::new(config);
+    let routing = router_of(&gateway);
+    let room = (0..100).map(|n| format!("http://play.test/~/map-{n}.wam")).find(|key| routing.owner(key) == 1).unwrap();
+    let endpoint = serve(crate::router(gateway.clone())).await;
+    let error = tokio_tungstenite::connect_async(format!("ws://{endpoint}/ws/room?roomId={room}")).await.unwrap_err();
+    let tokio_tungstenite::tungstenite::Error::Http(response) = error else { panic!("{error}") };
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers().get(header::RETRY_AFTER).map(HeaderValue::as_bytes), Some(&b"5"[..]));
+    gateway.observability.flush().await;
+    assert!(reports.try_recv().is_err());
+}
+
 mod admin;
