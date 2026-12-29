@@ -249,11 +249,6 @@ impl AdminApi {
         Self::response(builder).await?.json::<Value>().await.map_err(request_error)
     }
 
-    /// An answer in the contract's type (`what` names it in the logs).
-    async fn typed<T: serde::de::DeserializeOwned>(builder: reqwest::RequestBuilder, what: &str) -> Result<T, String> {
-        crate::admin_types::parse(what, Self::json(builder).await?)
-    }
-
     /// Axios passes malformed JSON on successful responses through to schema validation.
     async fn schema_body(builder: reqwest::RequestBuilder) -> Result<Value, String> {
         let bytes = Self::response(builder).await?.bytes().await.map_err(request_error)?;
@@ -516,7 +511,7 @@ impl AdminApi {
         let body = RefreshRequest { access_token: token, provider, user_identifier: user };
         let builder =
             self.request(reqwest::Method::POST, format!("{}/api/oauth/refreshtoken", self.public)).json(&body);
-        Self::typed(builder, "/api/oauth/refreshtoken").await
+        crate::admin_types::parse("/api/oauth/refreshtoken", Self::json(builder).await?)
     }
 
     /// A18: the ICE servers of the user (on ADMIN_URL).
@@ -551,7 +546,13 @@ impl AdminApi {
             .api(reqwest::Method::GET, "/api/livekit/credentials")
             .query(&[("playUri", play_uri)])
             .header("Accept", "application/json");
-        Self::typed(builder, "/api/livekit/credentials").await
+        let data = Self::json(builder).await?;
+        if data.get("autoRecording").is_some_and(Value::is_null) {
+            return Err(
+                "Invalid answer from the admin to /api/livekit/credentials: autoRecording must be a boolean".into()
+            );
+        }
+        crate::admin_types::parse("/api/livekit/credentials", data)
     }
 
     /// A23: the end of a recording, retried after 250 ms, 1 s and 4 s on a network error, 5xx, 408 or 429.

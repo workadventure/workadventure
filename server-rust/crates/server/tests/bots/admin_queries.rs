@@ -1428,6 +1428,26 @@ async fn livekit_state(credentials: axum::routing::MethodRouter, config: Config)
 }
 
 #[tokio::test]
+async fn livekit_recording_flag_may_be_absent_but_not_null() {
+    let route = get(|Query(params): Query<HashMap<String, String>>| async move {
+        let mut data = json!({
+            "livekitHost": "https://media.test", "livekitApiKey": "fixture",
+            "livekitApiSecret": "fixture", "maxUsersForWebrtc": null
+        });
+        if params["playUri"] == HALL {
+            data["autoRecording"] = Value::Null;
+        }
+        Json(data)
+    });
+    let state = state_with_admin(Router::new().route("/api/livekit/credentials", route)).await;
+    let admin = state.admin.unwrap();
+    let settings = admin.livekit_credentials(LOBBY).await.unwrap();
+    assert_eq!(settings.auto_recording, None);
+    assert_eq!(settings.max_users_for_webrtc, None);
+    assert!(admin.livekit_credentials(HALL).await.is_err());
+}
+
+#[tokio::test]
 async fn failed_livekit_settings_report_one_backend_error_and_keep_webrtc() {
     use crate::harness::{MEDIA, private_event};
     use pb::private_space_event::Event;
