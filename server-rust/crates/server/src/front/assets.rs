@@ -87,6 +87,10 @@ pub async fn poll_template(state: AppState) {
                 }
                 Err(error) => tracing::error!(%error, "could not load local front template"),
             }
+        } else {
+            tracing::error!(
+                "no front configured, every page answers 503: set ASSETS_INTERNAL_URL, ASSETS_URL or FRONT_ASSETS_DIRECTORY"
+            );
         }
         return;
     };
