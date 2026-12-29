@@ -659,12 +659,14 @@ and decoded 50 video frames each. This check used synthetic devices in the
 direct Jitsi UI. The web, Prosody, Jicofo and Videobridge image digest prefixes
 were `2183593bbbe1`, `926c508c0d91`, `1f78fb0c0548` and `3460de3541a8`.
 
-An independent embedded test ran the official External API behind an isolated
-Nginx `/team/` mount. The Rust server at `c02626b31` issued both tokens through
+An independent embedded test used a synthetic parent page and the official
+External API behind an isolated Nginx `/team/` mount. The Rust server at `c02626b31` issued both tokens through
 room WebSockets. Both Chromium clients saw two participants and reported Alice
-as moderator and Bob as participant through the API and the iframe SDK. Each
-decoded 51 frames in 2.5 seconds. Alice received 113 audio packets and Bob 115
-through selected UDP candidate pairs on the Videobridge.
+as moderator and Bob as participant through the API and the iframe SDK. In the
+final run Alice decoded 51 frames and Bob decoded 50 in about 2.5 seconds.
+Each received 112 audio packets through selected UDP candidate pairs on the
+Videobridge. A startup resource abort and test map warnings did not prevent
+either client from joining or exchanging media.
 
 The Jitsi services determine whether moderator claims are enforced. In this
 fixture Prosody used `ENABLE_AUTH=1`, `AUTH_TYPE=jwt`,
