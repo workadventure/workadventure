@@ -12,7 +12,7 @@ pub struct Grid<K> {
     items: HashMap<K, (f64, f64)>,
 }
 
-impl<K: Copy + Eq + Hash + Ord> Grid<K> {
+impl<K: Copy + Eq + Hash> Grid<K> {
     pub fn new(cell: f64) -> Self {
         Self { cell: cell.max(1.0), cells: HashMap::new(), items: HashMap::new() }
     }
@@ -46,13 +46,13 @@ impl<K: Copy + Eq + Hash + Ord> Grid<K> {
         }
     }
 
-    /// Keys within `radius` of (x, y), sorted (deterministic order).
+    /// Match SpatialMap's column, row and insertion order. The last candidate wins distance ties.
     pub fn query_circle(&self, x: f64, y: f64, radius: f64) -> Vec<K> {
         let (min_i, min_j) = self.cell_of(x - radius, y - radius);
         let (max_i, max_j) = self.cell_of(x + radius, y + radius);
         let mut found = Vec::new();
-        for j in min_j..=max_j {
-            for i in min_i..=max_i {
+        for i in min_i..=max_i {
+            for j in min_j..=max_j {
                 for k in self.cells.get(&(i, j)).into_iter().flatten() {
                     if distance((x, y), self.items[k]) <= radius {
                         found.push(*k);
@@ -60,7 +60,6 @@ impl<K: Copy + Eq + Hash + Ord> Grid<K> {
                 }
             }
         }
-        found.sort_unstable();
         found
     }
 }
@@ -68,6 +67,16 @@ impl<K: Copy + Eq + Hash + Ord> Grid<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn circle_visits_columns_then_rows_then_insertion_order() {
+        let mut grid = Grid::new(64.0);
+        grid.set(1, 70.0, 40.0);
+        grid.set(3, 40.0, 70.0);
+        grid.set(2, 50.0, 75.0);
+        grid.set(3, 41.0, 71.0);
+        assert_eq!(grid.query_circle(60.0, 60.0, 40.0), vec![3, 2, 1]);
+    }
 
     #[test]
     fn finds_only_what_is_in_the_circle() {

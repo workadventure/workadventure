@@ -387,6 +387,22 @@ fn two_players_close_to_each_other_form_a_bubble() {
 }
 
 #[test]
+fn equidistant_players_join_the_same_proximity_chat_as_the_typescript_room() {
+    let mut room = room();
+    let mut log = Log::default();
+    let alice = join(&mut room, &mut log, "alice", at(180, 100));
+    let bob = join(&mut room, &mut log, "bob", at(100, 100));
+    let carol = join(&mut room, &mut log, "carol", at(140, 100));
+    let group = room.user(carol).unwrap().group.unwrap();
+    assert_eq!(room.user(alice).unwrap().group, Some(group));
+    assert_eq!(room.user(bob).unwrap().group, None);
+    for user in [alice, carol] {
+        assert!(log.for_user(user).iter().any(|event| event.starts_with("joinSpace ")));
+    }
+    assert!(!log.for_user(bob).iter().any(|event| event.starts_with("joinSpace ")));
+}
+
+#[test]
 fn current_and_late_watchers_receive_the_same_group_center() {
     let mut room = room();
     let mut log = Log::default();
