@@ -355,7 +355,15 @@ impl Logic {
             M::LockGroupPromptMessage(m) => self.social(Social::LockGroup(m.lock)).await,
             M::EmotePromptMessage(m) => self.social(Social::Emote(m.emote)).await,
             M::EntityMessage(m) => self.social(Social::Entity(m)).await,
-            M::ItemEventMessage(m) => self.social(Social::Item(m)).await,
+            M::ItemEventMessage(m) => {
+                // Clients parse both fields on delivery and parse the saved state again on join.
+                if [&m.state_json, &m.parameters_json]
+                    .into_iter()
+                    .all(|json| serde_json::from_str::<serde::de::IgnoredAny>(json).is_ok())
+                {
+                    self.social(Social::Item(m)).await;
+                }
+            }
             M::MeetingInvitationRequestMessage(m) => self.social(Social::InvitationRequest(m)).await,
             M::MeetingInvitationResponseMessage(m) => self.social(Social::InvitationResponse(m)).await,
             m @ (M::BanPlayerMessage(_)

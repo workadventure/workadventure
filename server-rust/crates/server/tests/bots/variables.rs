@@ -232,6 +232,15 @@ async fn entity_sounds_reach_the_sender_and_distant_players_only_in_the_current_
     assert_eq!(other.expect(WAIT, entity).await.unwrap(), chime);
 }
 
+fn item_event(item_id: i32, state: &str, parameters: &str) -> pb::client_to_server_message::Message {
+    pb::client_to_server_message::Message::ItemEventMessage(pb::ItemEventMessage {
+        item_id,
+        event: "toggle".into(),
+        state_json: state.into(),
+        parameters_json: parameters.into(),
+    })
+}
+
 #[tokio::test]
 async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes() {
     use pb::client_to_server_message::Message as M;
@@ -298,18 +307,17 @@ async fn players_reach_each_other_by_events_follows_invitations_items_and_emotes
     }
 
     // Items: everyone, the sender included.
-    let item = pb::ItemEventMessage {
-        item_id: 7,
-        event: "toggle".into(),
-        state_json: "true".into(),
-        parameters_json: "{}".into(),
-    };
-    bob.send(M::ItemEventMessage(item)).await.unwrap();
+    bob.send(item_event(7, "true", "{}")).await.unwrap();
+    bob.send(item_event(7, "{", "{}")).await.unwrap();
+    bob.send(item_event(7, "false", "[")).await.unwrap();
+    bob.query(event("after-items", vec![])).await.unwrap();
     for inbox in [&mut ib, &mut ic] {
-        inbox
-            .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id == 7).then_some(()))
-            .await
-            .unwrap();
+        inbox.expect(WAIT, got("after-items")).await.unwrap();
+        let items = inbox.seen().iter().filter_map(|message| match message {
+            Incoming::Sub(Sub::ItemEventMessage(item)) => Some((item.item_id, item.state_json.as_str())),
+            _ => None,
+        });
+        assert_eq!(items.collect::<Vec<_>>(), [(7, "true")]);
     }
     let (dave, _id) = bot(&server, room, "Dave", 200, 200).await;
     assert_eq!(dave.joined.item.iter().map(|i| (i.item_id, i.state_json.as_str())).collect::<Vec<_>>(), [(7, "true")]);
@@ -1129,9 +1137,7 @@ async fn stale_invitation_responses_leave_the_other_tab_open() {
     bob.send(response("departed")).await.unwrap();
     bob.send(response("alice")).await.unwrap();
     // An unrelated room command marks both responses without replacing Carol's invitation.
-    bob.send(M::ItemEventMessage(pb::ItemEventMessage { item_id: 7, state_json: "true".into(), ..Default::default() }))
-        .await
-        .unwrap();
+    bob.send(item_event(7, "true", "{}")).await.unwrap();
     sibling
         .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id==7).then_some(()))
         .await
@@ -1202,10 +1208,7 @@ async fn repeated_invitations_share_one_id_across_tabs_and_accept_only_one_reply
         .unwrap();
     assert_eq!(closed.as_ref(), Some(&ids[1]));
     other.send(reply(1, true)).await.unwrap();
-    other
-        .send(M::ItemEventMessage(pb::ItemEventMessage { item_id: 8, state_json: "true".into(), ..Default::default() }))
-        .await
-        .unwrap();
+    other.send(item_event(8, "true", "{}")).await.unwrap();
     replies
         .expect(WAIT, |m| matches!(m, Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id==8).then_some(()))
         .await
@@ -1253,8 +1256,7 @@ async fn accepting_an_invitation_moves_only_the_winning_tab_to_the_actual_sender
         Incoming::Top(Top::MoveToPositionMessage(r)) => Some(r.position.as_ref()?.x),
         _ => None,
     };
-    let barrier =
-        || M::ItemEventMessage(pb::ItemEventMessage { item_id: 9, state_json: "true".into(), ..Default::default() });
+    let barrier = || item_event(9, "true", "{}");
     let seen = |m: &Incoming| matches!(m,Incoming::Sub(Sub::ItemEventMessage(i)) if i.item_id==9).then_some(());
     alice.send(request()).await.unwrap();
     let id = first.expect(WAIT, received).await.unwrap();
