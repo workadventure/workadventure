@@ -350,6 +350,7 @@ describe("MapStorageServer entity edit permissions", () => {
         const openFile = (id: string, name: string, url: string) => ({ ...document, id, name, link: url });
         const secret = openFile("secret", "minutes.pdf", link("minutes-secret.pdf"));
         const plans = openFile("vault", "plans.pdf", link("plans-vault.pdf"));
+        const rules = openFile("shared", "rules.pdf", link("rules-shared.pdf"));
         const gong = { id: "gong", type: "playAudio", audioName: "gong.mp3", audioLink: "" } as const;
         let copy: ReturnType<typeof vi.spyOn>;
 
@@ -383,7 +384,8 @@ describe("MapStorageServer entity edit permissions", () => {
             uploadFileMessage: { id: "file", name, propertyId, kind, file: new Uint8Array([1]) },
         });
 
-        // The board room restricts its documents. Another map of the world has a document of its own.
+        // The board room restricts its documents. Another map of the world has a document of its own and one of the
+        // lobby's.
         beforeEach(() => {
             const wam = makeWam();
             const board = { ...wam.areas[0], x: 1000, properties: [] };
@@ -395,13 +397,13 @@ describe("MapStorageServer entity edit permissions", () => {
             };
             wam.areas.push(
                 { ...board, id: "board", properties: [secret, gong, rights] },
-                { ...board, id: "lobby", properties: [document] },
+                { ...board, id: "lobby", properties: [document, { ...rules, id: "rules" }] },
             );
             wam.entities.inside.properties = [openFile("mine", "notes.pdf", link("notes-mine.pdf"))];
             wam.entities.outside.properties = [openFile("theirs", "notes.pdf", link("notes-theirs.pdf"))];
             wamFile = new WamFile(wam);
             const annex = makeWam();
-            annex.areas[0].properties = [plans, openFile("web", "page.pdf", "https://play.test/page.pdf")];
+            annex.areas[0].properties = [plans, rules, openFile("web", "page.pdf", "https://play.test/page.pdf")];
             copy = vi.spyOn(fileSystem, "copy").mockResolvedValue();
             vi.spyOn(fileSystem, "exist").mockResolvedValue(true);
             vi.spyOn(fileSystem, "listFiles").mockResolvedValue(["annex.wam", "broken.wam", "map.wam"]);
@@ -421,6 +423,30 @@ describe("MapStorageServer entity edit permissions", () => {
         ])("refuses %s", async (_name, message) => {
             await expectRefused(ZONE_EDITOR, message);
             expect(copy).not.toHaveBeenCalled();
+        });
+
+        // Only the link of a document opens its file.
+        describe.each([
+            ["names their properties", { ...secret, link: "" }, { ...plans, link: "" }],
+            [
+                "plays them as sounds",
+                { id: "secret", type: "playAudio", audioName: "", audioLink: secret.link } as const,
+                { id: "vault", type: "playAudio", audioName: "", audioLink: plans.link } as const,
+            ],
+        ])("when an entity %s", (_alias, minutes, vault) => {
+            it.each([
+                [
+                    "a copy of a restricted document",
+                    attach(minutes, vault, openFile("new", "minutes.pdf", secret.link)),
+                ],
+                ["another map's document under the same property", attach(minutes, plans)],
+                ["another map's document on a new entity", place(openFile("new", "holiday.pdf", plans.link))],
+            ])("refuses %s", async (_name, message) => {
+                await expectAccepted(ZONE_EDITOR, attach(minutes, vault));
+                addCommandToQueue.mockClear();
+                await expectRefused(ZONE_EDITOR, message);
+                expect(copy).not.toHaveBeenCalled();
+            });
         });
 
         it.each([
@@ -449,11 +475,13 @@ describe("MapStorageServer entity edit permissions", () => {
                 place(
                     openFile("new", "agenda.pdf", document.link),
                     openFile("new-2", "notes.pdf", link("notes-theirs.pdf")),
+                    openFile("new-3", "rules.pdf", rules.link),
                 ),
             );
             expect(vi.mocked(fileSystem.copy).mock.calls).toEqual([
                 ["private/files/agenda-original.pdf", "private/files/agenda-new.pdf"],
                 ["private/files/notes-theirs.pdf", "private/files/notes-new-2.pdf"],
+                ["private/files/rules-shared.pdf", "private/files/rules-new-3.pdf"],
             ]);
         });
 

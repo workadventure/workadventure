@@ -30,7 +30,7 @@ fn area(id: &str, x: i32, properties: Value) -> Value {
 }
 
 /// Alice owns the desk at 0, Bob the one at 200. The board room has a restricted document and a sound; the lobby
-/// a document for everyone. Another map of the same world restricts a document of its own.
+/// two documents for everyone. Another map of the same world restricts a document of its own and one of the lobby's.
 fn office(root: &Path) {
     let desk = |id: &str, owner: &str| json!([{"id":id,"type":"personalAreaPropertyData","accessClaimMode":"static","allowedTags":[],"ownerId":owner}]);
     let members =
@@ -49,7 +49,14 @@ fn office(root: &Path) {
                     members
                 ])
             ),
-            area("lobby", 600, json!([document("open", "guide.pdf", &format!("{FILES}/guide-open.pdf"))])),
+            area(
+                "lobby",
+                600,
+                json!([
+                    document("open", "guide.pdf", &format!("{FILES}/guide-open.pdf")),
+                    document("rules", "rules.pdf", &format!("{FILES}/rules-shared.pdf")),
+                ])
+            ),
         ]),
         json!({
             "mine": entity(10, json!([document("mine", "notes.pdf", &format!("{FILES}/notes-mine.pdf"))])),
@@ -62,6 +69,7 @@ fn office(root: &Path) {
             0,
             json!([
                 document("vault", "plans.pdf", &format!("{FILES}/plans-vault.pdf")),
+                document("shared", "rules.pdf", &format!("{FILES}/rules-shared.pdf")),
                 document("web", "page.pdf", "http://maps.test/page.pdf"),
                 members
             ])
@@ -72,7 +80,14 @@ fn office(root: &Path) {
     std::fs::create_dir_all(root.join("assets/sounds")).unwrap();
     std::fs::write(root.join("office.wam"), office.to_string()).unwrap();
     std::fs::write(root.join("annex.wam"), annex.to_string()).unwrap();
-    for file in ["minutes-secret.pdf", "guide-open.pdf", "notes-mine.pdf", "notes-bobs.pdf", "plans-vault.pdf"] {
+    for file in [
+        "minutes-secret.pdf",
+        "guide-open.pdf",
+        "rules-shared.pdf",
+        "notes-mine.pdf",
+        "notes-bobs.pdf",
+        "plans-vault.pdf",
+    ] {
         std::fs::write(root.join("private/files").join(file), "original").unwrap();
     }
     std::fs::write(root.join("page.pdf"), "public").unwrap();
@@ -191,16 +206,52 @@ async fn a_desk_owner_cannot_attach_a_document_of_another_map() {
     assert_eq!(desk.stored("private/files/plans-copy.pdf"), None);
 }
 
+/// Only the link of a document opens its file. A property with the same name and ID, or a sound, does not.
+#[tokio::test]
+async fn a_property_that_opens_no_document_gives_no_right_to_attach_it() {
+    let secret = format!("{FILES}/minutes-secret.pdf");
+    let plans = format!("{FILES}/plans-vault.pdf");
+    let linked_sound = |id: &str, link: &str| json!({"id":id,"type":"playAudio","audioName":"","audioLink":link});
+    let mut accepted = Vec::new();
+    for (kind, minutes, vault) in [
+        ("name", document("secret", "minutes.pdf", ""), document("vault", "plans.pdf", "")),
+        ("sound", linked_sound("secret", &secret), linked_sound("vault", &plans)),
+    ] {
+        let mut desk = Desk::open().await;
+        desk.attach(&[minutes.clone(), vault.clone()]).await.unwrap();
+        let copy = document("copy", "minutes.pdf", &secret);
+        let results = [
+            ("another entity", desk.place("reader", &[document("other", "holiday.pdf", &plans)]).await),
+            ("the same property", desk.attach(&[minutes.clone(), document("vault", "plans.pdf", &plans)]).await),
+            ("a copy", desk.attach(&[minutes, vault, copy]).await),
+        ];
+        for (case, result) in results {
+            match result {
+                Ok(_) => accepted.push(format!("{kind}: {case}")),
+                Err(reason) => assert!(reason.contains("not allowed"), "{kind}: {case}: {reason}"),
+            }
+        }
+        if desk.stored("private/files/minutes-copy.pdf").is_some() {
+            accepted.push(format!("{kind}: the copied file"));
+        }
+    }
+    assert_eq!(accepted, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn a_desk_owner_attaches_the_documents_they_may_read() {
     let mut desk = Desk::open().await;
     let guide = document("guide", "guide.pdf", &format!("{FILES}/guide-open.pdf"));
     let notes = document("theirs", "notes.pdf", &format!("{FILES}/notes-bobs.pdf"));
-    desk.place("copies", &[guide, notes, sound("bell", "gong.mp3")]).await.unwrap();
+    // This map opens the rules to everyone, whatever the other map does.
+    let rules = document("ours", "rules.pdf", &format!("{FILES}/rules-shared.pdf"));
+    desk.place("copies", &[guide, notes, rules, sound("bell", "gong.mp3")]).await.unwrap();
+    assert_eq!(desk.stored("private/files/rules-ours.pdf").as_deref(), Some("original"));
     assert_eq!(desk.stored("private/files/guide-guide.pdf").as_deref(), Some("original"));
     assert_eq!(desk.stored("private/files/notes-theirs.pdf").as_deref(), Some("original"));
 
     desk.upload("cv.pdf", "cv", pb::UploadedFileKind::Document).await.unwrap();
+    desk.attach(&[document("cv", "cv.pdf", "")]).await.unwrap();
     let cv = document("cv", "cv.pdf", &format!("{FILES}/cv-cv.pdf"));
     desk.attach(&[cv, document("web", "page.pdf", "http://maps.test/page.pdf")]).await.unwrap();
     assert_eq!(desk.stored("private/files/cv-cv.pdf").as_deref(), Some("replaced"));
