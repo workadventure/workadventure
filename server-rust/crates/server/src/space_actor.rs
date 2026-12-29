@@ -21,9 +21,11 @@ use crate::metrics::METRICS;
 use crate::outbox::Frame;
 use crate::session::Session;
 use crate::wire;
+
 mod recording;
 pub(crate) mod relay;
 
+use recording::RecordingQueries;
 pub(crate) use recording::{EgressChange, PendingRecording, detach_recording, recording_webhook};
 #[cfg(test)]
 pub(crate) use recording::{recording_event, retain_pending_recording};
@@ -303,37 +305,6 @@ struct Media {
     livekit: Option<Livekit>,
     room: String,
     http: reqwest::Client,
-}
-
-type RecordingWaiter = (std::sync::Weak<dyn Recipient>, i32);
-
-/// Each RPC resolves all queries that joined it, without keeping disconnected sessions alive.
-#[derive(Default)]
-struct RecordingQueries(HashMap<String, Vec<RecordingWaiter>>);
-
-impl RecordingQueries {
-    fn wait(&mut self, key: &str, session: &Arc<dyn Recipient>, query_id: i32) {
-        let pending = self.0.entry(key.to_owned()).or_default();
-        if pending.len() >= MAILBOX {
-            session.push(wire::answer_error(query_id, "Too many pending recording queries"));
-        } else {
-            pending.push((Arc::downgrade(session), query_id));
-        }
-    }
-
-    fn finish(&mut self, key: &str, error: Option<&str>) {
-        for (session, id) in self.0.remove(key).unwrap_or_default() {
-            if let Some(session) = session.upgrade() {
-                session.push(match error {
-                    Some(e) => wire::answer_error(
-                        id,
-                        format!("Error received from the back: Error while handling query : {e}}}"),
-                    ),
-                    None => wire::answer(id, pb::answer_message::Answer::SpaceStateAnswer(pb::SpaceStateAnswer {})),
-                });
-            }
-        }
-    }
 }
 
 struct SystemClock;
@@ -678,8 +649,7 @@ async fn run(
                     EgressChange::Started(id) => {
                         if let Some(stop) = space.webhook_started(&session_id, &id, out) {
                             // The webhook beat the start RPC. Queued stops now depend on StopEgress.
-                            let waiting = deferred_stops.0.remove(&session_id).unwrap_or_default();
-                            media.stops.0.entry(stop.clone()).or_default().extend(waiting);
+                            deferred_stops.transfer(&session_id, &mut media.stops, &stop);
                             media.stop_egress(&stop);
                         }
                         starts.finish(&session_id, None);
@@ -875,21 +845,19 @@ async fn run(
                             && active.recorder == id
                             && space.member(&id).is_some()
                             && let Some(egress) = active.egress_id.as_deref()
-                            && out.media.stops.0.contains_key(egress)
+                            && out.media.stops.join(egress, &session, query_id)
                         {
-                            out.media.stops.wait(egress, &session, query_id);
                             continue;
                         }
                         match space.start_recording(&id, uuid::Uuid::new_v4().to_string(), out) {
                             Err(e) => refuse(session.as_ref(), &e),
                             Ok(None) => {
-                                if let Some(r) =
-                                    space.recording_session().filter(|r| starts.0.contains_key(&r.session_id))
+                                if let Some(r) = space.recording_session()
+                                    && starts.join(&r.session_id, &session, query_id)
                                 {
-                                    starts.wait(&r.session_id, &session, query_id);
-                                } else {
-                                    ok(session.as_ref());
+                                    continue;
                                 }
+                                ok(session.as_ref());
                             }
                             Ok(Some(plan)) => {
                                 starts.wait(&plan.session_id, &session, query_id);
@@ -907,12 +875,12 @@ async fn run(
                             }
                             Ok(None) => {
                                 let active = space.recording_session();
-                                if let Some(id) = active
-                                    .and_then(|r| r.egress_id.as_deref())
-                                    .filter(|id| media.stops.0.contains_key(*id))
+                                if let Some(egress) = active.and_then(|r| r.egress_id.as_deref())
+                                    && media.stops.join(egress, &session, query_id)
                                 {
-                                    media.stops.wait(id, &session, query_id);
-                                } else if let Some(r) = active.filter(|r| starts.0.contains_key(&r.session_id)) {
+                                    continue;
+                                }
+                                if let Some(r) = active.filter(|r| starts.pending(&r.session_id)) {
                                     deferred_stops.wait(&r.session_id, &session, query_id);
                                 } else {
                                     ok(session.as_ref());
@@ -962,7 +930,7 @@ async fn run(
             SpaceCmd::EgressAnswer { session_id, result } => {
                 let out = &mut Out { name: &local_name, sessions: &sessions, media: &mut media };
                 let failed = result.is_err();
-                if failed && starts.0.contains_key(&session_id) {
+                if failed && starts.pending(&session_id) {
                     tracing::error!("could not start a recording");
                 }
                 space.egress_started(&session_id, result.map_err(drop), out);
@@ -1077,9 +1045,7 @@ async fn run(
             }
         }
         for pending in [&mut starts, &mut deferred_stops, &mut media.stops] {
-            for key in pending.0.keys().cloned().collect::<Vec<_>>() {
-                pending.finish(&key, Some("Space closed"));
-            }
+            pending.close();
         }
         for session in members.values() {
             session.push(frame.clone());

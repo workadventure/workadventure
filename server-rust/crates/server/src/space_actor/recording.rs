@@ -1,12 +1,15 @@
 //! Recording RPCs and the handoff to LiveKit webhooks after a space closes.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use wa_core::space::{Space, StartEgress};
+use wa_proto::messages as pb;
 
-use super::{Media, Out, SpaceCmd};
+use super::{MAILBOX, Media, Out, Recipient, SpaceCmd};
 use crate::AppState;
 use crate::livekit::{self, Livekit};
+use crate::wire;
 
 #[derive(Clone)]
 pub(crate) struct PendingRecording {
@@ -161,6 +164,69 @@ pub(crate) fn recording_webhook(
         });
     }
     Ok(EgressChange::Ended { failed: capture_failed(info) })
+}
+
+type RecordingWaiter = (std::sync::Weak<dyn Recipient>, i32);
+
+/// Each RPC resolves all queries that joined it, without keeping disconnected sessions alive.
+#[derive(Default)]
+pub(super) struct RecordingQueries(HashMap<String, Vec<RecordingWaiter>>);
+
+impl RecordingQueries {
+    pub(super) fn pending(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub(super) fn wait(&mut self, key: &str, session: &Arc<dyn Recipient>, query_id: i32) {
+        Self::enqueue(self.0.entry(key.to_owned()).or_default(), session, query_id);
+    }
+
+    /// Only join a live RPC. Once it answers, the same ID must not create a new queue.
+    pub(super) fn join(&mut self, key: &str, session: &Arc<dyn Recipient>, query_id: i32) -> bool {
+        let Some(pending) = self.0.get_mut(key) else { return false };
+        Self::enqueue(pending, session, query_id);
+        true
+    }
+
+    fn enqueue(pending: &mut Vec<RecordingWaiter>, session: &Arc<dyn Recipient>, query_id: i32) {
+        if pending.len() >= MAILBOX {
+            session.push(wire::answer_error(query_id, "Too many pending recording queries"));
+        } else {
+            pending.push((Arc::downgrade(session), query_id));
+        }
+    }
+
+    pub(super) fn transfer(&mut self, session_id: &str, stops: &mut Self, egress_id: &str) {
+        if let Some(waiting) = self.0.remove(session_id) {
+            stops.0.entry(egress_id.to_owned()).or_default().extend(waiting);
+        }
+    }
+
+    pub(super) fn finish(&mut self, key: &str, error: Option<&str>) {
+        if let Some(waiting) = self.0.remove(key) {
+            Self::reply(waiting, error);
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        for (_, waiting) in self.0.drain() {
+            Self::reply(waiting, Some("Space closed"));
+        }
+    }
+
+    fn reply(waiting: Vec<RecordingWaiter>, error: Option<&str>) {
+        for (session, id) in waiting {
+            if let Some(session) = session.upgrade() {
+                session.push(match error {
+                    Some(e) => wire::answer_error(
+                        id,
+                        format!("Error received from the back: Error while handling query : {e}}}"),
+                    ),
+                    None => wire::answer(id, pb::answer_message::Answer::SpaceStateAnswer(pb::SpaceStateAnswer {})),
+                });
+            }
+        }
+    }
 }
 
 impl Out<'_> {
