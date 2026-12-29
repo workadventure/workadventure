@@ -916,14 +916,19 @@ async fn run(
                 }
             }
             SpaceCmd::Watch { id } => {
+                let was_present = space.is_media_participant(&id);
                 space.watch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media });
+                if !was_present {
+                    retry_for = Some(id);
+                }
             }
             SpaceCmd::Unwatch { id } => {
                 space.unwatch(&id, &mut Out { name: &local_name, sessions: &sessions, media: &mut media })
             }
             SpaceCmd::Update { id, patch } => {
-                let newly_limited = media.livekit.is_none()
-                    && admin_livekit.is_some()
+                let can_retry = media.livekit.is_none() && admin_livekit.is_some();
+                let joining_media = can_retry && !space.is_media_participant(&id);
+                let newly_limited = can_retry
                     && patch.iter().any(|entry| entry == (ClientField::CpuLimited, true))
                     && space.member(&id).is_some_and(|user| !user.cpu_limited);
                 space.update_from_client(
@@ -931,7 +936,7 @@ async fn run(
                     &patch,
                     &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
                 );
-                if newly_limited {
+                if newly_limited || joining_media {
                     retry_for = Some(id);
                 }
             }
@@ -1180,13 +1185,14 @@ async fn run(
                 &mut Out { name: &local_name, sessions: &sessions, media: &mut media },
             ),
         }
-        // A join or new CPU limitation can require LiveKit after an Admin outage.
+        // Joining the media session or a new CPU limitation can require LiveKit after an Admin outage.
         // WebRTC stays active while one lookup serves the whole space.
         if let Some(id) = retry_for
             && media.livekit.is_none()
             && awaiting_credentials.is_none()
             && let Some(admin) = &admin_livekit
             && space.needs_livekit()
+            && space.is_media_participant(&id)
             && let Some(user) = space.member(&id)
         {
             awaiting_credentials = Some(AwaitingCredentials::spawn(admin.clone(), user.play_uri.clone(), None));

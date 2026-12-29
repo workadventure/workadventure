@@ -1206,6 +1206,47 @@ fn removing_a_speakers_filter_keeps_their_stream_for_listeners() {
 }
 
 #[test]
+fn an_inactive_viewer_defers_the_media_switch_until_subscribing_or_taking_the_stage() {
+    check_broadcast_switch(false);
+    check_broadcast_switch(true);
+}
+
+fn check_broadcast_switch(take_stage: bool) {
+    let filter = FilterType::LiveStreamingUsers;
+    let mut s = Space::new("stage".into(), filter, vec!["cameraState".into()], "i".into());
+    s.configure_media(
+        MediaConfig { max_webrtc: 2, livekit: true, ..MediaConfig::default() },
+        Box::new(TestClock::default()),
+    );
+    let mut r = Rec::default();
+    for id in ["speaker", "listener", "viewer"] {
+        let mut member = user(id);
+        member.megaphone_state = id == "speaker";
+        s.join(filter, member, &mut r).unwrap();
+        s.after_join(id, &mut r);
+        if id != "viewer" {
+            s.watch(id, &mut r);
+        }
+    }
+    s.update_from_client("viewer", &client_patch(&[(ClientField::CpuLimited, true)]), &mut r);
+    assert_eq!(s.comm(), Comm::WebRtc);
+    r.take();
+    if take_stage {
+        s.update_from_client("viewer", &client_patch(&[(ClientField::MegaphoneState, true)]), &mut r);
+    } else {
+        s.watch("viewer", &mut r);
+    }
+    let events = r.take();
+    assert!(events.iter().all(|(_, e)| !e.starts_with("WebRtc")), "{events:?}");
+    let signals: Vec<_> = events
+        .iter()
+        .filter(|(to, e)| to == &["viewer"] && (e.starts_with("switch") || e == "LivekitInvite"))
+        .map(|(_, e)| e.as_str())
+        .collect();
+    assert_eq!(signals, ["switch LIVEKIT", "LivekitInvite"]);
+}
+
+#[test]
 fn returning_to_the_stage_on_livekit_does_not_start_peer_connections() {
     let filter = FilterType::LiveStreamingUsers;
     let mut s = Space::new("s".into(), filter, vec!["cameraState".into()], "i".into());

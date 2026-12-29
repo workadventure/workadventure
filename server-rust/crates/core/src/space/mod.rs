@@ -132,6 +132,10 @@ impl Space {
         self.member(id).is_some()
     }
 
+    pub fn is_media_participant(&self, id: &str) -> bool {
+        self.watchers.contains(id) || self.member(id).is_some_and(|user| self.active(user))
+    }
+
     pub fn member_ids(&self) -> impl Iterator<Item = &str> {
         self.members.iter().map(|m| m.space_user_id.as_str())
     }
@@ -174,16 +178,17 @@ impl Space {
 
     /// Inactive broadcast viewers receive state now and the strategy when they subscribe.
     pub fn after_join(&mut self, id: &str, sink: &mut impl SpaceSink) {
-        if !self.is_member(id) {
+        let Some(user) = self.member(id) else { return };
+        emit(sink, &[id], SpaceEvent::StateReplace(&self.state));
+        if !self.active(user) {
             return;
         }
-        emit(sink, &[id], SpaceEvent::StateReplace(&self.state));
         // A policy switch already announces the new strategy to all media participants.
         if self.evaluate(sink) {
             return;
         }
         let Some(user) = self.member(id) else { return };
-        if self.active(user) && !self.watchers.contains(id) {
+        if !self.watchers.contains(id) {
             self.announce_strategy(user, sink);
         }
         self.livekit_reconcile(sink);
@@ -200,12 +205,15 @@ impl Space {
         let me = self.member(id).expect("checked above");
         let users: Vec<&SpaceUser> = self.members.iter().filter(|u| self.sees(me, u)).collect();
         emit(sink, &[id], SpaceEvent::InitUsers(users, &self.metadata));
+        if self.evaluate(sink) {
+            return true;
+        }
+        let me = self.member(id).expect("checked above");
         if !self.active(me) {
             self.announce_strategy(me, sink);
         }
         self.reconcile(id, sink);
         self.livekit_reconcile(sink);
-        self.evaluate(sink);
         true
     }
 
@@ -272,15 +280,22 @@ impl Space {
             self.forget_annotations(id, sink);
         }
         let changes = self.notify_updated(&before, &applied, sink);
-        if active_changed && !self.active(&before) && !self.watchers.contains(id) {
-            self.announce_strategy(&self.members[index], sink);
+        let promoted = active_changed && !self.active(&before);
+        if promoted {
+            if self.evaluate(sink) {
+                return;
+            }
+            if !self.watchers.contains(id) {
+                self.announce_strategy(&self.members[index], sink);
+            }
         }
         self.follow_lists(changes, sink);
         if active_changed {
             self.reconcile(id, sink);
             self.livekit_reconcile(sink);
         }
-        if active_changed || applied.contains(&SpaceUserField::Client(ClientField::CpuLimited)) {
+        let cpu_changed = applied.contains(&SpaceUserField::Client(ClientField::CpuLimited));
+        if !promoted && (active_changed || (cpu_changed && self.is_media_participant(id))) {
             self.evaluate(sink);
         }
     }
