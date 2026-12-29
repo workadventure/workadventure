@@ -814,6 +814,26 @@ The relay does not retry or roll back. The global and external event tests in
 `tests/bots/admin_refresh.rs` cover absent and null values, nested JSON, other
 tabs, unrelated rooms and credential rejection.
 
+### Editor metadata and custom entity ownership
+
+Metadata edits preserve an opaque vendor array or scalar. Explicit nonempty
+tags require an object, so an incompatible request fails without changing
+the map or its command cursor. Missing or null vendor data can receive a new
+tags object. Unknown fields survive PATCH, including extension fields that
+the TypeScript parser would strip before a second request.
+
+Custom entity uploads can retry an identical entry from the same owner with
+the same image bytes. A conflicting ID or image basename is rejected before
+replacing either file. The editor publishes images before indexing them and
+removes them after deleting the last reference in the collection. Shared
+disk writers use the same root lock as map writes. S3 creates images and new
+collections with If-None-Match and changes existing collections with If-Match.
+On a confirmed collection write conflict, the uploader rereads the index
+and verifies the staged image before retrying insertion up to three times.
+Conflicting IDs still fail. An interrupted or rejected S3 publication can
+leave an unlisted image. Reconcile it with
+the current collection before removing it.
+
 ### Map changes on shared storage
 
 A distinct `SERVER_MAP_CHANGE_TOKEN` enables the private

@@ -1241,3 +1241,20 @@ delayed peer notice and a failed first save preserved a newer queued edit.
 An S3 protocol fixture checked consecutive conditional writes and rejection
 after an external replacement. Live AWS and cross-host filesystem lock
 semantics remain unverified.
+
+### Map metadata and custom entity uploads
+
+A rename replaced an array of vendor records with an empty tags object.
+The new metadata regression checks the stored file, map listing and webhook.
+The editor also refuses to replace a custom entity during a duplicate upload.
+Two WebSocket clients verified that copying the original owner field does
+not turn a second user's upload into a valid retry.
+
+Disk replicas raced to insert one ID. One won, and a separate failure to
+publish the index rolled back the new image. Two replicas creating different
+images against a missing S3 collection initially lost one insertion. Both
+entries now survive the conditional write conflict in the S3 fixture.
+
+The remote WAM, map administration, map storage, editor and S3 selections
+passed 240 distinct tests across the two changes. Formatting and Clippy with
+warnings denied passed. Live S3 was not exercised.
