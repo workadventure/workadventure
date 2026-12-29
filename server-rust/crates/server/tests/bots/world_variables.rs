@@ -256,7 +256,11 @@ async fn guest_tabs_restore_their_own_public_world_values_after_a_shared_room_de
     // As in PlayerVariablesManager, the sibling reveals its own fallback without writing it to other tabs.
     b.send(publish(Scope::World, "8")).await.unwrap();
     for (id, expected) in [(a.user_id, "7"), (b.user_id, "8")] {
-        assert!(live.expect(WAIT, update(id, expected)).await.unwrap().public);
+        let visible = live.expect(WAIT, update(id, expected)).await.unwrap();
+        assert!(visible.public);
+        assert_eq!(visible.scope(), Scope::World);
+        assert!(!visible.persist);
+        assert_eq!(visible.ttl, None);
     }
     let (_late, mut late) = bot(&server, LOBBY, "Late", 550, 50).await;
     for (id, expected) in [(a.user_id, "7"), (b.user_id, "8")] {
@@ -479,7 +483,7 @@ async fn authenticated_tabs_receive_their_effective_variables_without_leaking_pr
         move |m: &Incoming| match m {
             Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id == id => {
                 let variable = d.details.as_ref()?.set_variable.as_ref()?;
-                (variable.name == "badge").then_some((variable.value.clone(), variable.public))
+                (variable.name == "badge").then_some((variable.value.clone(), variable.public, variable.scope()))
             }
             _ => None,
         }
@@ -488,8 +492,8 @@ async fn authenticated_tabs_receive_their_effective_variables_without_leaking_pr
     assert_eq!(value(&b, "badge"), Some("3"));
     save(&mut a, Scope::Room, "badge", "").await;
     for (id, inbox) in [(b.user_id, &mut second), (a.user_id, &mut first)] {
-        assert_eq!(inbox.expect(WAIT, update(id)).await.unwrap(), ("7".to_owned(), true));
-        assert_eq!(live.expect(WAIT, update(id)).await.unwrap(), ("7".to_owned(), true));
+        assert_eq!(inbox.expect(WAIT, update(id)).await.unwrap(), ("7".to_owned(), true, Scope::World));
+        assert_eq!(live.expect(WAIT, update(id)).await.unwrap(), ("7".to_owned(), true, Scope::World));
         inbox.clear();
     }
     live.clear();
@@ -504,17 +508,17 @@ async fn authenticated_tabs_receive_their_effective_variables_without_leaking_pr
     }))
     .await
     .unwrap();
-    assert_eq!(live.expect(WAIT, update(b.user_id)).await.unwrap(), (String::new(), true));
+    assert_eq!(live.expect(WAIT, update(b.user_id)).await.unwrap(), (String::new(), true, Scope::Room));
     live.clear();
     save(&mut a, Scope::World, "badge", "9").await;
-    assert_eq!(live.expect(WAIT, update(a.user_id)).await.unwrap(), (String::new(), true));
+    assert_eq!(live.expect(WAIT, update(a.user_id)).await.unwrap(), (String::new(), true, Scope::World));
     // A barrier in the same mailbox makes any incorrect preceding update observable.
     save(&mut a, Scope::Room, "barrier", "1").await;
     second.expect(WAIT,|m| matches!(m,Incoming::Sub(Sub::PlayerDetailsUpdatedMessage(d)) if d.user_id==b.user_id && d.details.as_ref()?.set_variable.as_ref()?.name=="barrier").then_some(())).await.unwrap();
     assert!(second.seen().iter().all(|m| update(b.user_id)(m).is_none()));
     second.clear();
     save(&mut b, Scope::Room, "badge", "").await;
-    assert_eq!(second.expect(WAIT, update(b.user_id)).await.unwrap(), ("9".into(), false));
+    assert_eq!(second.expect(WAIT, update(b.user_id)).await.unwrap(), ("9".into(), false, Scope::World));
     tokio::time::timeout(WAIT, state.redis.drain()).await.unwrap();
     let (fresh, _) = bot_with_ids(&server, LOBBY, "Fresh", 400, 50, token, "d", "new").await;
     assert_eq!(value(&fresh, "badge"), Some("9"));

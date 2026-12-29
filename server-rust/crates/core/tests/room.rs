@@ -971,7 +971,11 @@ fn room_overrides_and_private_changes_control_what_other_players_see() {
     assert_eq!(log.details.last().unwrap().2.as_ref().unwrap().value, "");
     assert!(room.user(id).unwrap().appearance.variables.visible().next().is_none());
     room.update_details(id, update(0, false, ""), &mut log);
-    assert_eq!(log.details.last().unwrap().2.as_ref().unwrap().value, "new world");
+    let restored = log.details.last().unwrap().2.as_ref().unwrap();
+    assert_eq!(restored.value, "new world");
+    assert_eq!(restored.scope, 1);
+    assert!(!restored.persist);
+    assert_eq!(restored.ttl, None);
     room.update_details(id, update(1, false, "private"), &mut log);
     assert!(room.user(id).unwrap().appearance.variables.get("theme").is_none());
     assert_eq!(log.details.last().unwrap().2.as_ref().unwrap().value, "");

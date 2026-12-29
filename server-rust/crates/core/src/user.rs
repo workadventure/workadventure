@@ -143,6 +143,8 @@ pub struct VisibleVariables {
 }
 
 impl VisibleVariables {
+    const WORLD_SCOPE: i32 = 1;
+
     pub fn new(room: BTreeMap<String, Option<String>>, world: Option<BTreeMap<String, String>>) -> Self {
         Self { room, world }
     }
@@ -170,13 +172,13 @@ impl VisibleVariables {
         let was_visible = self.get(name).is_some();
         // Resolve both changes together so an old public fallback is never broadcast in between.
         if other_scope_expired && let Some(world) = &mut self.world {
-            if update.scope == 1 {
+            if update.scope == Self::WORLD_SCOPE {
                 self.room.remove(name);
             } else {
                 world.remove(name);
             }
         }
-        if update.scope == 1
+        if update.scope == Self::WORLD_SCOPE
             && let Some(world) = &mut self.world
         {
             if update.public && !update.value.is_empty() {
@@ -193,11 +195,15 @@ impl VisibleVariables {
             self.room.insert(name.clone(), update.public.then(|| update.value.clone()));
         }
         if !update.public || update.value.is_empty() {
-            let visible = self.get(name);
-            if !was_visible && visible.is_none() {
+            if let Some(restored) = self.get(name) {
+                // Removing a room override reveals the public world variable.
+                update.value.clone_from(restored);
+                update.scope = Self::WORLD_SCOPE;
+            } else if was_visible {
+                update.value.clear();
+            } else {
                 return false;
             }
-            update.value = visible.cloned().unwrap_or_default();
             update.public = true;
             update.ttl = None;
             update.persist = false;

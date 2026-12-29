@@ -1210,8 +1210,9 @@ checks live observers and later join snapshots.
 For authenticated players, the room actor queues each persisted write to Redis
 once, in the same order it processes live updates. Each tab in that room keeps
 its own transient overrides. A room value takes precedence over a world value,
-even when private. Removing it reveals the latest world value. The server sends
-private corrections directly to the owner's session. The Redis-backed
+even when private. Removing it reveals the latest world value. When that value
+is public, observers receive it with WORLD scope, no TTL and persistence disabled.
+The server sends private corrections directly to the owner's session. The Redis-backed
 `world_variables` tests check both tabs, live observers, late arrivals and the
 stored fields after a write in one tab and a deletion in another.
 
@@ -1221,8 +1222,8 @@ other sessions. Deleting it restores the latest remaining deadline in millisecon
 Cleanup deletes an expired field only if its stored value still matches the read.
 The TypeScript repository tests passed on isolated Redis 6.2.24 and 7.4.12. Run
 `WA_TEST_REDIS_PORT=<port> npm test -- --run tests/RedisPlayersVariablesRepository.test.ts`
-from `back/` with a disposable Redis on loopback. All 13 Rust `world_variables`
-tests passed on Redis 7.4.12. `PlayerVariableTabs.test.ts` covers the TypeScript
+from `back/` with a disposable Redis on loopback. All 15 Rust `world_variables`
+tests passed with an isolated Redis 7 instance. `PlayerVariableTabs.test.ts` covers the TypeScript
 owner and observer updates, and `ZoneFanOutEncoding.test.ts` checks that cleared
 variables stay out of later join snapshots.
 
