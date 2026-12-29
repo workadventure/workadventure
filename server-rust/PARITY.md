@@ -564,6 +564,7 @@ and that subsequent complete movements still form a bubble.
 | Message | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | `joinRoomFrontMessage`, `userMovesMessage`, `viewportMessage`, `pingMessage`, `askPositionMessage` | `validé` | specs J1, tests `room.rs` | — |
+| Speech and thought bubbles | Chromium and Firefox with Rust | `say_bubbles.spec.ts`, `SayManager.test.ts` | Walking clears an active thought. When speech replaces a thought, both players still see the speech after movement. |
 | `setPlayerDetailsMessage` | `partiel` | Availability (J1), `later_spaces_receive_the_current_voice_indicator_only_when_requested`, `non_video_spaces_do_not_forward_voice_indicator_changes` | The client sends speaking transitions only. Rust retains the last value for later joins, including an explicit stop. Initial snapshots and updates expose it only in spaces synchronizing media or `showVoiceIndicator`. The TypeScript pusher applies the same rules on join and on updates, including combined chat and speech changes. See `SocketManagerSetPlayerDetails.test.ts`. See the separate player variable entry below. |
 | Live streams with audience feedback | WebSocket and pusher verified | `feedback_viewer_receives_one_self_add_and_one_self_removal_on_stage_changes`, `with_feedback_the_audience_only_sees_the_speakers`, `SpaceToFrontDispatcher.test.ts` | A viewer joining the stage receives a full entry for themselves and each visible listener. Leaving removes those entries once. Other speakers retain their existing entries. |
 | Room visibility during speech | WebSocket verified | `reentering_the_viewport_restores_only_an_active_voice_indicator` | The client resets the voice indicator on `UserJoinedMessage`. Both servers follow that message with `PlayerDetailsUpdatedMessage` for an active speaker. An unrelated outline or status change preserves speech. Once speech ends, reentry needs only the join message. `GameRoom.test.ts` covers zone subscription and movement. `ZoneFanOutEncoding.test.ts` checks the batched messages for a late watcher. |
@@ -822,8 +823,9 @@ browser's cookie policy. The test did not cover browsers that block all
 third-party cookies or a private Admin tenant.
 
 Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
-complete Unicode scalar. Stroke widths must fit the schema after conversion from protobuf to JSON.
-The space tests cover both boundaries.
+complete Unicode scalar. Both `SpaceStateManagers.test.ts` and `space.rs` cover an emoji
+at the 256-unit limit for poll and question authors. Stroke widths must fit the schema
+after conversion from protobuf to JSON.
 
 | Query | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
@@ -1645,6 +1647,8 @@ mount, private tenant paths, staging files and names that cannot round-trip
 through a URL. A nested directory named `office/private` stays public.
 Disk listings also skip files and directories with consecutive dots because disk reads
 reject those paths. The S3 backend preserves literal consecutive dots in object names.
+Tileset validation and asset reads accept both literal and URL-encoded consecutive
+dots in S3 filenames. See `s3_maps.rs` and `map_edits.rs`.
 Both servers list rooms in depth-first directory order on disk and S3.
 They compare path components by UTF-8 bytes, so `office/main.wam` precedes
 `office.wam`. TypeScript applies this order when reading the cache, including
@@ -2677,6 +2681,7 @@ retry delay and button. Invalid access variants produce `ROOM_ACCESS_VALIDATION`
 | `workadventure-server healthcheck` | `validé` | The CLI integration test checks both port settings. Only HTTP 200 with the exact body `pong` passes. A different service returning `OK`, a redirect to a working endpoint and HTTP 503 with `pong` all fail. |
 | gabarit et fichiers du front depuis `ASSETS_INTERNAL_URL` | `validé` (stacks du socle) | — |
 | `apiVersionHash` exposé pour le contrôle du pipeline SaaS | `validé` | `GET /api-version` (texte ; 503 until a hash is pinned or learned from the frontend), test `…the_protocol_hash_is_exposed` |
+| Protocol version across builds | Verified | `server-rust/tools/check-api-version.sh` checks that TypeScript and Rust agree after repeated builds and detect a protobuf change. |
 | Build contexts `protos`, `pusherdata` and `mapui` | `validé` | Build `ui-export` first as shown in `server-rust/Dockerfile`. CI and rehearsals pass its output to the production target. |
 
 ### Listener verification
