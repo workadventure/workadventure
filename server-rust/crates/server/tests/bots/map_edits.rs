@@ -3457,3 +3457,95 @@ async fn replica_file_updates_reach_wam_aliases_known_only_to_the_reader() {
     assert_eq!(http.delete(&url).bearer_auth("t").send().await.unwrap().status(), 204);
     inbox.expect(WAIT, |m| matches!(m, Incoming::Top(Top::DeleteMapMessage(_))).then_some(())).await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shared_disk_patches_preserve_every_successful_replica_update() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("shared.wam");
+    std::fs::write(
+        &path,
+        r#"{"version":"2.1.0","mapUrl":"./m.tmj","areas":[],"entities":{},"entityCollections":[],"metadata":{}}"#,
+    )
+    .unwrap();
+    let mut requests = Vec::new();
+    let client = reqwest::Client::new();
+    for i in 0..8 {
+        let (_, maps) = start_with(&[
+            ("SECRET_KEY", "test"),
+            ("STORAGE_DIRECTORY", root.path().to_str().unwrap()),
+            ("ENABLE_BEARER_AUTHENTICATION", "true"),
+            ("AUTHENTICATION_TOKEN", "t"),
+            ("SERVER_MODERATION_TOKEN", "read"),
+            ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+        ])
+        .await;
+        requests.push(
+            client
+                .patch(format!("{maps}/shared.wam"))
+                .bearer_auth("t")
+                .json(&serde_json::json!([{"op":"add","path":format!("/metadata/k{i}"),"value":i}]))
+                .send(),
+        );
+    }
+    for reply in futures_util::future::join_all(requests).await {
+        assert_eq!(reply.unwrap().status(), 200);
+    }
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for i in 0..8 {
+        assert_eq!(saved["metadata"][format!("k{i}")], i);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shared_disk_refreshes_the_editor_when_a_replacement_wins_before_notification() {
+    use pb::edit_map_message::Message as E;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("maps")).unwrap();
+    let path = dir.path().join("maps/t.wam");
+    let mut map =
+        serde_json::json!({"version":"2.1.0","mapUrl":"./t.tmj","areas":[],"entities":{},"entityCollections":[]});
+    std::fs::write(&path, map.to_string()).unwrap();
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.path().to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("SERVER_MODERATION_TOKEN", "reader"),
+        ("SERVER_MAP_CHANGE_TOKEN", "maps"),
+    ])
+    .await;
+    let (mut alice, mut inbox) = bot(&server, "http://play.test/~/maps/t.wam", "Alice", 100, 100).await;
+    let area = |id: &str| {
+        E::CreateAreaMessage(pb::CreateAreaMessage {
+            id: id.into(),
+            x: 32,
+            y: 64,
+            width: 96,
+            height: 64,
+            ..Default::default()
+        })
+    };
+    let held = state.storage.hold_writes().await;
+    alice.send(edit("old", area("stale"))).await.unwrap();
+    inbox.expect(WAIT, |msg| edit_echo(msg).filter(|cmd| cmd.id == "old").map(|_| ())).await.unwrap();
+    map["metadata"] = serde_json::json!({"name":"Replacement"});
+    std::fs::write(&path, map.to_string()).unwrap();
+    drop(held);
+    inbox.expect(WAIT, |msg| matches!(msg, Incoming::Top(Top::RefreshRoomMessage(_))).then_some(())).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), map.to_string());
+    alice.send(edit("new", area("fresh"))).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["metadata"]["name"], "Replacement");
+            if saved["areas"][0]["id"] == "fresh" {
+                assert_eq!(saved["areas"].as_array().unwrap().len(), 1);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

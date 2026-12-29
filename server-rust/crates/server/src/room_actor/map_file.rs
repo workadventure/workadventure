@@ -167,7 +167,8 @@ impl MapFile {
         match cached {
             // Reuse only a copy that still matches the current physical-file revision.
             Some(c)
-                if c.wam.is_some()
+                if !storage.coordinated
+                    && c.wam.is_some()
                     && Arc::ptr_eq(&c.history, &map.history)
                     && c.generation == storage.generation(&map.rel)
                     && c.revision == storage.latest_revision(&map.rel) =>

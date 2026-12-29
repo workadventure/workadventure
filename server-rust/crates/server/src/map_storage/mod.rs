@@ -8,6 +8,7 @@ mod digest;
 mod files;
 mod mutate;
 mod objects;
+mod publication;
 mod read;
 mod tiled;
 
@@ -75,6 +76,7 @@ pub struct Storage {
     listing_reads: Arc<tokio::sync::Semaphore>,
     root: PathBuf,
     objects: Option<Objects>,
+    pub(crate) coordinated: bool,
     /// Changes to the stored files and room saves never overlap.
     write: tokio::sync::Mutex<()>,
     /// Receivers belong to accepted work, never to idle rooms.
@@ -114,6 +116,7 @@ impl Storage {
             uploads: upload::UploadQueue::new(),
             announced_lists: dashmap::DashSet::new(),
             objects: None,
+            coordinated: false,
             write: tokio::sync::Mutex::new(()),
             draining: tokio::sync::watch::Sender::new(false),
             versions: parking_lot::Mutex::new(Versions::default()),
@@ -125,6 +128,7 @@ impl Storage {
         Self {
             grants: crate::grants::Grants::for_config(config),
             objects: Objects::from_config(config),
+            coordinated: config.moderation.as_ref().is_some_and(crate::moderation_peers::Settings::coordinates_maps),
             ..Self::with_read_limit((&config.storage_directory).into(), config.max_simultaneous_fs_reads)
         }
     }
@@ -270,6 +274,9 @@ impl Storage {
         if let Some(edit) = pending() {
             return (edit.generation, edit.revision, Some(edit.bytes));
         }
+        if self.coordinated {
+            return self.read_shared(key).await;
+        }
         let (generation, revision) = {
             let _guard = self.write.lock().await;
             let mut versions = self.versions.lock();
@@ -306,12 +313,13 @@ impl Storage {
         if !accepted {
             return false;
         }
-        let result = self.store(rel, bytes).await;
+        let result = self.save_if_current(key, bytes).await;
         {
             let mut versions = self.versions.lock();
             let state = versions.revisions.get_mut(key).expect("accepted revision exists");
             match result {
-                Ok(()) => {
+                Ok(origin) => {
+                    state.origin = origin;
                     state.written = revision;
                     state.creations.retain(|(at, _)| *at > revision);
                     state.pending.take_if(|edit| edit.snapshot.revision <= revision);
@@ -365,6 +373,7 @@ impl Storage {
         f: impl FnOnce(&mut serde_json::Value) -> Result<Option<T>, String> + Send + 'static,
     ) -> Result<Option<T>, String> {
         let _guard = self.write.lock().await;
+        let _disk = self.disk_guard().await.map_err(|error| error.to_string())?;
         let mut doc = match self.load(rel).await {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| {
                 tracing::error!(%rel, error = %e, "stored JSON is corrupt: left as it is");
@@ -476,16 +485,21 @@ impl Storage {
     }
 
     /// Runs a change of the files under `prefixes` off the runtime: no room save from before it lands after it.
-    async fn change_if<T: Send + 'static>(
+    async fn change_disk<T: Send + 'static>(
         &self,
         prefixes: &[&str],
-        f: impl FnOnce(&Path) -> T + Send + 'static,
-        should_invalidate: impl FnOnce(&T) -> bool + Send + 'static,
-    ) -> T {
+        f: impl FnOnce(&Path) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
         let _guard = self.write.lock().await;
         let root = self.root.clone();
-        let result = tokio::task::spawn_blocking(move || f(&root)).await.expect("storage task panicked");
-        if should_invalidate(&result) {
+        let disk = self.disk_guard().await.map_err(mutate::io_failure)?;
+        let result = tokio::task::spawn_blocking(move || {
+            let _disk = disk;
+            f(&root)
+        })
+        .await
+        .expect("storage task panicked");
+        if result.is_ok() {
             self.invalidate(prefixes);
         }
         result
@@ -497,6 +511,7 @@ impl Storage {
         change: impl Future<Output = Result<T, Refusal>>,
     ) -> Result<T, Refusal> {
         let _guard = self.write.lock().await;
+        let _disk = self.disk_guard().await.map_err(mutate::io_failure)?;
         let _bucket_change =
             BucketChange { storage: self, prefixes, before: self.objects.as_ref().map(Objects::writes) };
         let result = change.await?;
@@ -511,6 +526,10 @@ impl Storage {
     }
 
     fn invalidate_matching(&self, matches: impl Fn(&str) -> bool) -> Vec<String> {
+        self.invalidate_files(matches, false)
+    }
+
+    fn invalidate_files(&self, matches: impl Fn(&str) -> bool, from_peer: bool) -> Vec<String> {
         let mut versions = self.versions.lock();
         // HTTP writes can replace an attachment independently of its WAM. A delayed
         // save, rollback or undo must not act on the new occupant of that path.
@@ -521,6 +540,11 @@ impl Storage {
         }
         let changed: Vec<String> = versions.generations.keys().filter(|rel| matches(rel)).cloned().collect();
         for rel in &changed {
+            // A delayed notification may describe the very version we edited.
+            // Let the conditional save decide whether that version is still current.
+            if from_peer && self.coordinated && versions.revisions.get(rel).is_some_and(|s| s.pending.is_some()) {
+                continue;
+            }
             versions.advance_generation(rel);
         }
         changed
@@ -687,7 +711,7 @@ async fn notify_local(state: &AppState, change: &MapChange) {
 pub(crate) async fn receive_map_change(state: &AppState, change: MapChange) {
     {
         let _guard = state.storage.write.lock().await;
-        state.storage.invalidate_matching(|key| change.concerns(key));
+        state.storage.invalidate_files(|key| change.concerns(key), true);
     }
     notify_local(state, &change).await;
 }
@@ -917,6 +941,69 @@ fn validation_error(category: &str, message: &str, details: &str) -> serde_json:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn shared_disk(dir: &tempfile::TempDir) -> Arc<Storage> {
+        use crate::config::{Config, Env};
+        let config = Config::load(Env::new(
+            [
+                ("SECRET_KEY".into(), "fixture".into()),
+                ("SERVER_MODERATION_TOKEN".into(), "read".into()),
+                ("SERVER_MAP_CHANGE_TOKEN".into(), "maps".into()),
+                ("STORAGE_DIRECTORY".into(), dir.path().to_string_lossy().into_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        ))
+        .unwrap();
+        Arc::new(Storage::from_config(&config))
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shared_disk_keeps_a_covering_edit_after_a_delayed_notice_and_transient_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let editor = shared_disk(&dir);
+        let key = "room.wam";
+        std::fs::write(dir.path().join(key), b"replacement").unwrap();
+        let (generation, base, _) = editor.read_versioned(key).await;
+        let publish = |revision, bytes: &[u8]| {
+            editor.claim(key, generation, revision).unwrap().publish(bytes.to_vec(), 0, Default::default()).unwrap()
+        };
+        let first = publish(base, b"first");
+        let second = publish(first.revision, b"both");
+        editor.invalidate_files(|path| path == key, true);
+        let blocker = dir.path().join("room.wam.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+        editor.save(key, generation, first.revision, first.bytes).await;
+        std::fs::remove_dir(blocker).unwrap();
+        assert_eq!(editor.read_versioned(key).await.2.unwrap(), "both");
+        editor.save(key, generation, second.revision, second.bytes).await;
+        assert_eq!(std::fs::read(dir.path().join(key)).unwrap(), b"both");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shared_disk_refuses_stale_saves_before_a_peer_notification() {
+        let dir = tempfile::tempdir().unwrap();
+        let editor = shared_disk(&dir);
+        let key = "room.wam";
+        let path = dir.path().join(key);
+        for replacement in [Some(b"replaced".as_slice()), None] {
+            std::fs::write(&path, b"initial").unwrap();
+            let (generation, base, _) = editor.read_versioned(key).await;
+            let claim = editor.claim(key, generation, base).unwrap();
+            let snapshot = claim.publish(b"stale".to_vec(), 0, Default::default()).unwrap();
+            match replacement {
+                Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+                None => std::fs::remove_file(&path).unwrap(),
+            }
+            editor.save(key, generation, snapshot.revision, snapshot.bytes).await;
+            assert_eq!(std::fs::read(&path).ok().as_deref(), replacement);
+            assert_ne!(editor.generation(key), generation);
+            assert_eq!(editor.read_versioned(key).await.2.as_deref(), replacement);
+        }
+    }
 
     #[tokio::test]
     async fn concurrent_map_lists_share_the_configured_read_limit() {
@@ -1244,7 +1331,7 @@ mod tests {
         let pending = storage.claim(rel, generation, revision_2).unwrap();
         pending.mark_listing_change();
         pending.publish(b"stale".to_vec(), 0, Default::default()).unwrap();
-        storage.change_if(&["maps"], |_| (), |_| true).await;
+        storage.change_disk(&["maps"], |_| Ok(())).await.unwrap();
         assert_eq!(storage.read_versioned(rel).await.2.as_deref(), Some(b"v12".as_slice()));
         assert!(!storage.save(rel, generation, revision_2 + 1, b"stale".to_vec()).await);
         assert_eq!(read(), "v12");

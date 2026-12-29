@@ -1370,3 +1370,57 @@ async fn recording_keys_are_parsed_relative_to_their_owner() {
     assert!(auxiliary.iter().all(|key| remaining.contains_key(key)));
     assert_eq!(remaining.len(), auxiliary.len() + 1);
 }
+
+#[tokio::test]
+async fn concurrent_s3_patches_never_replace_a_newer_version() {
+    let snapshot = Arc::new(tokio::sync::Barrier::new(2));
+    let stored = Arc::new(Mutex::new((1u32, WAM.as_bytes().to_vec())));
+    let bucket = stored.clone();
+    let endpoint =
+        serve_test_app(axum::Router::new().fallback(move |method: Method, headers: HeaderMap, body: Bytes| {
+            let snapshot = snapshot.clone();
+            let stored = stored.clone();
+            async move {
+                if method == Method::GET {
+                    let (revision, data) = stored.lock().clone();
+                    if revision == 1 {
+                        snapshot.wait().await;
+                    }
+                    return ([(header::ETAG, format!("\"{revision}\""))], data).into_response();
+                }
+                assert_eq!(method, Method::PUT);
+                let mut current = stored.lock();
+                if headers
+                    .get(header::IF_MATCH)
+                    .is_some_and(|tag| tag.to_str().unwrap() != format!("\"{}\"", current.0))
+                {
+                    return (StatusCode::PRECONDITION_FAILED, "<Error><Code>PreconditionFailed</Code></Error>")
+                        .into_response();
+                }
+                current.0 += 1;
+                current.1 = payload(&headers, &body);
+                ([(header::ETAG, format!("\"{}\"", current.0))], "").into_response()
+            }
+        }))
+        .await;
+    let (left, _) = map_server(&endpoint, false).await;
+    let (right, _) = map_server(&endpoint, false).await;
+    let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
+    let patch = |server: &str, name: &str| {
+        http.patch(format!("{server}/shared.wam"))
+            .bearer_auth("token")
+            .json(&json!([{"op":"add","path":format!("/metadata/{name}"),"value":true}]))
+            .send()
+    };
+    let (a, b) = tokio::join!(patch(&left, "left"), patch(&right, "right"));
+    let (a, b) = (a.unwrap().status(), b.unwrap().status());
+    let (retry, field) = match (a, b) {
+        (StatusCode::OK, StatusCode::CONFLICT) => (&right, "right"),
+        (StatusCode::CONFLICT, StatusCode::OK) => (&left, "left"),
+        _ => panic!("expected a conflict between concurrent writes, received {a} and {b}"),
+    };
+    assert_eq!(patch(retry, field).await.unwrap().status(), 200);
+    let saved: Value = serde_json::from_slice(&bucket.lock().1).unwrap();
+    assert_eq!(saved["metadata"]["left"], true);
+    assert_eq!(saved["metadata"]["right"], true);
+}

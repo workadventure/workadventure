@@ -335,8 +335,15 @@ impl Storage {
     pub(crate) async fn save_edit(&self, app: &AppState, path: &str, snapshot: WamSnapshot) -> bool {
         let WamSnapshot { generation, revision, bytes } = snapshot;
         let guard = self.write.lock().await;
-        let listing = self.save_locked(path, generation, revision, bytes).await;
         let key = path.trim_start_matches('/');
+        let current = self.coordinated && self.generation(key) == generation;
+        let listing = self.save_locked(path, generation, revision, bytes).await;
+        if current && self.generation(key) != generation {
+            drop(guard);
+            let change = MapChange::PublishedFiles(Arc::new(HashSet::from([key.to_owned()])));
+            map_storage::notify_local(app, &change).await;
+            return false;
+        }
         let tenant = if app.config.use_domain_name_in_path {
             let Some((domain, _)) = key.split_once('/') else { return listing };
             format!("{domain}/")
@@ -479,7 +486,12 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         let root = state.storage.root.clone();
         let rel = path.clone();
         let tenant = tenant.clone();
+        let disk = match state.storage.disk_guard().await {
+            Ok(disk) => disk,
+            Err(error) => return super::io_failure(error).into_response(),
+        };
         tokio::task::spawn_blocking(move || {
+            let _disk = disk;
             let result = deleted.disk(&root, &rel, &tenant);
             (deleted, result)
         })

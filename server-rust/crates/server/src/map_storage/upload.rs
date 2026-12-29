@@ -298,7 +298,12 @@ async fn unpack_files(
         let Some(dir) = storage.path(directory) else {
             return (Err((StatusCode::BAD_REQUEST, "Invalid directory".into())), vec![]);
         };
+        let disk = match storage.disk_guard().await {
+            Ok(disk) => disk,
+            Err(error) => return (Err(super::mutate::io_failure(error)), vec![]),
+        };
         let writes = tokio::task::spawn_blocking(move || {
+            let _disk = disk;
             let mut paths = HashSet::new();
             let result = unpack(&dir, files, &template, &mut paths);
             (result, paths)

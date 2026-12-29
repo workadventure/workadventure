@@ -49,6 +49,7 @@ impl DeferredCleanup {
 
 #[derive(Default)]
 pub(super) struct RevisionState {
+    pub(super) origin: Option<super::publication::Origin>,
     // Only validated aliases participate in resource checks alongside canonical WAMs.
     pub(super) wam_alias: bool,
     pub(super) pending: Option<PendingSave>,
@@ -140,6 +141,7 @@ impl Versions {
         let generation = self.generations.get_mut(key).expect("only tracked maps can be invalidated");
         *generation += 1;
         if let Some(state) = self.revisions.get_mut(key) {
+            state.origin = None;
             state.wam_alias = false;
             state.claimed = state.written;
             state.pending = None;

@@ -51,7 +51,10 @@ impl UndoFiles {
     }
 }
 
-async fn read_bounded(reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -> io::Result<Option<Vec<u8>>> {
+pub(super) async fn read_bounded(
+    reader: impl tokio::io::AsyncRead + Unpin,
+    limit: usize,
+) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     reader.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
     if bytes.len() > limit {

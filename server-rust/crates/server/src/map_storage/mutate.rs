@@ -182,7 +182,15 @@ async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Val
     let patched = state
         .storage
         .change_objects(&[&key], async {
-            let current = state.storage.load(&key).await.map_err(read_failed)?;
+            let (current, etag) = if let Some(objects) = &state.storage.objects {
+                let (bytes, tag) = objects.get_versioned(&key, None).await.map_err(read_failed)?;
+                let tag = tag
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| (StatusCode::BAD_GATEWAY, "Storage omitted the map ETag".into()))?;
+                (bytes, Some((objects, tag)))
+            } else {
+                (state.storage.load(&key).await.map_err(read_failed)?, None)
+            };
             let storage = &state.storage;
             let guard = storage
                 .reserve_patch(&key)
@@ -190,7 +198,17 @@ async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Val
             let bytes = tokio::task::spawn_blocking(move || patch_document(&current, &ops))
                 .await
                 .map_err(|e| io_failure(std::io::Error::other(e)))??;
-            storage.store(&key, bytes).await.map_err(write_failed)?;
+            if let Some((objects, tag)) = etag {
+                objects.replace(&key, bytes.into(), tag).await.map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::ResourceBusy {
+                        (StatusCode::CONFLICT, "The map changed. Reload it before retrying the patch.".into())
+                    } else {
+                        write_failed(error)
+                    }
+                })?;
+            } else {
+                storage.store(&key, bytes).await.map_err(write_failed)?;
+            }
             Ok(guard)
         })
         .await
@@ -300,32 +318,28 @@ async fn apply_relocation(
         let (from_path, to_path) = (source.clone(), destination.clone());
         state
             .storage
-            .change_if(
-                &prefix_refs,
-                move |root| -> Result<bool, (StatusCode, String)> {
-                    let bad = || (StatusCode::BAD_REQUEST, "Invalid directory".to_owned());
-                    let from = crate::map_storage::resolve(root, &from_path).ok_or_else(bad)?;
-                    let to = crate::map_storage::resolve(root, &to_path).ok_or_else(bad)?;
-                    if to.exists() {
-                        return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
-                    }
-                    if !from.try_exists().map_err(io_failure)? || (from_path.ends_with('/') && !from.is_dir()) {
-                        return Err((StatusCode::NOT_FOUND, "Source not found".into()));
-                    }
-                    let has_wam = inspect_disk_tree(&from, false).map_err(io_failure)?
-                        || to.extension().is_some_and(|ext| ext == "wam");
-                    if let Some(parent) = to.parent() {
-                        std::fs::create_dir_all(parent).map_err(io_failure)?;
-                    }
-                    if copy {
-                        copy_all(&from, &to).map_err(io_failure)?;
-                    } else {
-                        std::fs::rename(&from, &to).map_err(io_failure)?;
-                    }
-                    Ok(has_wam)
-                },
-                Result::is_ok,
-            )
+            .change_disk(&prefix_refs, move |root| -> Result<bool, (StatusCode, String)> {
+                let bad = || (StatusCode::BAD_REQUEST, "Invalid directory".to_owned());
+                let from = crate::map_storage::resolve(root, &from_path).ok_or_else(bad)?;
+                let to = crate::map_storage::resolve(root, &to_path).ok_or_else(bad)?;
+                if to.exists() {
+                    return Err((StatusCode::CONFLICT, "Destination already exist!".into()));
+                }
+                if !from.try_exists().map_err(io_failure)? || (from_path.ends_with('/') && !from.is_dir()) {
+                    return Err((StatusCode::NOT_FOUND, "Source not found".into()));
+                }
+                let has_wam = inspect_disk_tree(&from, false).map_err(io_failure)?
+                    || to.extension().is_some_and(|ext| ext == "wam");
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent).map_err(io_failure)?;
+                }
+                if copy {
+                    copy_all(&from, &to).map_err(io_failure)?;
+                } else {
+                    std::fs::rename(&from, &to).map_err(io_failure)?;
+                }
+                Ok(has_wam)
+            })
             .await
     };
     drop(reservation);

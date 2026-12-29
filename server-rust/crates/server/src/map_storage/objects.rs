@@ -146,6 +146,14 @@ impl Objects {
     }
 
     pub(super) async fn get(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.get_versioned(path, None).await.map(|(bytes, _)| bytes)
+    }
+
+    pub(super) async fn get_versioned(
+        &self,
+        path: &str,
+        limit: Option<usize>,
+    ) -> io::Result<(Vec<u8>, Option<String>)> {
         let (object, _permit) = self.fetch(path, None, None).await.map_err(|status| {
             if status == StatusCode::NOT_FOUND {
                 io::Error::from(io::ErrorKind::NotFound)
@@ -153,11 +161,20 @@ impl Objects {
                 io::Error::other(format!("S3 GetObject: {status}"))
             }
         })?;
+        let tag = object.e_tag;
+        if let Some(limit) = limit {
+            let bytes =
+                timeout(self.request_timeout, super::attachments::read_bounded(object.body.into_async_read(), limit))
+                    .await
+                    .map_err(|_| io::ErrorKind::TimedOut)??
+                    .ok_or(io::ErrorKind::InvalidData)?;
+            return Ok((bytes, tag));
+        }
         let data = timeout(self.request_timeout, object.body.collect())
             .await
             .map_err(|_| io::ErrorKind::TimedOut)?
             .map_err(io::Error::other)?;
-        Ok(data.into_bytes().to_vec())
+        Ok((data.into_bytes().to_vec(), tag))
     }
 
     /// Incremented before dispatch, since the bucket can commit a write even when its reply is lost.
@@ -170,6 +187,24 @@ impl Objects {
     }
 
     async fn put_key(&self, key: &str, bytes: impl Into<axum::body::Bytes>) -> io::Result<()> {
+        self.write_object(key, bytes.into(), None).await.map(drop)
+    }
+
+    pub(super) async fn replace(
+        &self,
+        path: &str,
+        bytes: axum::body::Bytes,
+        etag: String,
+    ) -> io::Result<Option<String>> {
+        self.write_object(&key(path)?, bytes, Some(etag)).await
+    }
+
+    async fn write_object(
+        &self,
+        key: &str,
+        bytes: axum::body::Bytes,
+        etag: Option<String>,
+    ) -> io::Result<Option<String>> {
         let _upload = self.uploads.acquire().await.map_err(io::Error::other)?;
         let _request = self.requests.acquire().await.map_err(io::Error::other)?;
         self.writes.fetch_add(1, Ordering::Relaxed);
@@ -178,11 +213,15 @@ impl Objects {
             .bucket(&self.bucket)
             .content_type(super::read::content_type(key))
             .key(key)
-            .body(aws_sdk_s3::primitives::ByteStream::from(bytes.into()))
+            .set_if_match(etag)
+            .body(aws_sdk_s3::primitives::ByteStream::from(bytes))
             .send()
             .await
-            .map(drop)
-            .map_err(io::Error::other)
+            .map(|output| output.e_tag)
+            .map_err(|error| match error.raw_response().map(|r| r.status().as_u16()) {
+                Some(409 | 412) => io::Error::from(io::ErrorKind::ResourceBusy),
+                _ => io::Error::other(error),
+            })
     }
 
     pub(super) async fn delete(&self, path: &str) -> io::Result<()> {

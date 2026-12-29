@@ -69,10 +69,14 @@ impl Discovery {
 }
 
 pub(crate) fn map_changes_enabled(app: &AppState) -> bool {
-    app.config.moderation.as_ref().is_some_and(|settings| settings.map_token.is_some())
+    app.config.moderation.as_ref().is_some_and(Settings::coordinates_maps)
 }
 
 impl Settings {
+    pub(crate) fn coordinates_maps(&self) -> bool {
+        self.map_token.is_some()
+    }
+
     pub(crate) fn load(env: &Env) -> Result<Option<Self>, &'static str> {
         let service = env.str("SERVER_MODERATION_SERVICE");
         let local = env.str("SERVER_MODERATION_POD_IP");
