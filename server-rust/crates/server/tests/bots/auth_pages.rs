@@ -305,7 +305,7 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         "userinfo_endpoint": format!("{issuer}/userinfo"), "jwks_uri": format!("{issuer}/jwks"),
     });
     let userinfo = std::sync::Arc::new(parking_lot::Mutex::new(serde_json::json!({
-        "sub": "s", "email": "a@b.c", "matrix_url": ""
+        "sub": "s", "email": "a@b.c", "matrix_url": "", "roles": r#"["editor"]"#, "tags": ["other"]
     })));
     let info = userinfo.clone();
     let (iss, n) = (issuer.clone(), nonce.clone());
@@ -336,6 +336,9 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
         ("SECRET_KEY", "test"),
         ("OPENID_CLIENT_ID", "c"),
         ("OPENID_CLIENT_SECRET", "sec"),
+        ("OPENID_TAGS_CLAIM", "roles"),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
         ("OPENID_CLIENT_ISSUER", issuer.as_str()),
         ("PUSHER_URL", server.as_str()),
         ("MATRIX_PUBLIC_URI", "https://matrix.test"),
@@ -383,7 +386,25 @@ async fn an_openid_login_needs_a_signed_id_token_with_this_logins_nonce() {
     assert!(location.query_pairs().any(|(k, v)| k == "lang" && v == "fr"));
     let tokens: Vec<_> = location.query_pairs().filter(|(k, _)| k == "token").collect();
     assert_eq!(tokens.len(), 1);
-    assert!(wa_server::jwt::verify("test", &tokens[0].1).is_ok());
+    let token = tokens[0].1.to_string();
+    let claims = wa_server::jwt::verify("test", &token).unwrap();
+    assert_eq!(claims.tags, Some(vec!["editor".to_owned()]));
+    let room = format!("{server}/~/maps/test.wam");
+    let profile: serde_json::Value = http
+        .get(format!("{server}/me"))
+        .query(&[("token", &token), ("playUri", &room)])
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(profile["tags"], serde_json::json!(["editor"]));
+    assert_eq!(profile["canEdit"], true);
+    let (editor, _inbox) = bot_with_ids(&server, &room, "Alice", 100, 100, token, "tab", "connection").await;
+    assert!(editor.joined.can_edit);
     // The verifier is sealed: not in clear in the cookie.
     assert!(!cookies.contains(&n), "{cookies}");
 
@@ -458,6 +479,8 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
         ("OPENID_CLIENT_ID", "c"),
         ("OPENID_CLIENT_ISSUER", issuer.as_str()),
         ("OPENID_ACCESS_TYPE", "offline"),
+        ("ENABLE_MAP_EDITOR", "true"),
+        ("MAP_EDITOR_ALLOW_ALL_USERS", "false"),
         ("PUSHER_URL", "http://play.test"),
     ];
     let serve = |with_admin: bool| {
@@ -480,7 +503,7 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
         }
     };
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
-    let play_uri = "http://play.test/_/global/maps.test/m.json";
+    let play_uri = "http://play.test/~/maps/test.wam";
     let token = |access: &str, refresh: Option<&str>| {
         wa_server::jwt::create(
             "test",
@@ -535,6 +558,10 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     assert_eq!(renewed.access_token.as_deref(), Some("fresh"));
     assert_eq!((renewed.username.as_deref(), renewed.tags.clone()), (Some("New"), Some(vec!["member".to_owned()])));
     assert_eq!(r["tags"], serde_json::json!(["member"]));
+    assert_eq!(r["canEdit"], false);
+    let fresh = r["authToken"].as_str().unwrap().to_owned();
+    let (member, _inbox) = bot_with_ids(&local, play_uri, "Alice", 100, 100, fresh, "tab", "connection").await;
+    assert!(!member.joined.can_edit);
     assert!(!renewed.encrypted_refresh_token.as_deref().unwrap().contains("rotated.token"), "sealed, not in clear");
 
     for error in ["invalid_token", "invalid_grant"] {
@@ -549,6 +576,7 @@ async fn an_expired_openid_access_token_is_renewed_before_the_admin_call_with_fr
     let with_admin = serve(true).await;
     let r = me(with_admin, token("stale", Some("r1"))).await;
     assert_eq!(r.status(), 200);
+    assert_eq!(r.json::<serde_json::Value>().await.unwrap()["tags"], serde_json::json!(["admin", "member"]));
     let asked = seen.lock().last().cloned().unwrap();
     assert!(asked.contains("accessToken=fresh"), "{asked}");
 

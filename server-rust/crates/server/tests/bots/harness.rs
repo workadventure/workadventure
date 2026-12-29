@@ -416,7 +416,7 @@ pub(crate) async fn expiring_provider() -> (String, std::sync::Arc<parking_lot::
                         ));
                     }
                 }
-                Ok(axum::Json(serde_json::json!({"sub": "s", "email": "a@b.c", "username": "New", "tags": ["member"]})))
+                Ok(axum::Json(serde_json::json!({"sub": "s", "email": "a@b.c", "username": "New", "tags": r#"["member"]"#})))
             }),
         )
         .route(

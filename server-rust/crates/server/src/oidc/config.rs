@@ -184,10 +184,7 @@ pub(super) async fn same_domain(state: &AppState, play_uri: &str) -> bool {
 /// The username, locale and tags of the provider's claims, under the configured claim names.
 pub(super) fn identity(oidc: &OidcConfig, info: &Value) -> (Option<String>, Option<String>, Option<Vec<String>>) {
     let text = |k: &str| info[k].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-    let tags = match &info[oidc.tags_claim.as_str()] {
-        Value::Array(a) => Some(a.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()),
-        _ => None,
-    };
+    let tags = crate::jwt::tags(&info[oidc.tags_claim.as_str()]).unwrap_or_default();
     (text(&oidc.username_claim), text(&oidc.locale_claim), tags)
 }
 

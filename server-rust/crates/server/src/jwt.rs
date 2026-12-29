@@ -34,7 +34,7 @@ pub(crate) fn is_logged(access_token: Option<&str>) -> bool {
 }
 
 /// Tags may come as a JSON-encoded string (AuthTokenData's preprocess).
-fn tags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+pub(crate) fn tags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum T {
@@ -44,7 +44,10 @@ fn tags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D
     Ok(match Option::<T>::deserialize(d)? {
         None => None,
         Some(T::List(l)) => Some(l),
-        Some(T::Text(s)) => Some(serde_json::from_str(&s).unwrap_or_else(|_| vec![s])),
+        Some(T::Text(s)) => match serde_json::from_str::<serde_json::Value>(&s) {
+            Ok(value) => Some(serde_json::from_value(value).map_err(serde::de::Error::custom)?),
+            Err(_) => Some(vec![s]),
+        },
     })
 }
 
@@ -200,6 +203,18 @@ mod tests {
         let claims = Claims { identifier: "abc".into(), tags: Some(vec!["admin".into()]), ..Claims::default() };
         assert_eq!(create_at("s3cr3t", claims.clone(), 4102444800 - VALIDITY_SECS), from_jose);
         assert_eq!(verify_at("s3cr3t", from_jose, 0), Ok(claims));
+    }
+
+    #[test]
+    fn tags_accept_single_names_and_lists_but_never_partial_lists() {
+        use serde_json::json;
+        for claim in [json!("editor"), json!(["editor"]), json!(r#"["editor"]"#)] {
+            assert_eq!(tags(&claim).unwrap(), Some(vec!["editor".to_owned()]));
+        }
+        assert_eq!(tags(&json!("[]")).unwrap(), Some(vec![]));
+        for claim in [json!(["editor", 42]), json!(r#"["editor",42]"#), json!("true")] {
+            assert!(tags(&claim).is_err());
+        }
     }
 
     #[test]

@@ -144,7 +144,10 @@ fn merge_userinfo(body: &mut Value, info: Option<&Value>) {
     }
     if let (Some(b), Some(i)) = (body.as_object_mut(), info.as_object()) {
         for (k, v) in i {
-            b.insert(k.clone(), v.clone());
+            // Room access already resolved the configured claim or the Admin's tag list.
+            if k != "tags" {
+                b.insert(k.clone(), v.clone());
+            }
         }
     }
 }
