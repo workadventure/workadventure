@@ -34,12 +34,7 @@ impl SentryConfig {
 
     fn envelope_url(value: &str) -> Option<reqwest::Url> {
         let mut dsn = reqwest::Url::parse(value).ok()?;
-        if !matches!(dsn.scheme(), "http" | "https")
-            || dsn.host_str().is_none()
-            || dsn.password().is_some()
-            || dsn.query().is_some()
-            || dsn.fragment().is_some()
-        {
+        if !matches!(dsn.scheme(), "http" | "https") || dsn.host_str().is_none() {
             return None;
         }
         let public_key = dsn.username().to_owned();
@@ -50,7 +45,10 @@ impl SentryConfig {
             dsn.path_segments()?.filter(|segment| !segment.is_empty()).map(str::to_owned).collect::<Vec<_>>();
         let project_id = segments.pop()?;
         let prefix = if segments.is_empty() { String::new() } else { format!("/{}/", segments.join("/")) };
+        // Older Sentry servers issue `public:secret`. Like the Sentry SDK, send only the public key.
         dsn.set_username("").ok()?;
+        dsn.set_password(None).ok()?;
+        dsn.set_fragment(None);
         dsn.set_path(&format!("{prefix}api/{project_id}/envelope/"));
         dsn.set_query(None);
         dsn.query_pairs_mut()

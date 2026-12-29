@@ -10,6 +10,7 @@ use axum::routing::get;
 
 use crate::AppState;
 use crate::metrics;
+use crate::observability::intentional_refusal;
 
 /// Forwarding headers list the public hop first, followed by internal proxies.
 pub(crate) fn first_hop<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -67,9 +68,7 @@ async fn api_version(State(state): State<AppState>) -> Response {
 }
 
 fn intentional_not_ready(body: &'static str) -> Response {
-    let mut response = (StatusCode::SERVICE_UNAVAILABLE, body).into_response();
-    response.extensions_mut().insert(crate::observability::IntentionalNotReady);
-    response
+    intentional_refusal((StatusCode::SERVICE_UNAVAILABLE, body))
 }
 
 async fn main_port_metrics(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -77,7 +76,7 @@ async fn main_port_metrics(State(state): State<AppState>, headers: HeaderMap) ->
         return StatusCode::NOT_FOUND.into_response();
     }
     if state.config.prometheus_token.is_none() {
-        return (StatusCode::NOT_IMPLEMENTED, "Prometheus endpoint is disabled.").into_response();
+        return intentional_refusal((StatusCode::NOT_IMPLEMENTED, "Prometheus endpoint is disabled."));
     }
     serve_metrics(&state, &headers)
 }

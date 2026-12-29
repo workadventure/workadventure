@@ -71,7 +71,7 @@ impl AdminListener {
 
 pub async fn ws_admin_rooms(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     if *state.shutdown.borrow() {
-        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return crate::observability::intentional_refusal(axum::http::StatusCode::SERVICE_UNAVAILABLE);
     }
     let Some(secret) = state.config.raw.get("ADMIN_SOCKETS_TOKEN").filter(|v| !v.is_empty()).cloned() else {
         return axum::http::StatusCode::NOT_FOUND.into_response();

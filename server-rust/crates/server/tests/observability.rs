@@ -682,6 +682,83 @@ async fn intentional_readiness_503s_are_not_captured_but_other_503s_are() {
     assert_eq!(batch["batch"][0]["properties"]["$exception_list"][0]["value"], "HTTP 503 response");
 }
 
+async fn sentry_sink(captures: &Captures) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let sink = Router::new().route("/api/42/envelope/", post(capture)).with_state(captures.clone());
+    tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+    address
+}
+
+#[tokio::test]
+async fn a_deliberate_refusal_is_answered_without_an_error_report() {
+    let captures = Captures::default();
+    let address = sentry_sink(&captures).await;
+    let mut config = Config::load(raw(&[
+        ("SECRET_KEY", "test-key".into()),
+        ("ADMIN_SOCKETS_TOKEN", "fixture".into()),
+        ("SENTRY_DSN_PUSHER", format!("http://public-key@{address}/42")),
+    ]))
+    .unwrap();
+    config.max_connections = Some(0);
+    let state = AppState::new(config);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = listener.local_addr().unwrap();
+    let app = wa_server::router(state.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let disabled = reqwest::get(format!("http://{server}/metrics")).await.unwrap();
+    assert_eq!(disabled.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(disabled.text().await.unwrap(), "Prometheus endpoint is disabled.");
+
+    let refused = async |path: &str| {
+        let error = tokio_tungstenite::connect_async(format!("ws://{server}{path}")).await.unwrap_err();
+        let tokio_tungstenite::tungstenite::Error::Http(response) = error else { panic!("{path}: {error}") };
+        assert_eq!(response.status(), 503, "{path}");
+    };
+    refused("/ws/room").await;
+    state.shutdown.send_replace(true);
+    refused("/ws/room").await;
+    refused("/ws/admin/rooms").await;
+
+    state.observability.flush().await;
+    let reports = captures.0.lock().unwrap();
+    let reported: Vec<_> =
+        reports.iter().map(|(_, body)| sentry_event(body)["exception"]["values"][0]["value"].clone()).collect();
+    assert_eq!(reported, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_legacy_dsn_reports_with_its_public_key_only() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let sink = Router::new().route(
+        "/api/42/envelope/",
+        post(move |uri: Uri, headers: HeaderMap| async move {
+            seen.lock().unwrap().push((uri.query().unwrap_or_default().to_owned(), headers));
+            StatusCode::OK
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+    for dsn in [format!("http://public:legacy-secret@{address}/42"), format!("http://public@{address}/42?timeout=5#x")]
+    {
+        let config = raw(&[("SECRET_KEY", "test-key".into()), ("SENTRY_DSN_PUSHER", dsn.clone())]);
+        let config = Config::load(config).unwrap();
+        let observability = Arc::new(observability::Observability::new(&config.raw, reqwest::Client::new()));
+        observability.capture(ErrorReport::new("PusherError", "pusher failed", "pusher.error"));
+        observability.flush().await;
+
+        let requests = std::mem::take(&mut *requests.lock().unwrap());
+        assert_eq!(requests.len(), 1, "the error reaches the project of {dsn}");
+        let (query, headers) = &requests[0];
+        assert!(query.contains("sentry_key=public&"), "{query}");
+        assert!(!query.contains("legacy-secret") && !query.contains("timeout"), "{query}");
+        assert!(!headers.contains_key("authorization"), "only the public key is sent");
+    }
+}
+
 #[tokio::test]
 async fn pending_reports_are_capped_and_flush_requests_are_single_flight() {
     let captures = GatedCaptures::default();

@@ -32,7 +32,7 @@ impl AdminEvent {
 
     async fn relay(&self, app: &AppState) -> bool {
         let Some(settings) = &app.config.moderation else { return true };
-        let Some(token) = &settings.event_token else { return true };
+        let Some(token) = &settings.event_token else { return self.stays_local(app) };
         let coverage = if matches!(self, Self::Global(_)) { Coverage::BestEffort } else { Coverage::Complete };
         delivery::visit(app, settings, coverage, |mut client| async move {
             match self {
@@ -45,6 +45,15 @@ impl AdminEvent {
         .await
         .into_iter()
         .all(|reply| reply.is_some())
+    }
+
+    /// Whether this replica alone reaches every target, so that nothing is lost without a relay credential.
+    fn stays_local(&self, app: &AppState) -> bool {
+        match self {
+            Self::Refresh(m) => !routing::grpc::remote(app, &m.room_id),
+            Self::External(m) => !m.room_id.as_deref().is_some_and(|room| routing::grpc::remote(app, room)),
+            Self::Global(_) => routing::grpc::other_slots(app).next().is_none(),
+        }
     }
 
     async fn local(&self, app: &AppState) -> bool {

@@ -166,7 +166,9 @@ async fn during_admission(
     let mut stop = shutdown.subscribe();
     tokio::select! {
         biased;
-        _ = stop.wait_for(|stopping| *stopping) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        _ = stop.wait_for(|stopping| *stopping) => {
+            crate::observability::intentional_refusal(StatusCode::SERVICE_UNAVAILABLE)
+        }
         result = timeout(Duration::from_secs(30),connect) => {
             result.ok().flatten().unwrap_or_else(||StatusCode::SERVICE_UNAVAILABLE.into_response())
         }
@@ -229,7 +231,8 @@ async fn forward(mut request: Request, slot: usize, routing: &RoomRouting, addre
     }
     let mut response = sender.send_request(upstream.body(Body::empty()).ok()?).await.ok()?;
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
-        return None;
+        // The owner sends Retry-After only when it refuses admission. Any other answer is a fault.
+        return response.headers().contains_key(header::RETRY_AFTER).then(ws::unavailable);
     }
     let downstream = hyper::upgrade::on(&mut request);
     let upstream = hyper::upgrade::on(&mut response);

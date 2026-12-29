@@ -13,6 +13,14 @@ pub(crate) enum Targets {
 }
 
 impl Targets {
+    /// Whether this replica alone reaches every room, so that nothing is lost without a relay credential.
+    fn stay_local(&self, app: &AppState) -> bool {
+        match self {
+            Self::Exact(rooms) => !rooms.iter().any(|room| routing::grpc::remote(app, room)),
+            Self::Maps { maps, .. } => maps.is_empty() || routing::grpc::other_slots(app).next().is_none(),
+        }
+    }
+
     fn select(&self, live: impl FnOnce() -> Vec<String>) -> Cow<'_, IndexSet<String>> {
         match self {
             Self::Exact(rooms) => Cow::Borrowed(rooms),
@@ -88,7 +96,7 @@ async fn relay(app: &AppState, targets: &Targets, action: Action<'_>) -> bool {
         Action::Ban { .. } => &settings.ban_token,
         Action::Message(_) | Action::Capacity => &settings.announcement_token,
     };
-    let Some(token) = credential else { return true };
+    let Some(token) = credential else { return targets.stay_local(app) };
     if match targets {
         Targets::Exact(rooms) => rooms.is_empty(),
         Targets::Maps { maps, .. } => maps.is_empty(),
