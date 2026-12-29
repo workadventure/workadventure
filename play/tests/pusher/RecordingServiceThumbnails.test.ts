@@ -12,11 +12,27 @@ vi.mock("../../src/pusher/enums/EnvironmentVariable", async () => ({
 
 const listedKeys: string[] = [];
 const listPrefixes: (string | undefined)[] = [];
+const deleted: string[] = [];
+let failedKey: string | undefined;
+let pagination: "stalled" | "split" | undefined;
 
 vi.mock("@aws-sdk/client-s3", () => ({
     S3Client: class {
-        send(command: { input: { Prefix?: string } }) {
+        send(command: { input: { Prefix?: string; Key?: string; Marker?: string } }) {
+            if (command.input.Key) {
+                if (command.input.Key === failedKey) return Promise.reject(new Error("Delete failed"));
+                deleted.push(command.input.Key);
+                return Promise.resolve({});
+            }
             listPrefixes.push(command.input.Prefix);
+            if (pagination === "stalled" && listPrefixes.length <= 2) {
+                return Promise.resolve({ Contents: [{ Key: listedKeys[0] }], IsTruncated: true });
+            }
+            if (pagination === "split") {
+                const first = !command.input.Marker;
+                const page = first ? listedKeys.slice(0, 1) : listedKeys.slice(1);
+                return Promise.resolve({ Contents: page.map((Key) => ({ Key })), IsTruncated: first });
+            }
             return Promise.resolve({
                 Contents: listedKeys
                     .filter((key) => !command.input.Prefix || key.startsWith(command.input.Prefix))
@@ -61,6 +77,68 @@ function givenRecording(thumbnailCount: number): void {
 describe("RecordingService thumbnails", () => {
     beforeEach(() => {
         listPrefixes.length = 0;
+        deleted.length = 0;
+        failedKey = undefined;
+        pagination = undefined;
+    });
+
+    it("keeps manifests, partial uploads and nested files out of recordings and previews", async () => {
+        givenRecording(2);
+        const video = listedKeys[0];
+        const frame = `${USER}/thumbnail-${TIMESTAMP}_10.jpeg`;
+        listedKeys.push(
+            frame,
+            `${video}.json`,
+            `${USER}/archive/recording-${TIMESTAMP}.mp4`,
+            `${USER}/thumbnail-${TIMESTAMP}_3.json`,
+            `${USER}/thumbnail-${TIMESTAMP}_poster.jpg`,
+            `${USER}/recording-2026-09-12T10:00:00.mp4.partial`,
+        );
+        const records = await RecordingService.getRecords(USER);
+        expect(records).toHaveLength(1);
+        expect(records[0].videoFile?.key).toBe(video);
+        expect(records[0].posterUrl).toBe(`signed:${thumbnailKey(2)}`);
+        expect(await RecordingService.getThumbnailUrls(USER, `recording-${TIMESTAMP}`)).toEqual([
+            `signed:${thumbnailKey(2)}`,
+            `signed:${frame}`,
+        ]);
+        expect(await RecordingService.deleteRecord(USER, `recording-${TIMESTAMP}.mp4`)).toBe(true);
+        expect(deleted).toEqual([thumbnailKey(1), thumbnailKey(2), frame, video]);
+    });
+
+    it("keeps the video available for retry when deleting a thumbnail fails", async () => {
+        givenRecording(2);
+        failedKey = thumbnailKey(2);
+        expect(await RecordingService.deleteRecord(USER, `recording-${TIMESTAMP}.mp4`)).toBe(false);
+        expect(deleted).not.toContain(listedKeys[0]);
+    });
+
+    it("stops before deletion if a truncated listing repeats its last key", async () => {
+        givenRecording(2);
+        pagination = "stalled";
+        expect(await RecordingService.deleteRecord(USER, `recording-${TIMESTAMP}.mp4`)).toBe(false);
+        expect(listPrefixes).toHaveLength(2);
+        expect(deleted).toEqual([]);
+    });
+
+    it("continues from the last key when S3 omits the next marker", async () => {
+        givenRecording(2);
+        pagination = "split";
+        const records = await RecordingService.getRecords(USER);
+        expect(records[0].posterUrl).toBe(`signed:${thumbnailKey(2)}`);
+        expect(listPrefixes).toHaveLength(2);
+    });
+
+    it("orders full-width frame numbers and skips numbers outside the archive format", async () => {
+        givenRecording(1);
+        const prefix = `${USER}/thumbnail-${TIMESTAMP}_`;
+        const earlier = `${prefix}9007199254740992.jpg`;
+        const later = `${prefix}9007199254740993.jpg`;
+        listedKeys.push(later, earlier, `${prefix}18446744073709551616.jpg`);
+        expect(await RecordingService.getThumbnailUrls(USER, `recording-${TIMESTAMP}`)).toEqual([
+            `signed:${earlier}`,
+            `signed:${later}`,
+        ]);
     });
 
     it("puts a single poster in the recordings list, whatever the recording length", async () => {
