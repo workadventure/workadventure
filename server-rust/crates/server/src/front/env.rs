@@ -154,8 +154,8 @@ pub(super) fn posthog_browser_context(config: &Config) -> String {
 
 /// GenerateCustomColors.getStringPalette: `chroma.scale(["white", color, "black"]).colors(12)` as HSL CSS
 /// variables, 50 and 100 to 900 (500 unsuffixed). Empty for no colour or an unreadable one.
-pub fn string_palette(hex: Option<&str>, prefix: &str) -> String {
-    let Some(rgb) = hex.and_then(parse_hex) else { return String::new() };
+pub fn string_palette(color: Option<&str>, prefix: &str) -> String {
+    let Some(rgb) = color.and_then(parse_brand_color) else { return String::new() };
     let lerp = |a: [f64; 3], b: [f64; 3], t: f64| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
     let colors: Vec<[f64; 3]> = (0..12)
         .map(|i| {
@@ -176,23 +176,17 @@ pub fn string_palette(hex: Option<&str>, prefix: &str) -> String {
     out
 }
 
-fn parse_hex(s: &str) -> Option<[f64; 3]> {
-    let s = s.trim();
-    let hex = s.strip_prefix('#').unwrap_or(s);
-    // Chroma validates alpha but getHslColor emits only RGB-derived channels.
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let width = match hex.len() {
-        3 | 4 => 1,
-        6 | 8 => 2,
-        _ => return None,
+fn parse_brand_color(value: &str) -> Option<[f64; 3]> {
+    let value = value.trim();
+    // Chroma also accepts bare hex colors.
+    let color: css_color::Srgb = if matches!(value.len(), 3 | 4 | 6 | 8) && value.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        format!("#{value}").parse().ok()?
+    } else {
+        value.parse().ok()?
     };
-    let channel = |i: usize| {
-        let byte = u8::from_str_radix(&hex[i * width..(i + 1) * width], 16).ok()?;
-        Some(f64::from(if width == 1 { byte * 17 } else { byte }))
-    };
-    Some([channel(0)?, channel(1)?, channel(2)?])
+    // The palette uses only RGB channels, even when the input specifies alpha.
+    Some([color.red, color.green, color.blue].map(|c| f64::from(c * 255.0)))
 }
 
 /// chroma's hsl(), as getHslColor prints it: `H S% L%`, a grey's hue 0.

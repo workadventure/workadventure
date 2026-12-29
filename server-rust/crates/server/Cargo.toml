@@ -28,6 +28,7 @@ tower-http = { version = "0.6", features = ["fs"] }
 base64 = "0.22"
 bytes.workspace = true
 brotli = "8.0.2"
+css-color = "0.2.8"
 dashmap.workspace = true
 flate2 = "1.1.10"
 # FxHash for the hot maps keyed by internal ids (no attacker-chosen keys): SipHash was the top cost of the fan-out.

@@ -152,6 +152,7 @@ mod tests {
                 };
                 axum::Json(json!({
                     "group": "acme", "mapUrl": "https://maps.test/a.json", "metatags": {"title": title},
+                    "primaryColor":"rgb(255, 0, 0)", "backgroundColor":"rebeccapurple",
                     "redirectUrl": "/wrong", "unexpected": "hidden"
                 }))
             }),
@@ -164,7 +165,8 @@ mod tests {
         let mut state = AppState::new(config);
         let client = reqwest::Client::new();
         state.admin = Some(crate::admin_api::AdminApi::with(&base, "test", json!({}), client.clone()));
-        *state.front.template.write() = Some(Template::parse("<title>{{ title }}</title>{{ description }}").unwrap());
+        *state.front.template.write() =
+            Some(Template::parse("<title>{{ title }}</title>{{ description }}{{{ cssVariablesOverride }}}").unwrap());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, crate::router(state)).await.unwrap() });
@@ -205,7 +207,10 @@ mod tests {
                 assert!(response.headers().get_all(header::VARY).iter().any(|v| v == "Accept-Language"));
             }
             assert!(page.headers().get_all(header::VARY).iter().any(|v| v == "Accept-Encoding"));
-            assert_eq!(page.text().await.unwrap(), format!("<title>{title}</title>{description}"));
+            let html = page.text().await.unwrap();
+            assert!(html.starts_with(&format!("<title>{title}</title>{description}<style>")));
+            assert!(html.contains("--secondary-600: 0 100% 45%;"));
+            assert!(html.contains("--contrast-600: 270 50% 36%;"));
             let manifest: Value = manifest.json().await.unwrap();
             assert_eq!(manifest["name"], title);
             assert_eq!(manifest["shortcuts"][0]["name"], title);
@@ -370,10 +375,23 @@ mod tests {
     #[test]
     fn brand_palettes_validate_alpha_but_use_only_rgb_channels() {
         let red = string_palette(Some("#ff0000"), "secondary");
-        for color in ["#f008", "F00F", "#ff000000", "ff000080", "#FF0000FF"] {
+        for color in [
+            "#f008",
+            "F00F",
+            "#ff000000",
+            "ff000080",
+            "#FF0000FF",
+            "red",
+            "rgb(255, 0, 0)",
+            "rgba(255, 0, 0, .5)",
+            "rgb(100% 0% 0% / 0.2)",
+            "hsl(0, 100%, 50%)",
+        ] {
             assert_eq!(string_palette(Some(color), "secondary"), red, "{color}");
         }
-        for invalid in ["#fffg", "#ff0000zz", "##ff0000", "#ff0é"] {
+        for invalid in
+            ["#fffg", "#ff0000zz", "##ff0000", "#ff0é", "rgb(255, 0)", "red; color: blue", "rgb(255, 0, 0)</style>"]
+        {
             assert_eq!(string_palette(Some(invalid), "secondary"), "", "{invalid}");
         }
     }

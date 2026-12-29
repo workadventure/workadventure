@@ -912,6 +912,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "css-color"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42aaeae719fd78ce501d77c6cdf01f7e96f26bcd5617a4903a1c2b97e388543a"
+
+[[package]]
 name = "ctutils"
 version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4057,6 +4063,7 @@ dependencies = [
  "base64 0.22.1",
  "brotli",
  "bytes",
+ "css-color",
  "dashmap",
  "flate2",
  "form_urlencoded",
