@@ -1273,3 +1273,26 @@ Cargo built the three test binaries in Docker. A temporary launcher passed
 the service script's ports to those binaries in a host-network container.
 All 29 service tests passed, including the new storage test. The 105 regular
 map storage tests, formatting and Clippy passed separately.
+
+## 2026-12-29 — Stable room ownership across Rust gateways
+
+With routing enabled, two gateways agree on the room owner before the
+WebSocket upgrade. The Helm chart uses a fixed StatefulSet and a headless
+Service. Changing the replica count requires draining the old group.
+
+On the remote VM, an isolated container mapped two pod names to distinct
+loopback addresses. Two Rust processes accepted three sessions through
+different gateways. Both owner assignments passed the invitation, tab
+dismissal, movement, reconnect and departure checks. After the owner
+stopped, the surviving gateway returned 503 for the affected room and
+accepted another room it owned. This exercised real WebSockets with
+simulated pod DNS. Helm rendering passed separately. Room API gRPC and
+spaces spanning rooms still require separate routing.
+
+All 810 regular server tests passed. The first service run timed out
+waiting for the final Synapse departure. Power restoration can be visible
+before Redis records the previous cleanup. The test now acquires the
+same room lease before advancing a visit's deadline.
+All 29 service tests passed with Redis, Synapse, LiveKit and RustFS.
+The expiry case also passed independently on a fresh stack. Formatting
+and Clippy passed.

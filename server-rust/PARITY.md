@@ -757,7 +757,20 @@ single one-second deadline. An inbound request reads only that server's rooms, s
 do not recursively query one another. An incomplete reply set prevents preview
 and limits a submitted ban to the account. Browser previews receive names and
 flags only. The shared protobuf schema comes from `messages/protos/services.proto`.
-Discovery does not distribute room ownership.
+Room ownership is opt-in. With `SERVER_ROOM_ROUTING_TOKEN` and
+`SERVER_ROOM_ROUTING_POD`, the WebSocket gateway hashes the exact decoded
+`roomId` used by the room actor. The first eight SHA-256 bytes, interpreted
+as an unsigned big-endian integer modulo the fixed replica count, select
+the StatefulSet ordinal. Pod IP changes preserve the assignment.
+
+A remote join resolves only the owner's pod record. Before passing the
+browser protocol token, the gateway verifies a fresh HMAC challenge on the
+same private connection for the service, workload, ordinal and group size.
+The owner checks the routing credential and assignment before accepting
+the upgrade. Frames flow in both directions without translation. The owner
+retains the nonce history and enforces the normal session budgets. There
+is no fallback to another actor on DNS, credential or transport failure.
+See `../contrib/helm/README.md` for deployment limits and rollback.
 
 A separate `SERVER_MODERATION_BAN_TOKEN` enables `RoomManager.ban` on the private
 listener. It must differ from the lookup credential. The originating server
