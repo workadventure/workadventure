@@ -112,7 +112,14 @@ async fn legacy_digest_strategy_coexists_with_basic_and_bearer_flags() {
     let http = client();
     let url = format!("{maps}/");
     let nonce = challenge(&http, &url).await;
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "alice:fixture");
+    for invalid in ["BearerX test-token", "bearer TEST-TOKEN", "Bearer ", &format!("BasicX {encoded}")] {
+        let response = http.get(&url).header(AUTHORIZATION, invalid).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
     for request in [
+        http.get(&url).header(AUTHORIZATION, format!("bAsIc {encoded}")),
+        http.get(&url).header(AUTHORIZATION, "BEARER test-token"),
         http.get(&url).header(AUTHORIZATION, authorization(&nonce, 1, "GET", "/")),
         http.get(&url).basic_auth("alice", Some("fixture")),
         http.get(&url).bearer_auth("test-token"),

@@ -722,7 +722,8 @@ fn send_map_update(state: &AppState, domain: &str, map: Option<&str>, initial: b
     }
     let observability = state.observability.clone();
     state.storage.spawn_write(async move {
-        if let Err(e) = request.send().await.and_then(reqwest::Response::error_for_status) {
+        if let Err(e) = crate::admin_api::send_for_headers(request).await.and_then(reqwest::Response::error_for_status)
+        {
             let message = match e.status() {
                 Some(status) => format!("Map update webhook returned HTTP {}", status.as_u16()),
                 None => "Map update webhook request failed".to_owned(),
@@ -866,14 +867,17 @@ async fn authenticate(state: &AppState, headers: &HeaderMap, method: &Method, ta
     {
         return None;
     }
+    let (scheme, credentials) = auth.split_once(' ').unwrap_or_default();
+    let token = credentials.trim();
     if let Some(expected) = &schemes.basic
-        && let Some(encoded) = auth.strip_prefix("Basic ")
-        && base64::engine::general_purpose::STANDARD.decode(encoded.trim()).is_ok_and(|decoded| &decoded == expected)
+        && scheme.eq_ignore_ascii_case("Basic")
+        && base64::engine::general_purpose::STANDARD.decode(token).is_ok_and(|decoded| &decoded == expected)
     {
         return None;
     }
     if let Some(bearer) = &schemes.bearer
-        && let Some(token) = auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty())
+        && scheme.eq_ignore_ascii_case("Bearer")
+        && !token.is_empty()
     {
         if bearer.token.as_deref() == Some(token) {
             return None;

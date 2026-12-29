@@ -46,15 +46,13 @@ pub(super) async fn authorized(state: &crate::AppState, validator: &reqwest::Url
     if grant.as_deref().is_some_and(|expires| expires.is_some_and(|end| end > start)) {
         return true;
     }
-    let Ok(response) = state
+    let request = state
         .http
         .get(validator.clone())
         .query(&[("domain", domain)])
         .header("X-API-Key", token)
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-    else {
+        .timeout(Duration::from_secs(10));
+    let Ok(response) = crate::admin_api::send_for_headers(request).await else {
         return false;
     };
     if matches!(response.status(), StatusCode::OK | StatusCode::NON_AUTHORITATIVE_INFORMATION)

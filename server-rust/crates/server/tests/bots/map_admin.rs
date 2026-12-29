@@ -8,6 +8,7 @@ use axum::{
     Json, Router,
     extract::Query,
     http::{HeaderMap, StatusCode},
+    response::IntoResponse,
     routing::{get, post},
 };
 use serde_json::{Value, json};
@@ -507,6 +508,17 @@ async fn only_production_reuses_explicit_map_grants_for_the_same_domain_and_toke
                 counter.fetch_add(1, Ordering::SeqCst);
                 async move {
                     let (status, policy) = match headers["x-api-key"].to_str().unwrap() {
+                        "truncated" => {
+                            let short = futures_util::stream::once(async {
+                                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                                Ok::<_, std::io::Error>("x")
+                            });
+                            return axum::response::Response::builder()
+                                .header("cache-control", "max-age=60")
+                                .header("content-length", "10")
+                                .body(axum::body::Body::from_stream(short))
+                                .unwrap();
+                        }
                         "denied" => (StatusCode::FORBIDDEN, "max-age=60"),
                         "fresh" => {
                             parallel.wait().await;
@@ -514,7 +526,7 @@ async fn only_production_reuses_explicit_map_grants_for_the_same_domain_and_toke
                         }
                         _ => (StatusCode::OK, "max-age=60"),
                     };
-                    (status, [("cache-control", policy)])
+                    (status, [("cache-control", policy)]).into_response()
                 }
             }),
         );
@@ -546,13 +558,14 @@ async fn only_production_reuses_explicit_map_grants_for_the_same_domain_and_toke
         assert_eq!(check("a.test", "two").await, 400);
         for _ in 0..2 {
             assert_eq!(check("a.test", "denied").await, 401);
+            assert_eq!(check("a.test", "truncated").await, 401);
         }
         let pair =
             tokio::time::timeout(WAIT, async { tokio::join!(check("a.test", "fresh"), check("a.test", "fresh")) })
                 .await
                 .unwrap();
         assert_eq!(pair, (StatusCode::BAD_REQUEST, StatusCode::BAD_REQUEST));
-        assert_eq!(calls.load(Ordering::SeqCst), expected + 6);
+        assert_eq!(calls.load(Ordering::SeqCst), expected + 8);
         task.abort();
     }
 }
@@ -566,7 +579,7 @@ async fn direct_writes_notify_the_authorized_world_instead_of_the_upload_proxy()
         builder
             .header("x-forwarded-host", "proxy.test")
             .header("x-map-storage-host", "tenant.test:8443")
-            .bearer_auth("delegated")
+            .header("authorization", "bEaReR delegated")
     };
     let single = json!({"action":"update","domain":"tenant.test:8443","mapPath":"maps/team.wam"});
     let rebuild = json!({"action":"update","domain":"tenant.test:8443"});
