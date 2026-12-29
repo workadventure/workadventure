@@ -523,6 +523,12 @@ async fn s3_http_mutations_are_visible_in_map_lists_and_conditional_reads() {
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let path = format!("{maps}/world/a.wam");
     let generation = state.storage.generation("world/a.wam");
+    for request in [http.patch(&path).json(&json!([])), http.delete(&path)] {
+        let missing = request.bearer_auth("token").send().await.unwrap();
+        assert_eq!(missing.status(), 404);
+        assert_eq!(missing.headers()["cache-control"], "no-store");
+        assert_eq!(state.storage.generation("world/a.wam"), generation);
+    }
     http.put(&path)
         .bearer_auth("token")
         .header("content-type", "application/octet-stream")

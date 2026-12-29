@@ -573,9 +573,7 @@ async fn apply_delete(state: AppState, path: String, domain: String, tenant: Str
         .await;
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) if path.ends_with(".wam") && e.kind() == io::ErrorKind::NotFound => {
-            (StatusCode::INTERNAL_SERVER_ERROR, "File not found").into_response()
-        }
+        Err(e) if path.ends_with(".wam") && e.kind() == io::ErrorKind::NotFound => super::missing_wam(),
         Err(e) => super::io_failure(e).into_response(),
     }
 }

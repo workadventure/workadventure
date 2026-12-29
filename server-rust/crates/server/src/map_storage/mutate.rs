@@ -170,12 +170,17 @@ pub(super) async fn patch(state: AppState, path: String, request: Request) -> Re
     state.storage.clone().finish_mutation(apply_patch(state, path, domain, ops)).await
 }
 
+fn missing_wam() -> Response {
+    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], "File not found").into_response()
+}
+
 async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Value>) -> Response {
     let read_failed = |error: std::io::Error| {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(%error, "could not read a storage file");
+        if error.kind() == std::io::ErrorKind::NotFound {
+            return (StatusCode::NOT_FOUND, String::new());
         }
-        (StatusCode::INTERNAL_SERVER_ERROR, "File not found".to_owned())
+        tracing::warn!(%error, "could not read a storage file");
+        (StatusCode::INTERNAL_SERVER_ERROR, "Could not read the file".to_owned())
     };
     let write_failed = |_: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, "Could not write the file".to_owned());
     let key = object_key(&path);
@@ -214,6 +219,9 @@ async fn apply_patch(state: AppState, path: String, domain: String, ops: Vec<Val
         .await
         .map(drop);
     if let Err((status, message)) = patched {
+        if status == StatusCode::NOT_FOUND {
+            return missing_wam();
+        }
         if status == StatusCode::BAD_REQUEST {
             return (status, [(header::CONTENT_TYPE, "application/json")], message).into_response();
         }
@@ -926,7 +934,13 @@ mod tests {
         let key = "office.wam";
         let headers = HeaderMap::new();
         let generation = storage.generation(key);
-        assert_eq!(delete(state.clone(), key.into(), &headers).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        for response in [
+            apply_patch(state.clone(), key.into(), String::new(), vec![]).await,
+            delete(state.clone(), key.into(), &headers).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        }
         assert_eq!(storage.generation(key), generation);
         let edit = storage.claim(key, generation, 0).unwrap();
         let revision = edit.revision();
