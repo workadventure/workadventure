@@ -708,6 +708,47 @@ mod tests {
         server.abort();
     }
 
+    /// A listening server and the URL of a fresh connection to it.
+    async fn serve(state: &AppState) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, crate::router(state.clone())).into_future());
+        format!("ws://{address}/ws/room?{BASE}")
+    }
+
+    #[tokio::test]
+    async fn a_full_resume_cache_does_not_refuse_new_connections() {
+        let state = state(&[("SERVER_RESUME_BUDGET_MB", "1")]);
+        let url = serve(&state).await;
+        let limits = crate::resume::ResumeLimits {
+            retention: std::time::Duration::from_secs(30),
+            max_frames: None,
+            max_bytes: None,
+        };
+        let mut busy = crate::resume::ResumeStore::new(limits, state.budgets.resume.clone());
+        for nonce in 1..=200 {
+            busy.add(nonce, vec![0; 10 * 1024].into(), std::time::Instant::now());
+        }
+        assert!(!busy.can_resume_after(0, std::time::Instant::now()), "the cache must be evicting");
+        let (_socket, response) = tokio_tungstenite::connect_async(url).await.expect("refused by a healthy server");
+        assert_eq!(response.status(), 101);
+    }
+
+    #[tokio::test]
+    async fn frames_about_to_be_written_do_not_refuse_new_connections() {
+        use crate::outbox::{Frame, Limits, Outbox};
+        let state = state(&[("SERVER_OUTBOX_BUDGET_MB", "1")]);
+        let url = serve(&state).await;
+        let peer = Outbox::new(Limits::default(), state.budgets.outboxes.clone(), state.config.batch);
+        peer.push(Frame::RoomSnapshot(vec![0; 2 * 1024 * 1024].into())).unwrap();
+        let writer = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            peer.drain()
+        };
+        let (joined, _) = tokio::join!(tokio_tungstenite::connect_async(url), writer);
+        assert_eq!(joined.expect("refused by a healthy server").1.status(), 101);
+    }
+
     #[tokio::test]
     async fn a_renewed_token_resumes_its_own_users_connection() {
         use futures_util::StreamExt;

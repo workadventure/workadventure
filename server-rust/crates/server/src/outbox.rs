@@ -708,6 +708,21 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_within_one_batch_never_closes_the_queue() {
+        let budget = Arc::new(Budget::new(LAGGING_BYTES));
+        let now = Instant::now();
+        for (frames, len) in [(4 * Limits::default().max_frames, 1), (5, 1024 * 1024), (2, 3 * 1024 * 1024)] {
+            let o = Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);
+            for sent in 0..frames {
+                let pushed = o.push_at(Frame::Sub(raw_entry(Bytes::from(vec![0; len]))), now);
+                assert!(pushed.is_ok(), "closed after {sent} frames of {len} bytes");
+            }
+            assert_eq!(o.drain_at(now + BatchTiming::DEFAULT.interval()).frames.len(), frames);
+            assert_eq!(budget.used(), 0);
+        }
+    }
+
+    #[test]
     fn cancelled_writers_return_only_their_own_bytes_under_sustained_pressure() {
         let budget = Arc::new(Budget::new(2 * LAGGING_BYTES));
         let queue = || Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);

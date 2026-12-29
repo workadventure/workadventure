@@ -932,6 +932,62 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(100), ended.changed()).await.unwrap().unwrap();
     }
 
+    /// A resumable session whose transport stopped accepting writes.
+    fn stalled_session(timing: WriterTiming) -> (Arc<Session>, watch::Receiver<bool>) {
+        let (mut session, commands, ended) = test_session(BatchTiming::DEFAULT);
+        let config = Arc::get_mut(&mut session).unwrap();
+        config.info.connection_id = Some("retained".into());
+        config.resume_limits.retention = Duration::from_millis(500);
+        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, timing));
+        (session, ended)
+    }
+
+    #[tokio::test]
+    async fn a_stalled_transport_keeps_the_session_resumable_until_retention_expires() {
+        let ping = WriterTiming { ws_ping_every: Duration::from_millis(5), ..short_timing() };
+        for (blocked, timing) in [("frame", short_timing()), ("ping", ping)] {
+            let (session, mut ended) = stalled_session(timing);
+            session.push(Frame::Direct(Bytes::from_static(b"missed")));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(!session.is_disconnecting(), "a blocked {blocked} ended the session");
+
+            let (sink, mut writes) = recording_sink();
+            let (reply, attached) = oneshot::channel();
+            session.writer.send(WriterCmd::Attach { sink, last_received: 0, reply }).await.unwrap();
+            assert!(timeout(Duration::from_secs(2), attached).await.unwrap().unwrap().is_some(), "{blocked}");
+            let replayed = async {
+                loop {
+                    if let Some(Message::Binary(frame)) = writes.recv().await {
+                        break frame;
+                    }
+                }
+            };
+            assert_eq!(timeout(Duration::from_secs(2), replayed).await.unwrap(), wire::envelope(1, b"missed"));
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert!(!session.is_disconnecting(), "the resumed session kept the old deadline");
+            session.end();
+            timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
+        }
+
+        let (session, mut ended) = stalled_session(short_timing());
+        session.push(Frame::Direct(Bytes::from_static(b"missed")));
+        timeout(Duration::from_secs(2), ended.changed()).await.expect("retention must expire").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stalled_transport_is_released_while_its_session_is_retained() {
+        let (socket, mut client) = pair().await;
+        let (sink, stream) = socket.split();
+        drop(sink);
+        let (session, _ended) = stalled_session(short_timing());
+        tokio::spawn(reader(session.clone(), stream, 0));
+        session.push(Frame::Direct(Bytes::from_static(b"stalled")));
+
+        let next = timeout(Duration::from_millis(300), client.next()).await.expect("the reader kept the idle socket");
+        assert!(matches!(next, None | Some(Err(_))));
+        assert!(!session.is_disconnecting());
+    }
+
     #[tokio::test]
     async fn a_stuck_websocket_ping_ends_the_session() {
         let (session, commands, mut ended) = test_session(BatchTiming::DEFAULT);

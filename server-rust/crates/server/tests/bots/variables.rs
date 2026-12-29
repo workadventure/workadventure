@@ -275,6 +275,44 @@ async fn item_replay_preserves_first_seen_order_and_only_normalizes_the_saved_st
     assert_eq!(snapshot, [(9, r#"{"level":2,"flags":[false,0]}"#), (2, "true")]);
 }
 
+/// Broadcasts `events` back to back, then checks that everyone in the room still gets what follows.
+async fn events_reach_everyone(room: &str, events: &[(&str, &str)]) {
+    let server = start().await;
+    let (mut alice, mut ia) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut ib) = bot(&server, room, "Bob", 500, 500).await;
+    for (state, parameters) in events {
+        alice.send(item_event(1, state, parameters)).await.unwrap();
+    }
+    alice.send(item_event(2, "true", "{}")).await.unwrap();
+    for (name, inbox) in [("Alice", &mut ia), ("Bob", &mut ib)] {
+        let mut received = 0;
+        let last = inbox
+            .expect(WAIT, |message| match message {
+                Incoming::Sub(Sub::ItemEventMessage(item)) if item.item_id == 1 => {
+                    received += 1;
+                    None
+                }
+                Incoming::Sub(Sub::ItemEventMessage(item)) if item.item_id == 2 => Some(()),
+                _ => None,
+            })
+            .await;
+        assert!(last.is_ok(), "{name} was disconnected after {received} of {} events", events.len());
+        assert_eq!(received, events.len(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_broadcast_larger_than_the_queue_limit_keeps_the_room_connected() {
+    let large = format!("\"{}\"", "x".repeat(2 * 1024 * 1024 + 1));
+    events_reach_everyone("http://play.test/_/global/maps.test/large-item.json", &[("true", &large)]).await;
+}
+
+#[tokio::test]
+async fn a_burst_that_adds_up_to_more_than_the_queue_limit_keeps_the_room_connected() {
+    let part = format!("\"{}\"", "x".repeat(900 * 1024));
+    events_reach_everyone("http://play.test/_/global/maps.test/item-burst.json", &[("true", part.as_str()); 4]).await;
+}
+
 #[tokio::test]
 async fn a_late_follow_abort_cannot_undo_a_leader_switch() {
     use pb::client_to_server_message::Message as M;
