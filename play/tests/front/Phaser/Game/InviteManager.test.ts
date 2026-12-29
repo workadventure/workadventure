@@ -12,11 +12,11 @@ import { meetingInvitationRequestStore } from "../../../../src/front/Stores/Meet
 vi.mock("../../../../src/front/Phaser/Game/GameManager", () => ({
     gameManager: { getCurrentGameScene: () => undefined },
 }));
-vi.mock("../../../../src/front/Stores/ToastStoreSingleton", () => ({ toastStore: {} }));
+vi.mock("../../../../src/front/Stores/ToastStoreSingleton", () => ({ toastStore: { addToast: vi.fn() } }));
 vi.mock("../../../../src/front/Administration/AnalyticsClient", () => ({
     analyticsClient: { trackAdminEvent: vi.fn() },
 }));
-vi.mock("../../../../src/front/Onboarding/OnboardingAnchors", () => ({ anchorUsed: {} }));
+vi.mock("../../../../src/front/Onboarding/OnboardingAnchors", () => ({ anchorUsed: { next: vi.fn() } }));
 vi.mock("../../../../src/front/Components/MeetingInvitation/MeetingInvitationDeclinedToast.svelte", () => ({
     default: {},
 }));
@@ -36,6 +36,8 @@ function setup() {
         meetingInvitationResponseReceivedStream: new Subject(),
         meetingInvitationRequestTooHighStream: new Subject(),
         userLeftMessageStream: new Subject(),
+        isAdmin: () => false,
+        emitMeetingInvitationRequest: vi.fn(),
         emitMeetingInvitationResponse: vi.fn(),
         emitAskPosition: vi.fn(),
     };
@@ -45,6 +47,17 @@ function setup() {
 
 describe("meeting invitation identity", () => {
     const request = { senderUserUuid: "alice", senderName: "Alice", senderPlayUri: "office", senderUserId: 7 };
+
+    it("shares the recipient limit across invitations with and without a player ID", () => {
+        const { connection, manager } = setup();
+        expect(manager.requestMeetingInvitation("alice", 7)).toBe(true);
+        expect(manager.requestMeetingInvitation("alice")).toBe(true);
+        expect(manager.requestMeetingInvitation("alice", 8)).toBe(true);
+        expect(manager.requestMeetingInvitation("alice")).toBe(false);
+        expect(connection.emitMeetingInvitationRequest).toHaveBeenCalledTimes(3);
+        manager.close();
+    });
+
     it("ignores stale clicks and close messages and accepts the current invitation only once", () => {
         const { received, closed, connection, manager } = setup();
         const old = { ...request, invitationId: "old" };
