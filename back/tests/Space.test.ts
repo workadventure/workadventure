@@ -66,8 +66,51 @@ describe("Space with filter", () => {
             );
         });
 
-        it.skip("should throw error if watcher is already added ???", () => {
-            expect(true).toBeFalsy();
+        it("preserves members and subscriptions when a watcher registers twice", () => {
+            const space = new Space("test", FilterType.ALL_USERS, mock<EventProcessor>(), [], "world");
+            const write = vi.fn();
+            const watcher = mock<SpacesWatcher>({ write });
+            const user = SpaceUser.fromPartial({ spaceUserId: "member" });
+            space.addWatcher(watcher);
+            space.addUser(watcher, user);
+            space.addUserToNotify(watcher, user);
+            write.mockClear();
+
+            space.addWatcher(watcher);
+
+            expect(write).not.toHaveBeenCalled();
+            expect(space.getAllUsers()).toEqual([user]);
+            expect(space.getUsersToNotify()).toEqual([user]);
+        });
+
+        it("leaves no registration behind when the initial snapshot fails", () => {
+            const space = new Space("test", FilterType.ALL_USERS, mock<EventProcessor>(), [], "world");
+            const watcher = mock<SpacesWatcher>({
+                write: () => {
+                    throw new Error("closed");
+                },
+            });
+            expect(() => space.addWatcher(watcher)).toThrow("closed");
+            expect(space.canBeDeleted()).toBe(true);
+        });
+
+        it("counts only the surviving watcher after snapshot replacement and disconnect", () => {
+            const space = new Space("test", FilterType.ALL_USERS, mock<EventProcessor>(), [], "world");
+            const first = mock<SpacesWatcher>();
+            const second = mock<SpacesWatcher>();
+            const publisher = SpaceUser.fromPartial({ spaceUserId: "publisher", cameraState: true });
+            const viewer = SpaceUser.fromPartial({ spaceUserId: "viewer" });
+            space.addWatcher(first);
+            space.addWatcher(second);
+            space.addUser(first, viewer);
+            space.syncUsersFromPusher(second, [publisher]);
+            space.syncUsersFromPusher(second, [publisher]);
+            expect([space.nbUsers, space.nbPublishers, space.nbWatchers]).toEqual([2, 1, 2]);
+
+            space.removeWatcher(second);
+            expect([space.nbUsers, space.nbPublishers, space.nbWatchers]).toEqual([1, 0, 0]);
+            space.removeWatcher(first);
+            expect(space.nbUsers).toBe(0);
         });
     });
     describe("addUser", () => {
@@ -160,40 +203,41 @@ describe("Space with filter", () => {
             expect(mockWriteFunction).toHaveBeenCalledTimes(0);
             expect(mockWriteFunction2).toHaveBeenCalledTimes(0);
         });
-        it.skip("should send remove user event if a error occurs ???", () => {
-            const space = new Space("test", FilterType.LIVE_STREAMING_USERS, mock<EventProcessor>(), [], "world");
-            const mockWriteFunction = vi.fn().mockImplementation(() => {
-                throw new Error("test");
+        it("keeps healthy watchers in sync when another watcher cannot write", () => {
+            const space = new Space("test", FilterType.ALL_USERS, mock<EventProcessor>(), [], "world");
+            const source = mock<SpacesWatcher>();
+            const brokenWrite = vi.fn();
+            const broken = mock<SpacesWatcher>({ write: brokenWrite });
+            const write = vi.fn<(message: BackToPusherSpaceMessage) => void>();
+            const observer = mock<SpacesWatcher>({ write });
+            space.addWatcher(source);
+            space.addWatcher(broken);
+            space.addWatcher(observer);
+            write.mockClear();
+            brokenWrite.mockImplementation(() => {
+                throw new Error("closed");
             });
-            const watcher = mock<SpacesWatcher>({
-                id: "uuid-watcher",
-                write: mockWriteFunction,
-            });
+            const user = SpaceUser.fromPartial({ spaceUserId: "member" });
 
-            const mockWriteFunction2 = vi.fn();
-            const watcher2 = mock<SpacesWatcher>({
-                id: "uuid-watcher-2",
-                write: mockWriteFunction2,
-            });
+            space.addUser(source, user);
+            expect(space.getUser("member")).toBe(user);
+            space.removeUser(source, "member");
+            expect(space.nbUsers).toBe(0);
+            expect(write.mock.calls.map(([event]) => event.message?.$case)).toEqual([
+                "addSpaceUserMessage",
+                "removeSpaceUserMessage",
+            ]);
+        });
 
-            const spaceUser: SpaceUser = SpaceUser.fromPartial({
-                spaceUserId: "foo_1",
-                uuid: "uuid-test",
-            });
-
-            (space as unknown as { users: Map<SpacesWatcher, Map<string, SpaceUser>> }).users.set(
-                watcher,
-                new Map<string, SpaceUser>(),
-            );
-            (space as unknown as { users: Map<SpacesWatcher, Map<string, SpaceUser>> }).users.set(
-                watcher2,
-                new Map<string, SpaceUser>(),
-            );
-
-            space.addUser(watcher, spaceUser);
-
-            expect(mockWriteFunction).toHaveBeenCalledTimes(1);
-            expect(mockWriteFunction2).toHaveBeenCalledTimes(0);
+        it("rejects duplicate membership without removing the original publisher", () => {
+            const space = new Space("test", FilterType.ALL_USERS, mock<EventProcessor>(), [], "world");
+            const source = mock<SpacesWatcher>();
+            const user = SpaceUser.fromPartial({ spaceUserId: "member", cameraState: true });
+            space.addWatcher(source);
+            space.addUser(source, user);
+            expect(() => space.addUser(source, user)).toThrow("already");
+            expect(space.getUser("member")).toBe(user);
+            expect([space.nbUsers, space.nbPublishers, space.nbWatchers]).toEqual([1, 1, 1]);
         });
     });
 
