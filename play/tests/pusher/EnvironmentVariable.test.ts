@@ -1,4 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EnvironmentVariables } from "../../src/pusher/enums/EnvironmentVariableValidator";
+
+describe("ALLOWED_CORS_ORIGIN", () => {
+    const origin = EnvironmentVariables.shape.ALLOWED_CORS_ORIGIN;
+
+    it.each([
+        [undefined, undefined],
+        ["*", "*"],
+        ["https://PLAY.test:443/", "https://play.test"],
+        ["http://[::1]:8080/", "http://[::1]:8080"],
+    ])("serializes %s as a browser origin", (input, expected) => {
+        expect(origin.parse(input)).toBe(expected);
+    });
+
+    it.each([
+        "",
+        "/play",
+        "ws://play.test",
+        "https://play.test/path",
+        "https://user@play.test",
+        "https://play.test/?",
+        "https://play.test/#",
+    ])("rejects a non-origin value %s", (input) => {
+        expect(origin.safeParse(input).success).toBe(false);
+    });
+});
 
 describe("OIDC redirect URLs", () => {
     beforeEach(() => {

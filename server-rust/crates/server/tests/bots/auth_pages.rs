@@ -1007,7 +1007,13 @@ async fn pusher_cors_requires_an_explicit_origin_policy() {
 
     const CALLER: &str = "https://other.test";
     let http = reqwest::Client::new();
-    for policy in [None, Some("*"), Some("https://play.test")] {
+    for (policy, fixed) in [
+        (None, None),
+        (Some("*"), None),
+        (Some("https://play.test"), Some("https://play.test")),
+        (Some("https://PLAY.test:443/"), Some("https://play.test")),
+        (Some("http://[::1]:8080/"), Some("http://[::1]:8080")),
+    ] {
         let mut env = vec![("SECRET_KEY", "test")];
         if let Some(value) = policy {
             env.push(("ALLOWED_CORS_ORIGIN", value));
@@ -1025,10 +1031,7 @@ async fn pusher_cors_requires_an_explicit_origin_policy() {
             }
             let response = request.send().await.unwrap();
             let headers = response.headers();
-            let expected = match policy {
-                Some("*") => origin.then_some(CALLER),
-                fixed => fixed,
-            };
+            let expected = if policy == Some("*") { origin.then_some(CALLER) } else { fixed };
             assert_eq!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).map(|h| h.to_str().unwrap()), expected);
             assert_eq!(
                 headers.get(header::ACCESS_CONTROL_ALLOW_CREDENTIALS).map(|h| h.to_str().unwrap()),

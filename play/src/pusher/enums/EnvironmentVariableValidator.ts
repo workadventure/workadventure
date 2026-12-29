@@ -92,11 +92,17 @@ export const EnvironmentVariables = z.object({
         .describe(
             "Maximum uWebSockets backpressure bytes accepted on admin websocket connections. Defaults to 1048576.",
         ),
-    // Use "*" to allow any domain
     ALLOWED_CORS_ORIGIN: z
         .string()
-        .url()
-        .or(z.literal("*"))
+        .transform((value, context) => {
+            if (value === "*") return value;
+            const url = URL.parse(value);
+            if (url && (url.protocol === "http:" || url.protocol === "https:") && url.href === url.origin + "/") {
+                return url.origin;
+            }
+            context.addIssue({ code: z.ZodIssueCode.custom, message: "Expected * or an HTTP or HTTPS origin" });
+            return z.NEVER;
+        })
         .optional()
         .describe("Allowed CORS origin for API requests. Use '*' to allow any domain"),
     PUSHER_URL: AbsoluteOrRelativeUrl.optional().describe("Public URL of the pusher service"),
