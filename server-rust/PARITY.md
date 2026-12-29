@@ -133,6 +133,36 @@ Synapse 1.140.0 with direct OpenID. The initial runs used the Rust server at
   quarantine lifted. That single pass does not establish stability under load.
   The Klaxoon link case was skipped because the integration was unconfigured.
 
+### Desktop Chromium coverage through `873ad4236` (2026-12-28)
+
+The cumulative count is **297 of 310** desktop Chromium cases across
+focused runs. The additional 141 since the 156 above comprise 41 Matrix,
+7 other chat, 18 editor rights and personal desk, 20 onboarding, 23 other
+editor and moderation, 26 authenticated media, 4 HTTPS and 2 restart cases.
+The count excludes temporary test copies and repeated runs. It includes
+the checked-in YouTube oEmbed fixture. It is not a single run at HEAD.
+
+- All 26 authenticated media cases passed in one run against the Rust
+  binary built with the changes through `ea41b4e79`. They cover LiveKit,
+  megaphones, audience transitions and raising hands.
+- PHP needed the front origin for the iframe script. The Google Workspace
+  actions needed their integration flags. After closing the first popup,
+  restoring focus to the game let the second activation open the same link.
+  Three consecutive runs passed with both activations checked.
+- Both metadata checks and both space recovery checks passed over HTTPS.
+  Nginx served a certificate signed by a disposable CA trusted by Rust.
+  The direct Synapse test configuration allowed the HTTPS play origin
+  to return from SSO without stopping at its confirmation screen.
+- The restart checks used an isolated command adapter for container IDs,
+  Redis reads, proxy and Redis stop/start, and server recreation. The
+  adapter waited for readiness after recreation. The proxy was Nginx.
+  Both server IDs changed and the browser recovered persisted values.
+
+The remaining 13 consist of five recording cases, three Klaxoon cases,
+the two temporary Matrix runs described above and three Chromium
+exclusions (notification prompt, picture-in-picture and reconnection).
+Earlier recording checks are listed separately in this document.
+
 ### Mobile Chromium and OpenID (2026-12-28)
 
 Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against
