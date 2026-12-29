@@ -386,7 +386,8 @@ test simulates the install prompt. It does not install an app on a physical devi
 | Route | Contrat | État | Preuve | Écart | Prochaine action |
 |---|---|---|---|---|---|
 | `GET /ping`, `GET /ready` | sondes | `validé` | image prod : `/ping` 200 ; `/ready` 503 jusqu'au gabarit | — | — |
-| `GET /metrics` | Prometheus gauges and Bearer authentication | `validé` (main port) | `registers_all_slice_a_metrics_with_expected_types_and_labels`, `prometheus_counts_media_across_spaces_and_releases_the_world_label` | The legacy names `workadventure_nb_publishers_per_space` and `workadventure_nb_watchers_per_world` both use the `world` label. Rust sums contributions from active spaces and drops both labels when the final publisher leaves. | Verify the dedicated port in deployment. |
+| `GET /metrics` | Prometheus gauges and Bearer authentication | `validé` | `registers_all_slice_a_metrics_with_expected_types_and_labels`, `prometheus_counts_media_across_spaces_and_releases_the_world_label`, `GaugeManager.test.ts` | Both servers sum `workadventure_nb_publishers_per_space` and `workadventure_nb_watchers_per_world` by world and drop both labels when its final publisher leaves. | — |
+| `PROMETHEUS_PORT` | Dedicated HTTP listener | Loopback verified | `prometheus_uses_only_the_dedicated_listener_when_configured` | With a separate port, the main listener returns 404 for `/metrics` and still serves `/ping`. | Verify service routing in deployment. |
 | `GET /`, `/login`, `/_/*`, `/@/*`, `/~/*` | page, méta-balises (`mapName`, `mapDescription`), contexte PostHog/replay et compression `br`/`gzip` | `validé` | specs J1, `metadata` 2/2 ; tests `page_compresses_only_without_auth_token_and_keeps_direct_access_key_branch` et `posthog_browser_context_preserves_field_order_and_escapes_less_than` ; QA navigateur sur gabarit local synthétique | `authToken` non vide désactive la compression (BREACH) ; `/@/*` sans admin distante répond en local ; carte d'un réseau privé lue si `STORE_VARIABLES_FOR_LOCAL_MAPS` (TS : liste d'URL de test codée en dur) | — |
 | `GET /index.html` | redirection vers `/` avec statut 303 | `validé` | `manifest_and_server_json_expose_the_workadventure_response_shapes` | — | — |
 | lien canonique de la page de salle | `canonicalUrl` : l'adresse sans chaîne de requête ni fragment (master 0694ac8557) | `validé` | test `the_canonical_link_drops_the_query_string` | — | — |
@@ -821,6 +822,11 @@ isolated HTTPS proxy to add `SameSite=None` to the provider cookie allowed
 Chromium to join. This requires a provider deployment compatible with the
 browser's cookie policy. The test did not cover browsers that block all
 third-party cookies or a private Admin tenant.
+
+The TypeScript backend preserves memberships and notification subscriptions when a
+pusher registers twice. A failed initial write leaves no registration. A later write
+failure on one connection does not interrupt delivery to other pushers.
+`Space.test.ts` also checks duplicate joins and counts after resync and disconnect.
 
 Shared state uses the browser's UTF-16 limits for polls and questions. Sender names truncate at a
 complete Unicode scalar. Both `SpaceStateManagers.test.ts` and `space.rs` cover an emoji
