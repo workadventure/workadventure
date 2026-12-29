@@ -296,6 +296,32 @@ pub fn normalize_area_update(old: &[Value], properties: &mut Vec<Value>) {
     }
 }
 
+/// Only the resource hook assigns a Matrix room. A submitted room ID stands when it is the one already stored for
+/// that property; otherwise the stored server data, if any, takes its place. Returns whether something changed.
+pub fn keep_assigned_chat_rooms(old: &[Value], properties: &mut [Value]) -> bool {
+    let mut changed = false;
+    for property in properties.iter_mut().filter(|p| p["type"] == "matrixRoomPropertyData") {
+        let submitted = &property["serverData"]["matrixRoomId"];
+        if submitted.is_null() {
+            continue;
+        }
+        let stored = old
+            .iter()
+            .find(|p| ["id", "type", "resourceUrl"].iter().all(|key| p[*key] == property[*key]))
+            .and_then(|p| p.get("serverData"));
+        if stored.is_some_and(|data| data["matrixRoomId"] == *submitted) {
+            continue;
+        }
+        if let Some(data) = stored {
+            property["serverData"] = data.clone();
+        } else if let Some(fields) = property.as_object_mut() {
+            fields.remove("serverData");
+        }
+        changed = true;
+    }
+    changed
+}
+
 #[derive(Debug, Clone)]
 pub struct Wam {
     doc: Map<String, Value>,
