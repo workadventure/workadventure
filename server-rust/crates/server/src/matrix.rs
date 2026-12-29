@@ -604,6 +604,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn room_requests_address_exactly_one_room() {
+        let requests = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let log = requests.clone();
+        let matrix = configured_matrix(axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            log.lock().push(uri.to_string());
+            async { axum::Json(json!({"users":{"@u:d":50},"chunk":[]})) }
+        }))
+        .await;
+        matrix.lift_rate_limit().await.unwrap();
+        requests.lock().clear();
+
+        let long = format!("!{}", "a".repeat(255));
+        for room in [
+            "",
+            "!",
+            "area:d",
+            "#alias:d",
+            "..",
+            "../x",
+            "!r:d/ban?x=",
+            "!r:d/../x",
+            "!r:d\\x",
+            "!r:d?x",
+            "!r:d#x",
+            "!r:d%2Fx",
+            "!r\n:d",
+            &long,
+        ] {
+            assert!(matrix.invite("@u:d", room).await.is_err(), "{room}");
+            assert!(matrix.kick("@u:d", room).await.is_err(), "{room}");
+            assert!(matrix.rename(room, "Hall").await.is_err(), "{room}");
+            assert!(matrix.delete_room(room).await.is_err(), "{room}");
+            assert_eq!(matrix.membership_state(room, "@u:d").await, None, "{room}");
+        }
+        assert_eq!(*requests.lock(), Vec::<String>::new());
+
+        // Since room version 12 an ID is a hash without a server name.
+        for (room, segment) in [
+            ("!area:d", "!area:d"),
+            ("!area:[::1]:8448", "!area:%5B::1%5D:8448"),
+            ("!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM", "!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM"),
+            ("!caf\u{e9} 1:d", "!caf%C3%A9%201:d"),
+        ] {
+            matrix.invite("@u:d", room).await.unwrap();
+            matrix.kick("@u:d", room).await.unwrap();
+            assert_eq!(
+                std::mem::take(&mut *requests.lock()),
+                ["invite", "kick"].map(|action| format!("/_matrix/client/r0/rooms/{segment}/{action}"))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn concurrent_setup_shares_failure_and_allows_a_later_retry() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let attempts = Arc::new(AtomicUsize::new(0));
