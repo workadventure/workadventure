@@ -50,6 +50,7 @@ import {
     MAP_EDITOR_ALLOWED_USERS,
     OPID_WOKA_NAME_POLICY,
     PUBLIC_MAP_STORAGE_URL,
+    PUSHER_URL,
     START_ROOM_URL,
     YOUTUBE_ENABLED,
     MATRIX_PUBLIC_URI,
@@ -78,6 +79,23 @@ const isRecordingConfigured = !!(
 
 function storageBase(room: URL): string {
     return PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "") || room.origin;
+}
+
+async function listStorageMaps(room: URL) {
+    // The internal service routes /maps by hostname. Only configured origins may select a tenant.
+    const pusher = URL.parse(PUSHER_URL);
+    const publicBase = URL.parse(PUBLIC_MAP_STORAGE_URL) ?? (pusher?.origin === room.origin ? pusher : undefined);
+    const endpoint = INTERNAL_MAP_STORAGE_URL
+        ? URL.parse(INTERNAL_MAP_STORAGE_URL, publicBase?.origin)
+        : URL.parse(PUBLIC_MAP_STORAGE_URL);
+    if (!endpoint || !["http:", "https:"].includes(endpoint.protocol)) {
+        throw new Error("Missing or invalid map storage URL");
+    }
+    endpoint.pathname = endpoint.pathname.replace(/\/+$/, "") + "/maps";
+    const response = await axios.get(endpoint.href, {
+        headers: publicBase ? { "X-Forwarded-Host": publicBase.host } : {},
+    });
+    return MapsCacheFileFormat.parse(response.data);
 }
 
 class LocalAdmin implements AdminInterface {
@@ -370,8 +388,7 @@ class LocalAdmin implements AdminInterface {
     async getUrlRoomsFromSameWorld(roomUrl: string, locale?: string): Promise<ShortMapDescriptionList> {
         const url = new URL(roomUrl);
         if (localStorageRoomPath(url)) {
-            const response = await axios.get(`${INTERNAL_MAP_STORAGE_URL}/maps`);
-            const maps = MapsCacheFileFormat.parse(response.data);
+            const maps = await listStorageMaps(url);
 
             const mapDescriptions: ShortMapDescription[] = [];
             for (const [path, value] of Object.entries(maps.maps)) {

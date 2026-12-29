@@ -1,7 +1,10 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import axios from "axios";
 import { localAdmin } from "../../src/pusher/services/LocalAdmin";
 
+const internalBase = vi.hoisted(() => vi.fn((): string | undefined => "http://internal.test"));
 const storageBase = vi.hoisted(() => vi.fn(() => "https://storage.test/files/"));
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", async () => ({
@@ -13,10 +16,51 @@ vi.mock("../../src/pusher/enums/EnvironmentVariable", async () => ({
     get PUBLIC_MAP_STORAGE_URL() {
         return storageBase();
     },
-    INTERNAL_MAP_STORAGE_URL: "http://storage.test",
+    get INTERNAL_MAP_STORAGE_URL() {
+        return internalBase();
+    },
 }));
 
 describe("local map routing", () => {
+    it("reads the public storage tenant through the internal map service", async () => {
+        const server = createServer((req, res) => {
+            const matches = req.url === "/private/maps" && req.headers["x-forwarded-host"] === "storage.test:8443";
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ version: "1", maps: matches ? { "lobby.wam": { mapUrl: "./lobby.tmj" } } : {} }));
+        });
+        server.listen(0, "127.0.0.1");
+        try {
+            await once(server, "listening");
+            const address = server.address();
+            if (!address || typeof address === "string") throw new Error("Missing test server address");
+            internalBase.mockReturnValue(`http://127.0.0.1:${address.port}/private/`);
+            storageBase.mockReturnValue("https://storage.test:8443/files/");
+            const rooms = await localAdmin.getUrlRoomsFromSameWorld("https://play.test/~/lobby.wam");
+            expect(rooms).toMatchObject([
+                { roomUrl: "/~/lobby.wam", wamUrl: "https://storage.test:8443/files/lobby.wam" },
+            ]);
+        } finally {
+            server.close();
+            internalBase.mockReset();
+            storageBase.mockReset();
+        }
+    });
+
+    it.each([
+        [undefined, "https://storage.test/files/maps"],
+        ["/internal/", "https://storage.test/internal/maps"],
+    ])("resolves the map list against configured storage with internal base %s", async (internal, expected) => {
+        internalBase.mockReturnValue(internal);
+        const get = vi.spyOn(axios, "get").mockResolvedValue({ data: { version: "1", maps: {} } });
+        try {
+            await localAdmin.getUrlRoomsFromSameWorld("https://play.test/~/lobby.wam");
+            expect(get).toHaveBeenCalledWith(expected, { headers: { "X-Forwarded-Host": "storage.test" } });
+        } finally {
+            internalBase.mockReset();
+            get.mockRestore();
+        }
+    });
+
     it("redirects only the file extension and keeps the entry parameters", async () => {
         const room = "https://play.test/~/v.tmj/Office%20A.tmj?next=b.tmj#floor";
         expect(await localAdmin.fetchMapDetails(room)).toEqual({
@@ -34,6 +78,11 @@ describe("local map routing", () => {
             const wamUrl = "https://play.test:8443/maps/Caf%C3%A9%20Hall.wam";
             expect(await localAdmin.fetchMapDetails(play)).toMatchObject({ wamUrl });
             expect(await localAdmin.getUrlRoomsFromSameWorld(play)).toMatchObject([{ wamUrl }]);
+            expect(get).toHaveBeenCalledWith("http://internal.test/maps", { headers: {} });
+            await localAdmin.getUrlRoomsFromSameWorld("http://pusher.test/~/entry.wam");
+            expect(get).toHaveBeenLastCalledWith("http://internal.test/maps", {
+                headers: { "X-Forwarded-Host": "pusher.test" },
+            });
         } finally {
             storageBase.mockReset();
             get.mockRestore();
