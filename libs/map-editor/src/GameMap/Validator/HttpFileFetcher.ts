@@ -1,11 +1,11 @@
-import axios from "axios";
 import { lookup as dnsLookup } from "dns/promises";
+import type { LookupAddress } from "dns";
 import http from "http";
 import https from "https";
-import type { LookupAddress } from "dns";
+import axios from "axios";
 import ipaddr from "ipaddr.js";
-import type { FileFetcherInterface } from "./FileFetcherInterface";
 import { LocalUrlError } from "../../LocalUrlError";
+import type { FileFetcherInterface } from "./FileFetcherInterface";
 
 const MAX_REDIRECT_HOPS = 5;
 
@@ -94,44 +94,42 @@ export class HttpFileFetcher implements FileFetcherInterface {
 
     async fileExists(filePath: string): Promise<boolean> {
         try {
-            let currentUrl = new URL(filePath, this.mapUrl);
-
-            for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-                const pinnedAddresses = await validateAndResolveUrl(currentUrl);
-                const lookup = createPinnedLookup(pinnedAddresses);
-                const isHttps = currentUrl.protocol === "https:";
-                const agent = isHttps
-                    ? new https.Agent({ keepAlive: false, lookup: lookup as https.AgentOptions["lookup"] })
-                    : new http.Agent({ keepAlive: false, lookup: lookup as http.AgentOptions["lookup"] });
-
-                try {
-                    const response = await axios.head(currentUrl.toString(), {
-                        ...(isHttps ? { httpsAgent: agent } : { httpAgent: agent }),
-                        maxRedirects: 0,
-                        maxBodyLength: 1000, // A HEAD request should not have a body anyway
-                        maxContentLength: 1_000_000, // Protection, just in case someone wants to send a large response to crash the server
-                        timeout: 10_000, // 10 seconds should be more than enough for a HEAD request
-                        validateStatus: () => true, // We don't want to throw an error if the file does not exist
-                    });
-
-                    if (response.status >= 300 && response.status < 400) {
-                        const location = response.headers.location;
-                        if (typeof location !== "string" || location.trim() === "" || hop === MAX_REDIRECT_HOPS) {
-                            return false;
-                        }
-                        currentUrl = new URL(location, currentUrl);
-                        continue;
-                    }
-
-                    return response.status < 400;
-                } finally {
-                    agent.destroy();
-                }
-            }
-
-            return false;
+            const initialUrl = new URL(filePath, this.mapUrl);
+            return await this.fetchWithRedirects(initialUrl, MAX_REDIRECT_HOPS);
         } catch {
             return false;
+        }
+    }
+
+    private async fetchWithRedirects(currentUrl: URL, remainingHops: number): Promise<boolean> {
+        const pinnedAddresses = await validateAndResolveUrl(currentUrl);
+        const lookup = createPinnedLookup(pinnedAddresses);
+        const isHttps = currentUrl.protocol === "https:";
+        const agent = isHttps
+            ? new https.Agent({ keepAlive: false, lookup: lookup as https.AgentOptions["lookup"] })
+            : new http.Agent({ keepAlive: false, lookup: lookup as http.AgentOptions["lookup"] });
+
+        try {
+            const response = await axios.head(currentUrl.toString(), {
+                ...(isHttps ? { httpsAgent: agent } : { httpAgent: agent }),
+                maxRedirects: 0,
+                maxBodyLength: 1000, // A HEAD request should not have a body anyway
+                maxContentLength: 1_000_000, // Protection, just in case someone wants to send a large response to crash the server
+                timeout: 10_000, // 10 seconds should be more than enough for a HEAD request
+                validateStatus: () => true, // We don't want to throw an error if the file does not exist
+            });
+
+            if (response.status >= 300 && response.status < 400) {
+                const location: unknown = response.headers.location;
+                if (typeof location !== "string" || location.trim() === "" || remainingHops === 0) {
+                    return false;
+                }
+                return await this.fetchWithRedirects(new URL(location, currentUrl), remainingHops - 1);
+            }
+
+            return response.status < 400;
+        } finally {
+            agent.destroy();
         }
     }
 }

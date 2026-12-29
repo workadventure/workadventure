@@ -96,15 +96,15 @@ describe("HttpFileFetcher SSRF security repro", () => {
     });
 
     it("blocks redirect to loopback IP", async () => {
-        lookupMock.mockImplementation(async (hostname: string) => {
+        lookupMock.mockImplementation((hostname: string) => {
             if (hostname === "public.example.com") {
-                return [{ address: "93.184.216.34", family: 4 }];
+                return Promise.resolve([{ address: "93.184.216.34", family: 4 }]);
             }
-            return [{ address: "127.0.0.1", family: 4 }];
+            return Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
         });
 
-        vi.spyOn(http.Agent.prototype, "createConnection").mockImplementation((options: any, cb?: any) => {
-            return net.createConnection({ port, host: "127.0.0.1" }, cb);
+        vi.spyOn(http.Agent.prototype, "createConnection").mockImplementation((_options: http.ClientRequestArgs) => {
+            return net.createConnection({ port, host: "127.0.0.1" });
         });
 
         const fetcher = new HttpFileFetcher(`http://public.example.com:${port}`);
@@ -116,8 +116,8 @@ describe("HttpFileFetcher SSRF security repro", () => {
     it("returns false on 302 without Location header", async () => {
         lookupMock.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
 
-        vi.spyOn(http.Agent.prototype, "createConnection").mockImplementation((options: any, cb?: any) => {
-            return net.createConnection({ port, host: "127.0.0.1" }, cb);
+        vi.spyOn(http.Agent.prototype, "createConnection").mockImplementation((_options: http.ClientRequestArgs) => {
+            return net.createConnection({ port, host: "127.0.0.1" });
         });
 
         const fetcher = new HttpFileFetcher(`http://public.example.com:${port}`);
@@ -146,11 +146,14 @@ describe("HttpFileFetcher SSRF security repro", () => {
         let observedAllRecords: unknown;
         let observedV4Record: unknown;
 
-        const origCreateConnection = http.Agent.prototype.createConnection;
+        type LookupFn = (
+            hostname: string,
+            opts: { all?: boolean; family?: number },
+            cb: (err: unknown, addrs: unknown) => void,
+        ) => void;
         vi.spyOn(http.Agent.prototype, "createConnection").mockImplementation(function (
             this: http.Agent,
-            options: any,
-            cb?: any,
+            options: http.ClientRequestArgs & { lookup?: LookupFn },
         ) {
             if (typeof options.lookup === "function") {
                 options.lookup("public.example.com", { all: true }, (_err: unknown, addrs: unknown) => {
@@ -160,7 +163,7 @@ describe("HttpFileFetcher SSRF security repro", () => {
                     observedV4Record = addr;
                 });
             }
-            return net.createConnection({ port, host: "127.0.0.1" }, cb);
+            return net.createConnection({ port, host: "127.0.0.1" });
         });
 
         const fetcher = new HttpFileFetcher(`http://public.example.com:${port}`);
@@ -173,6 +176,5 @@ describe("HttpFileFetcher SSRF security repro", () => {
             { address: "93.184.216.34", family: 4 },
         ]);
         expect(observedV4Record).toBe("93.184.216.34");
-        void origCreateConnection;
     });
 });
