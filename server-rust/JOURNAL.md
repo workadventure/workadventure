@@ -814,3 +814,15 @@ excluded from the default run passed separately using the same binaries with
 disposable Redis 7, LiveKit 1.13.11 and Synapse 1.140.0 on an isolated network.
 This run covered Rust clients and servers. It did not exercise production SaaS,
 mixed TypeScript peers or the browser suite.
+
+### 2026-12-28 — Mixed-server CI coverage
+
+The Rust job now installs both Node workspaces and runs the player variable
+exchange before Matrix moderation. On remote Linux, the combined Node 24
+install and protobuf generation passed. With the compiled Rust bot and
+disposable Redis 7, all five backend tests and the Rust player scenario
+passed, including the private receipt after reconnect. With a fresh Redis
+and Synapse 1.140.0, both play tests and the Rust moderation scenario passed.
+These runs paired the test binaries directly in containers. The workflow
+was parsed and its step order checked on the same Linux host,
+without dispatching GitHub Actions.

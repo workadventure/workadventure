@@ -937,8 +937,10 @@ with an isolated Redis 7 verified a private Rust WebSocket write (`:0:7`), a Typ
 and a fresh Rust WebSocket login that received the updated value. The TypeScript check
 used a fixture WAM and the real player variable repository.
 
-Run `./tools/check-services.sh --mixed-players` from `server-rust/` with the backend
-dependencies installed. This starts only a disposable Redis and pairs TypeScript
+The Rust CI job checks player variables before Matrix moderation. To reproduce
+the player check, install the backend dependencies, generate the TypeScript
+protobuf bindings and run `./tools/check-services.sh --mixed-players` from
+`server-rust/`. This starts only a disposable Redis and pairs TypeScript
 `PlayerVariables` with an authenticated Rust WebSocket. The TypeScript session
 loads a room before Rust adds a permanent field. Its subsequent write with a
 fractional TTL must leave that field intact. After the room override is deleted,
