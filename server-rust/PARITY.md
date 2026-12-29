@@ -187,6 +187,28 @@ The Klaxoon chat, area and entity tests used a fixture client ID.
 They exercise the application picker and link handling. External login
 and protected Klaxoon content remain unverified.
 
+### Desktop Chromium coverage through `b58fe19b0` (2026-12-28)
+
+**308 of the 310 tracked cases** passed across focused Chromium runs.
+The remaining two explicitly require Firefox (notification prompt) or
+WebKit (document picture-in-picture unavailable). Both passed in their
+target browsers as described above. This count spans builds and does not
+establish production readiness or SaaS compatibility.
+
+- `993593980` serves the English emoji dataset as a separate hashed client
+  asset. The bytes matched the previous CDN dataset. The keyboard test
+  passed twice with no external network or request overrides. Both requests
+  for the generated asset returned HTTP 200.
+- `b58fe19b0` checks membership and message delivery in both directions
+  before starting a Matrix poll. All three poll cases passed, followed
+  by two more passes of the two-participant case. The checks include
+  hidden percentages before voting and updates after a changed vote.
+- `e5ef6f53f` checks LiveKit signaling directly. Closing the original socket
+  led to a new socket receiving server frames. All four peers could see
+  Alice again, and Alice sent and received video. A transient decrease in
+  participant count is not required when signaling resumes. Both the focused
+  case and the full three-case reconnection spec passed without retries.
+
 ### Mobile Chromium and OpenID (2026-12-28)
 
 Playwright 1.65.0 ran all nine mobile cases with one worker and no retries against

@@ -22,7 +22,7 @@ corrigé (avec le commit) ; le reste est noté ici, avec la raison et la prochai
   `Set-Cookie` ne ressortent.
 - **TLS** : `reqwest` avec rustls et `rustls-platform-verifier` (magasin du système ; sous Linux
   `rustls-native-certs`, qui lit `SSL_CERT_FILE`). Aucune option « insecure » dans le code.
-- **Le cœur** ne dépend que de `serde`, `serde_json` et `regex` : ni transport, ni protobuf, ni HTTP, ni Redis, ni
+- **Le cœur** ne dépend que de `serde`, `serde_json`, `indexmap`, `unicode-normalization` et `regex` : ni transport, ni protobuf, ni HTTP, ni Redis, ni
   adaptateur. Les ports sont déclarés dans le cœur (`room::Sink`, `space::SpaceSink`, `room::Clock`) ; l'horloge
   est injectée (retour WebRTC après 20 s et finalisation après 5 s testés sans attendre). Les réunions analytics
   sont calculées dans le cœur (`meetings.rs`, le temps en paramètre) ; l'envoi est dans l'adaptateur.
