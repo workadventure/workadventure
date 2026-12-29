@@ -1520,6 +1520,10 @@ A refresh keeps transient values only when the resolved map and the declaration 
 Rust also preserves them when a refused write triggers a reload of the same map. A changed
 permission or a new map resets them. Pending Room API reads, writes and joins use the same
 queue during a variable reload. A cancelled refresh releases waiting requests.
+If a player sends an event after a queued write, the room acknowledges the event
+and queues its delivery behind the write. The event keeps the original sender ID
+even if that player leaves. Other players can still broadcast during the reload.
+See `stale_map_reload_does_not_flush_retries_before_refresh_completes`.
 
 A logged-in player joins only after both configured player hashes have loaded. An unreadable room
 override could otherwise reveal a public world value. Both scopes use the same expiry cutoff after
@@ -1896,7 +1900,8 @@ forwarded and stripped mounts with a signed fixture token.
 ZIP downloads escape quoted directory names and supply a UTF-8 `filename*` for
 non-ASCII names and literal percent signs. The root download remains `map.zip`.
 `download_names_preserve_quoted_and_unicode_directories` checks the HTTP header
-and reads an entry from each returned archive.
+and reads entries from each returned archive. Disk exports include directories
+such as `draft.tmp/` while excluding temporary files such as `scene.wam.tmp`.
 
 Disk and S3 GET and HEAD requests check `If-Match` first, or
 `If-Unmodified-Since` when `If-Match` is absent. Disk ETags are weak, so
@@ -2404,6 +2409,9 @@ independent of join order. A player remaining on the shared boundary keeps
 the lock. Capacity uses the final headcount. See
 `a_moved_area_keeps_its_lock_only_if_an_original_occupant_stays` and
 `deleting_a_locked_area_unlocks_live_clients_and_undo_starts_without_a_stale_lock`.
+When edits queue behind a slow upload, the room checks occupancy after each edit.
+Moving a locked area away and back in one batch still unlocks it, including for
+later arrivals. See `the_room_goes_on_during_a_slow_upload_and_the_edits_keep_their_order`.
 
 Both servers wait for both players to stop before opening a proximity conversation.
 A player stopping next to someone walking by no longer starts audio for either player.
