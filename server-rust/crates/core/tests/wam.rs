@@ -112,6 +112,11 @@ fn megaphone_settings_are_set_and_cleared() {
         Edit::Settings { key: "megaphone", value: Some(json!({"enabled": true, "title": "Live", "scope": "WORLD"})) };
     w.apply("c1", on, ADMIN).unwrap();
     assert_eq!(w.settings().unwrap()["megaphone"]["title"], "Live");
+    let before = doc(&w);
+    for key in ["megaphone", "recording"] {
+        assert!(w.apply("bad", Edit::Settings { key, value: Some(json!(null)) }, ADMIN).is_err());
+        assert_eq!(doc(&w), before);
+    }
     assert!(w.apply("c2", Edit::Settings { key: "megaphone", value: Some(json!("x")) }, ADMIN).is_err());
     w.apply("c3", Edit::Settings { key: "megaphone", value: None }, ADMIN).unwrap();
     assert!(w.settings().unwrap().get("megaphone").is_none());

@@ -680,11 +680,11 @@ impl Wam {
     }
 
     fn apply_settings(&mut self, key: &str, value: Option<Value>) -> Result<(), String> {
-        if value.as_ref().is_some_and(|v| !v.is_object() && !v.is_null()) {
+        if value.as_ref().is_some_and(|v| !v.is_object()) {
             return Err(format!("Invalid {key} settings"));
         }
         let settings = self.ensure_object_mut("settings");
-        match value.filter(|v| !v.is_null()) {
+        match value {
             Some(v) => settings.insert(key.into(), v),
             None => settings.remove(key),
         };

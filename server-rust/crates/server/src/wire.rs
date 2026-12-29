@@ -457,10 +457,10 @@ pub fn edit_from(m: &pb::edit_map_message::Message) -> Option<wa_core::wam::Edit
             use pb::update_wam_settings_message::Message as S;
             match s.message.as_ref()? {
                 S::UpdateMegaphoneSettingMessage(m) => {
-                    Edit::Settings { key: "megaphone", value: m.settings.as_ref().map(json_from) }
+                    Edit::Settings { key: "megaphone", value: m.settings.as_ref().and_then(defined_json) }
                 }
                 S::UpdateRecordingSettingMessage(m) => {
-                    Edit::Settings { key: "recording", value: m.settings.as_ref().map(json_from) }
+                    Edit::Settings { key: "recording", value: m.settings.as_ref().and_then(defined_json) }
                 }
             }
         }
@@ -516,6 +516,29 @@ pub(crate) fn state_query(query: Option<pb::space_state_query::Query>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_missing_or_undefined_settings_clear_the_block() {
+        use pb::update_wam_settings_message::Message as Setting;
+        use wa_core::wam::Edit;
+
+        for settings in [None, Some(prost_types::Value::default()), Some(json_to(&serde_json::Value::Null))] {
+            let expected = settings.as_ref().and_then(|v| v.kind.as_ref()).map(|_| serde_json::Value::Null);
+            for message in [
+                Setting::UpdateMegaphoneSettingMessage(pb::UpdateMegaphoneSettingMessage {
+                    settings: settings.clone(),
+                }),
+                Setting::UpdateRecordingSettingMessage(pb::UpdateRecordingSettingMessage {
+                    settings: settings.clone(),
+                }),
+            ] {
+                let edit = pb::edit_map_message::Message::UpdateWamSettingsMessage(pb::UpdateWamSettingsMessage {
+                    message: Some(message),
+                });
+                assert!(matches!(edit_from(&edit), Some(Edit::Settings { value, .. }) if value == expected));
+            }
+        }
+    }
 
     #[test]
     fn a_hand_built_batch_decodes_like_a_prost_one() {
