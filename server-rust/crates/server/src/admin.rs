@@ -212,6 +212,10 @@ async fn dispatch_with_failure(delivery: impl Future<Output = bool>, failure: im
     }
 }
 
+fn identifier(value: &serde_json::Value) -> Option<&str> {
+    value.as_str().filter(|id| !id.is_empty())
+}
+
 /// `POST /room/refresh {roomId}`: the users of the room reload it.
 async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(body): Posted) -> Response {
     if let Some(r) = refused(&state, &headers) {
@@ -220,7 +224,7 @@ async fn room_refresh(State(state): State<AppState>, headers: HeaderMap, Posted(
     if body.is_null() {
         return (StatusCode::BAD_REQUEST, "Invalid JSON body").into_response();
     };
-    let Some(room) = body["roomId"].as_str() else {
+    let Some(room) = identifier(&body["roomId"]) else {
         return (StatusCode::BAD_REQUEST, "Incorrect roomId parameter").into_response();
     };
     dispatch(AdminEvent::Refresh(pb::RefreshRoomPromptMessage { room_id: room.into() }).dispatch(&state)).await
@@ -243,7 +247,7 @@ async fn message(State(state): State<AppState>, headers: HeaderMap, Posted(body)
         return (StatusCode::BAD_REQUEST, "Incorrect type parameter").into_response();
     }
     // Validate the entire list before dispatching to any room.
-    let Some(rooms) = targets.iter().map(|room| room.as_str().map(str::to_owned)).collect::<Option<_>>() else {
+    let Some(rooms) = targets.iter().map(|room| identifier(room).map(str::to_owned)).collect::<Option<_>>() else {
         return (StatusCode::BAD_REQUEST, "Incorrect targets parameter").into_response();
     };
     let targets = crate::moderation_peers::Targets::Exact(rooms);
@@ -265,7 +269,7 @@ async fn external_module_event(State(state): State<AppState>, headers: HeaderMap
     };
     let d = &body["data"];
     let (Some(room), Some(module), Some(recipient)) =
-        (d["roomId"].as_str(), d["moduleId"].as_str(), d["recipientUuid"].as_str())
+        (identifier(&d["roomId"]), identifier(&d["moduleId"]), identifier(&d["recipientUuid"]))
     else {
         return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({"cause": "Incorrect parameters"})))
             .into_response();
