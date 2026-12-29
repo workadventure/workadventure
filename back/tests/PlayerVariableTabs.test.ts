@@ -41,10 +41,10 @@ async function tabs(authenticated = true) {
         );
         users.push(user);
         const owner = vi.spyOn(user, "emitInBatch").mockImplementation(() => {});
-        const set = (scope: Scope, value: string, isPublic = true, persist = true) =>
+        const set = (scope: Scope, value: string, isPublic = true, persist = true, ttl?: number) =>
             user.updateDetails(
                 SetPlayerDetailsMessage.fromPartial({
-                    setVariable: { scope, name: "score", value, public: isPublic, persist },
+                    setVariable: { scope, name: "score", value, public: isPublic, persist, ttl },
                 }),
             );
         return { user, owner, set, current: () => variables.getVariables().get("score")?.value };
@@ -134,4 +134,37 @@ it("restores each guest tab's own temporary world value for observers", async ()
     expect(visible(second.user)).toEqual(["8", "3", "8"]);
     expect(first.owner).not.toHaveBeenCalled();
     expect(second.owner).toHaveBeenCalledTimes(2);
+});
+
+it("never restores an expired world value when either tab removes a private override", async () => {
+    const { first, second, visible } = await tabs();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+        first.set(Scope.WORLD, "7", true, true, 1);
+        first.set(Scope.ROOM, "private", false);
+        now.mockReturnValue(2000);
+        second.set(Scope.ROOM, "", false);
+        for (const tab of [first, second]) {
+            expect(tab.current()).toBeUndefined();
+            expect(visible(tab.user)).toEqual(["7", ""]);
+        }
+    } finally {
+        now.mockRestore();
+    }
+});
+
+it("lets a world update replace an expired room override on both tabs", async () => {
+    const { first, second, visible } = await tabs();
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+        second.set(Scope.ROOM, "private", false, true, 1);
+        now.mockReturnValue(2000);
+        first.set(Scope.WORLD, "9");
+        for (const tab of [first, second]) {
+            expect(tab.current()).toBe("9");
+            expect(visible(tab.user)).toEqual(["9"]);
+        }
+    } finally {
+        now.mockRestore();
+    }
 });

@@ -84,6 +84,22 @@ describe.runIf(port)("player expiry with a disposable Redis", () => {
         expect(await client.hGet(key, "score")).toBe(":1:8");
     });
 
+    it("retains the world deadline across a reload and a temporary room override", async () => {
+        const deadline = Date.now() + 60_000;
+        await repository.saveVariable(worldKey, "banner", "7", true, deadline);
+        const tab = new PlayerVariables(subject, room, world, repository, true);
+        await tab.load();
+        expect(tab.getVariable("banner")?.value).toBe("7");
+        await tab.saveRoomVariable("banner", "private", false, undefined, false);
+        const now = vi.spyOn(Date, "now").mockReturnValue(deadline);
+        try {
+            await tab.saveRoomVariable("banner", "", false, undefined, false);
+            expect(tab.getVariable("banner")).toBeUndefined();
+        } finally {
+            now.mockRestore();
+        }
+    });
+
     it("only deletes expired fields that still match the snapshot", async () => {
         await client.hSet(roomKey, { expired: "1:1:0", renewed: ":0:42" });
         const read = vi.spyOn(client, "hGetAll").mockResolvedValueOnce({ expired: "1:1:0", renewed: "1:0:1" });

@@ -4,6 +4,8 @@
 import { PLAYER_VARIABLES_MAX_TTL } from "../../Enum/EnvironmentVariable";
 import type { PlayersVariablesRepositoryInterface, VariableWithScope } from "./PlayersVariablesRepositoryInterface";
 
+type WriteContext = { author: boolean; now: number };
+
 export class PlayerVariables {
     private roomVariables!: Map<string, VariableWithScope>;
     private worldVariables: Map<string, VariableWithScope> | undefined;
@@ -63,8 +65,9 @@ export class PlayerVariables {
         isPublic: boolean,
         ttl: number | undefined,
         persist: boolean,
+        context: WriteContext = { author: true, now: Date.now() },
     ): Promise<void> {
-        return this.save(this.roomVariables, this.roomKey, key, value, isPublic, ttl, persist);
+        return this.save(this.roomVariables, this.roomKey, key, value, isPublic, ttl, persist, context);
     }
 
     public async saveWorldVariable(
@@ -73,13 +76,14 @@ export class PlayerVariables {
         isPublic: boolean,
         ttl: number | undefined,
         persist: boolean,
+        context: WriteContext = { author: true, now: Date.now() },
     ): Promise<void> {
         if (this.worldKey === undefined || this.worldVariables === undefined) {
             // We are not part of a world. We shall fallback to the room.
-            return this.saveRoomVariable(key, value, isPublic, ttl, persist);
+            return this.saveRoomVariable(key, value, isPublic, ttl, persist, context);
         }
 
-        return this.save(this.worldVariables, this.worldKey, key, value, isPublic, ttl, persist);
+        return this.save(this.worldVariables, this.worldKey, key, value, isPublic, ttl, persist, context);
     }
 
     private async save(
@@ -90,22 +94,31 @@ export class PlayerVariables {
         isPublic: boolean,
         ttl: number | undefined,
         persist: boolean,
+        { author, now }: WriteContext,
     ): Promise<void> {
+        // Keep the previous visibility until a write resolves the two scopes.
+        const other = variables === this.roomVariables ? this.worldVariables : this.roomVariables;
+        const deadline = other?.get(key)?.expiresAt;
+        if (deadline !== undefined && deadline <= now) other?.delete(key);
+
+        const expiresAt = persist && this.isLogged ? this.expiration(ttl, now) : undefined;
         if (value === "") {
             variables.delete(key);
         } else {
-            variables.set(key, { value, isPublic });
+            variables.set(key, { value, isPublic, expiresAt });
         }
         this.allVariables = undefined;
-        if (!persist || !this.isLogged) return;
+        if (author && persist && this.isLogged) {
+            await this.repository.saveVariable(hash, key, value, isPublic, expiresAt);
+        }
+    }
 
+    private expiration(ttl: number | undefined, now: number): number | undefined {
         if (PLAYER_VARIABLES_MAX_TTL >= 0) {
             ttl = Math.min(ttl ?? PLAYER_VARIABLES_MAX_TTL, PLAYER_VARIABLES_MAX_TTL);
         }
-        const expire =
-            ttl === undefined
-                ? undefined
-                : Math.min(Number.MAX_SAFE_INTEGER, Date.now() + Math.floor(Math.max(0, ttl) * 1000));
-        await this.repository.saveVariable(hash, key, value, isPublic, expire);
+        return ttl === undefined
+            ? undefined
+            : Math.min(Number.MAX_SAFE_INTEGER, now + Math.floor(Math.max(0, ttl) * 1000));
     }
 }

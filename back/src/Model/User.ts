@@ -302,9 +302,10 @@ export class User implements Movable, CustomJsonReplacerInterface {
         const siblings = update.persist
             ? [...this.brothersFinder.getBrothers(this)].filter((tab) => tab.isLogged === this.isLogged)
             : [];
-        const visible = this.applyVariable(update, { author: true, notifyOwner: siblings.length > 0 });
+        const now = Date.now();
+        const visible = this.applyVariable(update, { now, author: true, notifyOwner: siblings.length > 0 });
         for (const tab of siblings) {
-            const setVariable = tab.applyVariable(update, { author: false, notifyOwner: true });
+            const setVariable = tab.applyVariable(update, { now, author: false, notifyOwner: true });
             if (setVariable) {
                 tab.positionNotifier.updatePlayerDetails(tab, SetPlayerDetailsMessage.fromPartial({ setVariable }));
             }
@@ -314,16 +315,16 @@ export class User implements Movable, CustomJsonReplacerInterface {
 
     private applyVariable(
         update: SetPlayerVariableMessage,
-        { author, notifyOwner }: { author: boolean; notifyOwner: boolean },
+        { now, author, notifyOwner }: { now: number; author: boolean; notifyOwner: boolean },
     ): SetPlayerVariableMessage | undefined {
         const { name, value, scope, ttl } = update;
         const world = scope === SetPlayerVariableMessage_Scope.WORLD;
         const wasPublic = this.variables.getVariable(name)?.isPublic;
-        const persist = author && update.persist;
+        const context = { author, now };
         // The local state changes synchronously. Only the author writes to Redis.
         const write = world
-            ? this.variables.saveWorldVariable(name, value, update.public, ttl, persist)
-            : this.variables.saveRoomVariable(name, value, update.public, ttl, persist);
+            ? this.variables.saveWorldVariable(name, value, update.public, ttl, update.persist, context)
+            : this.variables.saveRoomVariable(name, value, update.public, ttl, update.persist, context);
         write.catch((error: unknown) => Sentry.captureException(error));
 
         const hidden = world && this.variables.overridesWorld(name);

@@ -52,11 +52,12 @@ export class RedisPlayersVariablesRepository implements PlayersVariablesReposito
                 continue;
             }
             const [, deadline, visibility, value] = match;
-            if (deadline && Number(deadline) <= now) {
+            const expiresAt = deadline ? Number(deadline) : undefined;
+            if (expiresAt !== undefined && expiresAt <= now) {
                 expired.push(key, raw);
                 continue;
             }
-            variables.set(key, { value, isPublic: visibility === "1" });
+            variables.set(key, { value, isPublic: visibility === "1", expiresAt });
         }
         if (expired.length) {
             await this.redisClient

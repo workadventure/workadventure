@@ -1,6 +1,7 @@
 export interface VariableWithScope {
     value: string;
     isPublic: boolean;
+    expiresAt?: number;
 }
 
 export type LoadVariablesReturn = Promise<Map<string, VariableWithScope>>;
