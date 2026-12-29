@@ -232,15 +232,13 @@ export class RecordingManager implements IRecordingManager {
         const recorder = session.recorder;
         this.deleteSession(recordingSessionId);
         // The recorder interprets idle after stopping as a successful save unless warned first.
-        if (unexpected) {
-            try {
-                this.onUnexpectedStop?.(recorder);
-            } catch (error) {
-                // A disconnected watcher must not prevent state publication or the admin notification.
-                Sentry.captureException(error);
-            }
+        if (failed) {
+            this.warnRecorder(recorder);
         }
         this.publishState();
+        if (!failed && unexpected) {
+            this.warnRecorder(recorder);
+        }
 
         return {
             processed: true,
@@ -248,6 +246,15 @@ export class RecordingManager implements IRecordingManager {
             unexpected,
             hasActiveSessions: this.sessions.size > 0,
         };
+    }
+
+    private warnRecorder(recorder: SpaceUser): void {
+        try {
+            this.onUnexpectedStop?.(recorder);
+        } catch (error) {
+            // A disconnected watcher must not prevent state publication or the admin notification.
+            Sentry.captureException(error);
+        }
     }
 
     private createSession(recorder: SpaceUser): RecordingSession {

@@ -1244,7 +1244,7 @@ describe("CommunicationManager", () => {
             { status: "EGRESS_FAILED", stopRequested: false, warn: true },
             { status: "EGRESS_COMPLETE", stopRequested: false, warn: true },
             { status: "EGRESS_COMPLETE", stopRequested: true, warn: false },
-        ])("handles $status once before idle (stop: $stopRequested)", async ({ status, stopRequested, warn }) => {
+        ])("handles $status once (stop: $stopRequested)", async ({ status, stopRequested, warn }) => {
             const recorder = createSpaceUser("recorder_1");
             const space = createSpace([recorder]);
             const state = {
@@ -1293,7 +1293,11 @@ describe("CommunicationManager", () => {
                 return;
             }
             expect(space.dispatchPrivateEvent).toHaveBeenCalledTimes(1);
-            expect(space.dispatchPrivateEvent).toHaveBeenCalledBefore(vi.mocked(space.updateState));
+            if (status === "EGRESS_COMPLETE") {
+                expect(vi.mocked(space.updateState)).toHaveBeenCalledBefore(space.dispatchPrivateEvent);
+            } else {
+                expect(space.dispatchPrivateEvent).toHaveBeenCalledBefore(vi.mocked(space.updateState));
+            }
             expect(space.dispatchPrivateEvent).toHaveBeenCalledWith({
                 spaceName: "test-space",
                 receiverUserId: recorder.spaceUserId,
