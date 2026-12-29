@@ -750,6 +750,21 @@ mod tests {
     use profile::{profile_html, profile_image_url};
 
     #[test]
+    fn matrix_sso_keeps_the_expected_account_in_the_nested_callback() {
+        let target = matrix_sso_url(
+            "https://matrix.test/web/",
+            "https://play.test:8443/app/?old=1#tab",
+            None,
+            Some("alice+work"),
+        )
+        .unwrap();
+        assert_eq!(target.path(), "/_matrix/client/v3/login/sso/redirect");
+        let (_, callback) = target.query_pairs().next().unwrap();
+        assert_eq!(callback, "https://play.test:8443/matrix-callback?localpart=alice%2Bwork");
+        assert!(matrix_sso_url("file:///web", "https://play.test", None, None).is_none());
+    }
+
+    #[test]
     fn cookies_round_trip_through_encoding() {
         let mut h = HeaderMap::new();
         let set = set_cookie("playUri", "http://play.x/_/g/m.json?a=1&b=2");
