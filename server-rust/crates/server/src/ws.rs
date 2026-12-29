@@ -3,6 +3,8 @@
 //! Shutdown and overload return HTTP 503. For application errors the browser expects
 //! a successful upgrade, an explanatory message and a normal close.
 
+use std::time::Duration;
+
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, header};
@@ -17,6 +19,8 @@ use crate::logic;
 use crate::session::{self, Session, SessionInfo};
 
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+const OVERLOAD_GRACE: Duration = Duration::from_secs(1);
+const OVERLOAD_POLL: Duration = Duration::from_millis(10);
 
 enum Upgrade {
     Fresh(Box<SessionInfo>),
@@ -340,8 +344,22 @@ async fn prepare_fresh(
     }))
 }
 
+/// Outbound frames beyond the memory budget: the clients do not take what the rooms produce. The resume cache
+/// is no such signal. It evicts to stay within its budget, so a busy server keeps it full.
 fn overloaded(state: &AppState) -> bool {
-    state.budgets.outboxes.utilization() >= 0.95 || state.budgets.resume.utilization() >= 0.95
+    state.budgets.outboxes.utilization() >= 0.95
+}
+
+/// A join snapshot or a broadcast can fill the budget until the writers take it, milliseconds later.
+/// Only a backlog that outlasts OVERLOAD_GRACE is an overload.
+async fn stays_overloaded(state: &AppState) -> bool {
+    tokio::time::timeout(OVERLOAD_GRACE, async {
+        while overloaded(state) {
+            tokio::time::sleep(OVERLOAD_POLL).await;
+        }
+    })
+    .await
+    .is_err()
 }
 
 fn unavailable() -> Response {
@@ -365,7 +383,7 @@ pub async fn ws_room(
     }
     // Reserve before authorization so simultaneous upgrades cannot claim the same slot.
     let slot = state.room_slots.clone().try_acquire_owned().ok();
-    if (slot.is_none() || overloaded(&state)) && !retained_candidate(&state, query.as_deref()) {
+    if !retained_candidate(&state, query.as_deref()) && (slot.is_none() || stays_overloaded(&state).await) {
         return unavailable();
     }
     // The token travels as the sub-protocol and must be echoed, or the browser fails the handshake.
@@ -375,12 +393,12 @@ pub async fn ws_room(
         ws = ws.protocols([token.clone()]);
     }
     let upgrade = prepare(&state, query.as_deref(), &token, &headers).await;
-    // Authorization may have been waiting on the Admin API when shutdown started.
-    if *state.shutdown.borrow() {
+    // Only a verified resume can reuse the retained session's slot under pressure.
+    if !matches!(upgrade, Upgrade::Resume(..)) && (slot.is_none() || stays_overloaded(&state).await) {
         return unavailable();
     }
-    // Only a verified resume can reuse the retained session's slot under pressure.
-    if !matches!(upgrade, Upgrade::Resume(..)) && (slot.is_none() || overloaded(&state)) {
+    // Shutdown may have started while authorization waited on the Admin API or the queues drained.
+    if *state.shutdown.borrow() {
         return unavailable();
     }
     match upgrade {
@@ -682,16 +700,13 @@ mod tests {
             assert_eq!(response.status(), 503);
             assert_eq!(response.headers()["retry-after"], "5");
         };
-        for (budget, max) in
-            [(&state.budgets.outboxes, state.config.outbox_budget), (&state.budgets.resume, state.config.resume_budget)]
-        {
-            let threshold = (max * 95).div_ceil(100);
-            budget.add(threshold - 1);
-            assert!(!overloaded(&state));
-            budget.add(1);
-            refused().await;
-            budget.sub(threshold);
-        }
+        let budget = &state.budgets.outboxes;
+        let threshold = (state.config.outbox_budget * 95).div_ceil(100);
+        budget.add(threshold - 1);
+        assert!(!overloaded(&state));
+        budget.add(1);
+        refused().await;
+        budget.sub(threshold);
         let fresh = format!("ws://{address}/ws/room?{BASE}");
         let (mut first, _) = connect_async(&fresh).await.unwrap();
         refused().await;
