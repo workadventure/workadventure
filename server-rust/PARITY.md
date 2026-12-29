@@ -2226,3 +2226,26 @@ The server validates writes, attributes each element to its sender, limits each 
 - Omitted megaphone and recording settings, including protobuf values with no
   kind, clear the settings block for undo. Explicit null fails validation and
   leaves both the WAM and its command cursor unchanged.
+
+### Media delivery during audience changes
+
+To repeat the browser check, run the compiled frontend with the Rust server,
+a disposable LiveKit instance and `MAX_USERS_FOR_WEBRTC=2`. Use isolated
+Chromium contexts with synthetic cameras and microphones. On the empty E2E
+map, link a listener area to the **ID** of a speaker area without audience
+feedback. Keep players outside proximity range.
+
+1. Put Alice on stage and Bob in the audience. Verify Bob receives WebRTC media.
+2. Add Eve to the audience. Check LiveKit media for Eve and, after the old peer
+   closes, Bob. Eve should receive LiveKit as her first strategy.
+3. Move Bob out of the area and back. Verify media on the new LiveKit connection.
+4. Close Eve's context. After the 20-second fallback and 5-second finalization
+   windows, verify Bob receives media with no open LiveKit signaling socket.
+
+At each step sample inbound audio bytes and video frames decoded twice on
+connected peers. Also check that frame counts advance on playing video elements
+whose track IDs belong to those peers. These checks establish delivery after
+each transition. They do not measure the duration of any interruption.
+
+The client tests in `play/src/front/Space/tests/Space.test.ts` cover stale
+peer removal and the two arrival orders of a screen track and a promotion.

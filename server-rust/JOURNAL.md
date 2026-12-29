@@ -1003,3 +1003,31 @@ load and disposable Redis, LiveKit and Synapse checks. Formatting and Clippy
 with warnings denied passed. SHA-256 matched all 11 source and test files.
 The threshold regression exercises the core signal sequence, without browser
 camera or microphone capture.
+
+### Browser delivery across media switches at `c59ef8ccd`
+
+A disposable LiveKit 1.13.11 server and three Chromium contexts exercised
+the compiled frontend and Rust server on an isolated VM network. Chromium
+used synthetic camera, microphone and display sources. Samples below are
+increases between two observations about 850 ms apart on the receiving page.
+
+| Phase | Audio bytes | Decoded frames | Frames on playing video elements |
+| --- | ---: | ---: | ---: |
+| Bob on WebRTC | 6364 | 18 | 17 |
+| Eve joining on LiveKit | 3839 | 17 | 17 |
+| Bob after WebRTC closed | 4058 | 18 | 18 |
+| Bob returning to the listener area | 3615 | 16 | 16 |
+| Bob after LiveKit closed | 5264 | 17 | 17 |
+| Bob watching a screen share | 12301 | 34 | 34 |
+| Bob on stage with the share still running | 14643 | 30 | 30 |
+
+The last two checks also required two distinct remote video tracks playing
+on Bob's page. During fallback Bob's console logged six LiveKit data channel
+errors (three aborts and three closures). The previous fallback run had no
+such messages. Media delivery recovered and no extra LiveKit socket opened.
+These samples do not prove uninterrupted delivery.
+
+Before the client fix, tests reproduced late peer removal evicting the new
+camera and screen tracks, and missing screen tiles for both orderings of
+promotion and track arrival. All 124 Space and LiveKit tests passed after
+the fix, along with the production build, ESLint, Prettier and Svelte checks.
