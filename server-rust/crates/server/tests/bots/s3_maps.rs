@@ -302,7 +302,7 @@ async fn shared_deletion_rejects_stale_maps_and_assets() {
     assert!(calls.try_recv().is_err());
 }
 
-async fn deletion_server() -> (String, String, wa_server::AppState, Bucket) {
+async fn room_and_map_server() -> (String, String, wa_server::AppState, Bucket) {
     let (endpoint, bucket) = serve_bucket().await;
     let (server, maps, state) = start_state(&[
         ("SECRET_KEY", "test"),
@@ -321,7 +321,7 @@ async fn deletion_server() -> (String, String, wa_server::AppState, Bucket) {
 async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
     use crate::harness::bot;
     use wa_bot::{Incoming, Top};
-    let (server, maps, state, bucket) = deletion_server().await;
+    let (server, maps, state, bucket) = room_and_map_server().await;
     for key in ["partial/a.wam", "partial/z.wam", "partial/zz.wam"] {
         bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
     }
@@ -344,7 +344,7 @@ async fn partial_directory_deletion_only_closes_removed_s3_rooms() {
 async fn committed_deletion_with_an_error_reply_still_closes_the_room() {
     use crate::harness::bot;
     use wa_bot::{Incoming, Top};
-    let (server, maps, _, bucket) = deletion_server().await;
+    let (server, maps, _, bucket) = room_and_map_server().await;
     bucket.lock().insert("partial/lost.wam".into(), WAM.as_bytes().to_vec());
     bucket.lock().insert("partial/a.tmj".into(), TILED_MAP.as_bytes().to_vec());
     let (_bot, mut inbox) = bot(&server, "http://play.test/~/partial/lost.wam", "Alice", 100, 100).await;
@@ -357,16 +357,28 @@ async fn committed_deletion_with_an_error_reply_still_closes_the_room() {
 
 #[tokio::test]
 async fn s3_map_list_keeps_readable_maps_when_one_object_is_denied() {
-    let (maps, _, bucket) = setup().await;
-    for key in ["denied.wam", "office.wam"] {
+    use crate::harness::{answer_to, bot};
+    use wa_proto::messages::{RoomsFromSameWorldQuery, answer_message::Answer, query_message::Query};
+
+    let (server, maps, _, bucket) = room_and_map_server().await;
+    for key in ["denied.wam", "office.wam", "office/main.wam", "lobby.json"] {
         bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
     }
     let http = reqwest::Client::builder().timeout(WAIT).build().unwrap();
     let response = http.get(format!("{maps}/maps")).send().await.unwrap();
     assert_eq!(response.status(), 200);
     let list: Value = response.json().await.unwrap();
-    assert_eq!(list["maps"].as_object().unwrap().len(), 1);
+    let keys: Vec<_> = list["maps"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["office/main.wam", "office.wam"]);
     assert_eq!(list["maps"]["office.wam"]["metadata"]["name"], "Office");
+
+    let (mut client, mut inbox) = bot(&server, "http://play.test/~/lobby.json", "Alice", 100, 100).await;
+    let id = client.query(Query::RoomsFromSameWorldQuery(RoomsFromSameWorldQuery {})).await.unwrap();
+    let Answer::RoomsFromSameWorldAnswer(answer) = inbox.expect(WAIT, answer_to(id)).await.unwrap() else {
+        panic!("expected local room list")
+    };
+    let urls: Vec<_> = answer.room_descriptions.iter().map(|entry| entry.room_url.as_str()).collect();
+    assert_eq!(urls, ["/~/office/main.wam", "/~/office.wam"]);
 }
 
 #[tokio::test]

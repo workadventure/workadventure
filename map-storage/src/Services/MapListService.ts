@@ -149,7 +149,16 @@ export class MapListService {
 
     public readCacheFile(domain: string): Promise<MapsCacheFileFormat> {
         return this.limit(domain, async () => {
-            return this.readCacheFileNoLimit(domain);
+            const cache = await this.readCacheFileNoLimit(domain);
+            // New exits default to the first room. Match a depth-first disk walk even for
+            // S3 keys and older caches. NUL sorts before every valid filename byte.
+            const entries = Object.entries(cache.maps).map(([path, map]) => ({
+                path,
+                map,
+                sortKey: Buffer.from(path.replaceAll("/", "\0")),
+            }));
+            entries.sort((a, b) => a.sortKey.compare(b.sortKey));
+            return { ...cache, maps: Object.fromEntries(entries.map(({ path, map }) => [path, map])) };
         });
     }
 

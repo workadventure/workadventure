@@ -421,13 +421,18 @@ impl Storage {
             && !path.split('/').any(|part| part.starts_with(upload::STAGING_PREFIX))
     }
 
+    // New exits default to the first room. Use directory order regardless of storage backend.
+    fn sort_rooms(maps: &mut [(String, serde_json::Value)]) {
+        maps.sort_unstable_by(|(a, _), (b, _)| a.split('/').cmp(b.split('/')));
+    }
+
     /// List WAM metadata without fetching other tenants' files.
     pub async fn wam_list(&self, prefix: &str) -> std::io::Result<Vec<(String, serde_json::Value)>> {
         if let Some(objects) = &self.objects {
             use futures_util::{StreamExt, stream};
             // Fail a bucket listing error, but isolate unreadable files just like the disk walk.
             let keys = objects.list(prefix).await?;
-            let maps = stream::iter(
+            let mut maps = stream::iter(
                 keys.into_iter().filter(|key| key.strip_prefix(prefix).is_some_and(Self::public_map_path)),
             )
             .map(|key| async move {
@@ -435,10 +440,11 @@ impl Storage {
                 let bytes = self.read(&key).await?;
                 Self::map_entry(&bytes).map(|entry| (key, entry))
             })
-            .buffered(8)
+            .buffer_unordered(8)
             .filter_map(std::future::ready)
-            .collect()
+            .collect::<Vec<_>>()
             .await;
+            Self::sort_rooms(&mut maps);
             return Ok(maps);
         }
         let start = self.path(prefix).ok_or(std::io::ErrorKind::InvalidInput)?;
@@ -492,8 +498,7 @@ impl Storage {
                     }
                 }
             }
-            // Match the TypeScript depth-first directory walk. New exits default to the first room.
-            maps.sort_unstable_by(|(a, _), (b, _)| a.split('/').cmp(b.split('/')));
+            Self::sort_rooms(&mut maps);
             maps
         })
         .await
