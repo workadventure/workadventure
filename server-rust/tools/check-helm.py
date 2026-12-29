@@ -126,14 +126,22 @@ def check_moderation():
     assert env["SERVER_MODERATION_TOKEN"]["valueFrom"]["secretKeyRef"] == {
         "name": "peer-auth", "key": "SERVER_MODERATION_TOKEN",
     }
-    assert "SERVER_MODERATION_BAN_TOKEN" not in env
-    relay_values = {**values, "server.moderation.relayBans": True}
-    relay = render(**relay_values)
-    relay_pod = relay["Deployment", PREFIX + "play"]["spec"]["template"]["spec"]
-    relay_env = {e["name"]: e for e in relay_pod["containers"][0]["env"]}
-    assert relay_env["SERVER_MODERATION_BAN_TOKEN"]["valueFrom"]["secretKeyRef"] == {
-        "name": "peer-auth", "key": "SERVER_MODERATION_BAN_TOKEN",
-    }
+    for bans, announcements in product((False, True), repeat=2):
+        relay_values = {
+            **values,
+            "server.moderation.relayBans": bans,
+            "server.moderation.relayAnnouncements": announcements,
+        }
+        relay = render(**relay_values)
+        relay_pod = relay["Deployment", PREFIX + "play"]["spec"]["template"]["spec"]
+        entries = relay_pod["containers"][0]["env"]
+        relay_env = {e["name"]: e for e in entries}
+        assert len(relay_env) == len(entries)
+        for key, enabled in [("SERVER_MODERATION_BAN_TOKEN", bans), ("SERVER_ANNOUNCEMENT_TOKEN", announcements)]:
+            if enabled:
+                assert relay_env[key]["valueFrom"]["secretKeyRef"] == {"name": "peer-auth", "key": key}
+            else:
+                assert relay_env[key]["value"] == ""
     name = env["SERVER_MODERATION_SERVICE"]["value"]
     service = docs["Service", name]["spec"]
     assert service["clusterIP"] == "None" and service["publishNotReadyAddresses"]
@@ -144,6 +152,7 @@ def check_moderation():
     (public,) = docs["Service", PREFIX + "room-api"]["spec"]["ports"]
     assert public["port"] == 18982 and ports[public["targetPort"]] == 50051
     assert all(name not in str(doc["spec"]) for (kind, _), doc in docs.items() if kind == "Ingress")
+    relay_values = {**values, "server.moderation.relayBans": True}
     for key, value, message in [
         ("server.enabled", False, "requires server.enabled"),
         ("server.moderation.enabled", False, "relayBans requires"),
@@ -151,6 +160,8 @@ def check_moderation():
         ("play.replicaCount", 0, "fixed positive"),
         ("server.moderation.existingSecret", "", "existingSecret is required"),
         ("play.extraEnvVars[0].name", "SERVER_MODERATION_TOKEN", "overrides"),
+        *((f"{component}.extraEnvVars[0].name", 'SERVER_{{ "ANNOUNCEMENT" }}_TOKEN', "overrides")
+          for component in ("play", "back", "mapstorage")),
     ]:
         try:
             render(stderr=PIPE, **{**relay_values, key: value})
@@ -158,6 +169,12 @@ def check_moderation():
             assert message in error.stderr.decode(), key
         else:
             raise AssertionError(f"accepted invalid moderation setting {key}")
+    try:
+        render(stderr=PIPE, **{"server.enabled": True, "server.moderation.relayAnnouncements": True})
+    except CalledProcessError as error:
+        assert "relayAnnouncements requires" in error.stderr.decode()
+    else:
+        raise AssertionError("accepted announcements without moderation")
     print("moderation discovery and listener isolation passed")
 
 

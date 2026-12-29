@@ -193,6 +193,8 @@ server:
     existingSecret: ""
     # Opt in separately to remote kicks and bans. Requires SERVER_MODERATION_BAN_TOKEN.
     relayBans: false
+    # Requires a separate SERVER_ANNOUNCEMENT_TOKEN in existingSecret.
+    relayAnnouncements: false
 
 # #########################################################
 # play service

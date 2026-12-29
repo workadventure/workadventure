@@ -1,6 +1,9 @@
 {{- if and .Values.server.moderation.relayBans (not .Values.server.moderation.enabled) }}
 {{- fail "server.moderation.relayBans requires server.moderation.enabled" }}
 {{- end }}
+{{- if and .Values.server.moderation.relayAnnouncements (not .Values.server.moderation.enabled) }}
+{{- fail "server.moderation.relayAnnouncements requires server.moderation.enabled" }}
+{{- end }}
 {{- if .Values.server.moderation.enabled }}
 {{- if not .Values.server.enabled }}
 {{- fail "server.moderation.enabled requires server.enabled" }}
@@ -9,9 +12,9 @@
 {{- fail "Moderation discovery requires a fixed positive play.replicaCount and disabled play.autoscaling" }}
 {{- end }}
 {{- range $component := list .Values.back .Values.mapstorage .Values.play }}
-{{- range $entry := $component.extraEnvVars }}
-{{- if hasPrefix "SERVER_MODERATION_" $entry.name }}
-{{- fail "Remove SERVER_MODERATION_ overrides from extraEnvVars when moderation discovery is enabled" }}
+{{- range $entry := (include "common.tplvalues.render" (dict "value" $component.extraEnvVars "context" $) | fromYamlArray) }}
+{{- if or (hasPrefix "SERVER_MODERATION_" $entry.name) (eq $entry.name "SERVER_ANNOUNCEMENT_TOKEN") }}
+{{- fail "Remove moderation and announcement overrides from extraEnvVars when moderation discovery is enabled" }}
 {{- end }}
 {{- end }}
 {{- end }}

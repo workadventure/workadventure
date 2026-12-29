@@ -45,6 +45,13 @@ two values. Only the originating pod contacts Admin to store the ban. A peer
 delivery failure does not roll back a recorded ban. A disconnected peer can
 still have active sessions until a new access check or a separate eviction.
 
+For cross-pod announcements, add a separate `SERVER_ANNOUNCEMENT_TOKEN` to
+the same Secret and set `server.moderation.relayAnnouncements: true`. The
+setting covers in-game announcements, HTTP messages and capacity warnings.
+It works independently of `relayBans`. Both options default to false. With
+discovery enabled, disabled write credentials override inherited environment
+values with empty strings. Use distinct keys and values for each permission.
+
 **Upgrades interrupt active sessions.** Discovery uses `Recreate` to prevent
 old and new replica groups from serving at once. DNS can lag pod replacements.
 The expected count detects incomplete responses but cannot prove freshness

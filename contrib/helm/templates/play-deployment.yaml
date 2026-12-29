@@ -119,12 +119,17 @@ spec:
                 secretKeyRef:
                   name: {{ required "server.moderation.existingSecret is required" .Values.server.moderation.existingSecret | quote }}
                   key: SERVER_MODERATION_TOKEN
-            {{- if .Values.server.moderation.relayBans }}
-            - name: SERVER_MODERATION_BAN_TOKEN
+            {{- range $key, $enabled := dict "SERVER_MODERATION_BAN_TOKEN" .Values.server.moderation.relayBans "SERVER_ANNOUNCEMENT_TOKEN" .Values.server.moderation.relayAnnouncements }}
+            - name: {{ $key }}
+              {{- if $enabled }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.server.moderation.existingSecret | quote }}
-                  key: SERVER_MODERATION_BAN_TOKEN
+                  name: {{ $.Values.server.moderation.existingSecret | quote }}
+                  key: {{ $key }}
+              {{- else }}
+              # Override any credentials inherited through envFrom.
+              value: ""
+              {{- end }}
             {{- end }}
             - name: SERVER_MODERATION_SERVICE
               value: {{ include "workadventure.fullname" . }}-moderation
