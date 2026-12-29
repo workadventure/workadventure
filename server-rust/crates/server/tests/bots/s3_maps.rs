@@ -1515,3 +1515,33 @@ async fn simultaneous_s3_custom_entity_uploads_merge_distinct_entries() {
         assert_eq!(objects[&format!("assets/entities/{name}.png")], name.as_bytes());
     }
 }
+
+#[tokio::test]
+async fn public_map_list_excludes_private_and_unaddressable_s3_keys_within_each_tenant() {
+    let (maps, _, bucket) = setup_scoped(true).await;
+    for key in [
+        "a.test/PRIVATE/draft.wam",
+        "a.test/office/private/ok.wam",
+        "a.test/private.wam",
+        "a.test/.wa-upload-test/draft.wam",
+        r"a.test/bad\slash.wam",
+        "b.test/office.wam",
+    ] {
+        bucket.lock().insert(key.into(), WAM.as_bytes().to_vec());
+    }
+    let list: Value = reqwest::Client::new()
+        .get(format!("{maps}/maps"))
+        .header("host", "a.test:8443")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let maps = list["maps"].as_object().unwrap();
+    assert_eq!(maps.len(), 2, "{maps:?}");
+    assert!(maps.contains_key("office/private/ok.wam"));
+    assert!(maps.contains_key("private.wam"));
+}

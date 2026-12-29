@@ -398,33 +398,48 @@ impl Storage {
         Some(entry)
     }
 
+    /// A public listing must contain only paths the room picker can open.
+    /// The private namespace starts at the tenant root, even on shared storage.
+    fn public_map_path(path: &str) -> bool {
+        path.ends_with(".wam")
+            && !files::is_private_path(path)
+            && !path.contains(['\\', '\0'])
+            && !path.split('/').any(|part| part.starts_with(upload::STAGING_PREFIX))
+    }
+
     /// List WAM metadata without fetching other tenants' files.
     pub async fn wam_list(&self, prefix: &str) -> std::io::Result<Vec<(String, serde_json::Value)>> {
         if let Some(objects) = &self.objects {
             use futures_util::{StreamExt, stream};
             // Fail a bucket listing error, but isolate unreadable files just like the disk walk.
             let keys = objects.list(prefix).await?;
-            let maps = stream::iter(keys.into_iter().filter(|k| k.ends_with(".wam")))
-                .map(|key| async move {
-                    let _permit = self.listing_reads.acquire().await.expect("listing semaphore stays open");
-                    let bytes = self.read(&key).await?;
-                    Self::map_entry(&bytes).map(|entry| (key, entry))
-                })
-                .buffered(8)
-                .filter_map(std::future::ready)
-                .collect()
-                .await;
+            let maps = stream::iter(
+                keys.into_iter().filter(|key| key.strip_prefix(prefix).is_some_and(Self::public_map_path)),
+            )
+            .map(|key| async move {
+                let _permit = self.listing_reads.acquire().await.expect("listing semaphore stays open");
+                let bytes = self.read(&key).await?;
+                Self::map_entry(&bytes).map(|entry| (key, entry))
+            })
+            .buffered(8)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
             return Ok(maps);
         }
-        let root = self.root.clone();
         let start = self.path(prefix).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let prefix = if prefix.is_empty() { String::new() } else { format!("{}/", prefix.trim_end_matches('/')) };
         // A disk walk reads one file at a time. Keep its slot even if the HTTP caller disconnects.
         let permit = self.listing_reads.clone().acquire_owned().await.expect("listing semaphore stays open");
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut maps = Vec::new();
-            let mut stack = vec![start];
-            while let Some(d) = stack.pop() {
+            // The configured mount itself may be a link, but a tenant folder may not.
+            if !prefix.is_empty() && start.is_symlink() {
+                return maps;
+            }
+            let mut stack = vec![(start, String::new())];
+            while let Some((d, parent)) = stack.pop() {
                 let read = match std::fs::read_dir(&d) {
                     Ok(r) => r,
                     Err(e) => {
@@ -433,20 +448,28 @@ impl Storage {
                     }
                 };
                 for e in read.flatten() {
+                    let Ok(kind) = e.file_type() else { continue };
+                    let Ok(name) = e.file_name().into_string() else { continue };
                     let path = e.path();
-                    if path.is_dir() {
-                        if e.file_name().to_string_lossy().starts_with(upload::STAGING_PREFIX) {
+                    if kind.is_dir() {
+                        if name.starts_with(upload::STAGING_PREFIX)
+                            || name.contains('\\')
+                            || (parent.is_empty() && files::is_private_path(&name))
+                        {
                             continue;
                         }
-                        stack.push(path);
+                        stack.push((path, format!("{parent}{name}/")));
                         continue;
                     }
-                    let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                    if !rel.ends_with(".wam") {
+                    if !kind.is_file() || !name.ends_with(".wam") {
+                        continue;
+                    }
+                    let rel = format!("{parent}{name}");
+                    if !Self::public_map_path(&rel) {
                         continue;
                     }
                     match std::fs::read(&path).ok().and_then(|data| Self::map_entry(&data)) {
-                        Some(entry) => maps.push((rel, entry)),
+                        Some(entry) => maps.push((format!("{prefix}{rel}"), entry)),
                         None => tracing::warn!(path = %path.display(), "skipping an unreadable or invalid WAM file"),
                     }
                 }
