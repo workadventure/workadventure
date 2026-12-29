@@ -70,7 +70,7 @@ describe.skipIf(!port)("shared Matrix visits on disposable Redis", () => {
                 REDIS_HOST: "127.0.0.1",
             }));
             const { ChatRoomAreas } = await import("../../src/pusher/services/ChatRoomAreas");
-            const areas = new ChatRoomAreas();
+            const areas = new ChatRoomAreas(() => Promise.resolve(true));
             const control = redis.duplicate();
             await control.connect();
             try {

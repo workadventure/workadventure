@@ -521,6 +521,93 @@ describe("MapStorageServer entity edit permissions", () => {
     });
 });
 
+describe("MapStorageServer chat rooms of areas", () => {
+    const EDITOR = { ...VISITOR, userCanEdit: true };
+    const bounds = { x: 0, y: 0, width: 32, height: 32, name: "Lobby" };
+    const chat = (id: string, matrixRoomId?: string, resourceUrl?: string) => ({
+        id,
+        type: "matrixRoomPropertyData" as const,
+        shouldOpenAutomatically: false,
+        displayName: "Lobby",
+        ...(matrixRoomId && { serverData: { matrixRoomId } }),
+        ...(resourceUrl && { resourceUrl }),
+    });
+    const stored = (id: string) => wamFile.getGameMapAreas().getArea(id)?.properties;
+    const echoed = (response: EditMapCommandMessage) => {
+        const message = response.editMapMessage?.message;
+        if (message?.$case === "createAreaMessage") return message.createAreaMessage;
+        if (message?.$case === "modifyAreaMessage") return message.modifyAreaMessage;
+        throw new Error(`Unexpected answer ${message?.$case}`);
+    };
+    const modify = (id: string, properties: unknown[]) =>
+        send(EDITOR, {
+            $case: "modifyAreaMessage",
+            modifyAreaMessage: { ...bounds, id, properties, modifyProperties: true },
+        }).then(echoed);
+
+    beforeEach(() => {
+        const wam = makeWam();
+        wam.areas.push(
+            { ...bounds, id: "lounge", visible: true, properties: [chat("c0", "!lounge:d")] },
+            {
+                ...bounds,
+                id: "hooked",
+                visible: true,
+                properties: [chat("c1", "!hooked:d", "http://play.test/roomArea")],
+            },
+        );
+        wamFile = new WamFile(wam);
+        vi.spyOn(mapsManager, "getOrLoadWamFile").mockImplementation(() => Promise.resolve(wamFile));
+        vi.spyOn(mapsManager, "executeCommand").mockImplementation(async (_key, _domain, command) => {
+            await command.execute();
+        });
+        vi.spyOn(mapsManager, "addCommandToQueue").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("creates an area without the room that the client submits", async () => {
+        const answer = echoed(
+            await send(EDITOR, {
+                $case: "createAreaMessage",
+                createAreaMessage: { ...bounds, id: "new", properties: [chat("n0", "!typed:d")] },
+            }),
+        );
+        expect(stored("new")).toEqual([chat("n0")]);
+        expect(answer).toMatchObject({ properties: [chat("n0")], modifyServerData: true });
+    });
+
+    it("keeps the assigned room of a property and applies the rest of the edit", async () => {
+        const answer = await modify("lounge", [{ ...chat("c0", "!typed:d"), displayName: "Hall" }]);
+        const expected = [{ ...chat("c0", "!lounge:d"), displayName: "Hall" }];
+        expect(stored("lounge")).toEqual(expected);
+        expect(answer).toMatchObject({ properties: expected, modifyServerData: true });
+    });
+
+    it("leaves an ordinary edit of a chat area alone", async () => {
+        const properties = [{ ...chat("c0", "!lounge:d"), displayName: "Hall" }];
+        expect(await modify("lounge", properties)).toMatchObject({ properties, modifyServerData: false });
+        expect(stored("lounge")).toEqual(properties);
+    });
+
+    it.each([
+        ["is new to the area", "zone", chat("c2", "!typed:d"), chat("c2")],
+        ["leaves its resource", "hooked", chat("c1", "!hooked:d"), chat("c1")],
+    ])("drops the submitted room when the property %s", async (_case, area, submitted, expected) => {
+        await modify(area, [submitted]);
+        expect(stored(area)).toEqual([expected]);
+    });
+
+    it("does not take a room from a property of another type", async () => {
+        await modify("zone", [{ id: "s", type: "silent", serverData: { matrixRoomId: "!typed:d" } }]);
+        await modify("zone", [chat("s", "!typed:d")]);
+        expect(stored("zone")).toEqual([chat("s")]);
+    });
+});
+
 it("replays intervening edits for a client holding the pre-redo cursor", async () => {
     vi.useFakeTimers();
     const mapKey = "http://play.test/redo.wam";

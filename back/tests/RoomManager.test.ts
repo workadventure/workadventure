@@ -94,6 +94,7 @@ describe("RoomManager map notifications", () => {
                 wamUrl: url,
                 sendRefreshRoomMessageToUsers: vi.fn(),
                 sendMapDeletedMessageToUsers: vi.fn(),
+                markWamReplaced: vi.fn(),
             }));
             socketManagerMock.getWorlds.mockReturnValue(
                 new Map(rooms.map((room) => [room.roomUrl, Promise.resolve(room)])),
@@ -107,6 +108,7 @@ describe("RoomManager map notifications", () => {
             const deleted = method === "handleMapStorageDeleteMapDetected";
             rooms.forEach((room, index) => {
                 expect(room.sendRefreshRoomMessageToUsers).toHaveBeenCalledTimes(!deleted && index < 3 ? 1 : 0);
+                expect(room.markWamReplaced).toHaveBeenCalledTimes(!deleted && index < 3 ? 1 : 0);
                 expect(room.sendMapDeletedMessageToUsers).toHaveBeenCalledTimes(deleted && index < 3 ? 1 : 0);
             });
             expect(socketManagerMock.forceRemoveRoom.mock.calls).toEqual(

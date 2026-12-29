@@ -116,6 +116,35 @@ describe("MatrixProvider admin access token", () => {
     });
 
     it.each([
+        ["the reply is lost", undefined, true],
+        ["the server fails", 502, true],
+        ["the request times out", 408, true],
+        ["the server refuses", 429, false],
+    ])("tells whether an invitation may exist when %s", async (_case, status, unconfirmed) => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        const { UnconfirmedInvitationError } = await import("../../src/pusher/services/MatrixAreaRooms");
+        const failure = Object.assign(new AxiosError("failed"), { response: status ? { status } : undefined });
+        client.post.mockImplementation((path: string) =>
+            path.endsWith("/invite") ? Promise.reject(failure) : Promise.resolve({ status: 200, data: {} }),
+        );
+        const error = await provider.inviteUserToRoom("@alice:d", "!area:d").catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(Error);
+        expect(error instanceof UnconfirmedInvitationError).toBe(unconfirmed);
+    });
+
+    it("counts a user without a membership as gone, but not one whose membership is unreadable", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        client.get.mockRejectedValueOnce(Object.assign(new AxiosError("missing"), { response: { status: 404 } }));
+        await expect(provider.membershipState("@alice:d", "!area:d")).resolves.toBe("leave");
+        client.get.mockRejectedValueOnce(Object.assign(new AxiosError("down"), { response: { status: 502 } }));
+        await expect(provider.membershipState("@alice:d", "!area:d")).rejects.toThrow("down");
+    });
+
+    it.each([
         "",
         "!",
         "area:d",
