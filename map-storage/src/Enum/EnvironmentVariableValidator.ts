@@ -191,18 +191,16 @@ export const EnvironmentVariables = z.object({
         .describe("Password for Basic or Digest authentication"),
     WAM_TEMPLATE_URL: z
         .string()
-        .url()
+        .refine((value) => httpUrl(value) !== undefined, "Expected an HTTP or HTTPS URL")
         .or(z.literal(""))
         .optional()
-        .describe("The URL to fetch an empty WAM template")
+        .describe("HTTP or HTTPS URL for the template used to create each missing WAM.")
         .transform(emptyStringToUndefined),
     ENTITY_COLLECTION_URLS: z
         .string()
-        .url()
-        .or(z.literal(""))
         .optional()
         .describe(
-            "A comma separated list of entity collection URLs to be used when a new TMJ map is uploaded. Note: ignored if WAM_TEMPLATE_URL is set.",
+            "Comma-separated HTTP or HTTPS collection URLs for new WAMs. Empty entries are skipped. WAM_TEMPLATE_URL takes precedence.",
         )
         .transform(emptyStringToUndefined),
     MAP_STORAGE_API_TOKEN: z.string().describe("API token to access the map-storage REST API"),
@@ -241,4 +239,31 @@ export const EnvironmentVariables = z.object({
         ),
 });
 
-export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;
+function httpUrl(value: string): string | undefined {
+    const url = URL.parse(value);
+    return url?.protocol === "http:" || url?.protocol === "https:" ? url.href : undefined;
+}
+
+// Keep the object schema available to the documentation generator.
+export const ValidatedEnvironmentVariables = EnvironmentVariables.transform((env, ctx) => {
+    const collections: string[] = [];
+    if (!env.WAM_TEMPLATE_URL) {
+        env.ENTITY_COLLECTION_URLS?.split(",").forEach((entry, index) => {
+            const value = entry.trim();
+            if (!value) return;
+            const url = httpUrl(value);
+            if (url) {
+                collections.push(url);
+            } else {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ["ENTITY_COLLECTION_URLS"],
+                    message: `Entry [${index}]: expected an HTTP or HTTPS URL`,
+                });
+            }
+        });
+    }
+    return { ...env, ENTITY_COLLECTION_URLS: collections };
+});
+
+export type EnvironmentVariables = z.infer<typeof ValidatedEnvironmentVariables>;

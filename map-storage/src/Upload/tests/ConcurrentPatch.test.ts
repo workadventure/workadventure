@@ -18,6 +18,7 @@ vi.hoisted(() => {
     process.env.PUSHER_URL = "http://play.test";
     process.env.USE_DOMAIN_NAME_IN_PATH = "true";
     process.env.PATH_PREFIX = "/maps///";
+    process.env.ENTITY_COLLECTION_URLS = "https://maps.test/tiles.json,, https://maps.test/desks.json,";
 });
 vi.mock("../../Services/Authentication", () => ({
     passportAuthenticator: (_req: Request, _res: Response, next: NextFunction) => next(),
@@ -190,6 +191,10 @@ it("pairs maps by relative path and preserves edits under a directory containing
         expect(await readFile(join(office, "other/floor.wam"), "utf8")).toBe(wam);
         expect(JSON.parse(await readFile(join(office, "new.tmj/floor.wam"), "utf8"))).toMatchObject({
             mapUrl: "./floor.tmj",
+            entityCollections: [
+                { url: "https://maps.test/tiles.json", type: "file" },
+                { url: "https://maps.test/desks.json", type: "file" },
+            ],
         });
         expect(JSON.parse(await readFile(join(office, "café #1.wam"), "utf8"))).toMatchObject({
             mapUrl: "./caf%C3%A9%20%231.tmj",

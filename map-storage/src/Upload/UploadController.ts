@@ -596,13 +596,12 @@ export class UploadController {
                 copyright,
             };
         } else {
-            const urls = ENTITY_COLLECTION_URLS?.split(",").filter((url) => url != "") ?? [];
             wamFile = {
                 version: wamFileMigration.getLatestVersion(),
                 mapUrl: tmjFilePath,
                 areas: [],
                 entities: {},
-                entityCollections: urls.map((url) => ({
+                entityCollections: ENTITY_COLLECTION_URLS.map((url) => ({
                     url,
                     type: "file",
                 })),

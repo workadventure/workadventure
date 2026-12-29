@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EnvironmentVariables } from "./EnvironmentVariableValidator";
+import { EnvironmentVariables, ValidatedEnvironmentVariables } from "./EnvironmentVariableValidator";
 
 describe.each([
     ["S3_MAX_PARALLEL_REQUESTS", 50],
@@ -45,4 +45,35 @@ describe("BODY_PARSER_JSON_SIZE_LIMIT", () => {
             expect(limit.safeParse(input).success).toBe(false);
         },
     );
+});
+
+describe("WAM creation settings", () => {
+    const base = { API_URL: "http://back.test", PUSHER_URL: "https://play.test", MAP_STORAGE_API_TOKEN: "fixture" };
+
+    it("normalizes each collection and skips empty entries without changing the order", () => {
+        const env = ValidatedEnvironmentVariables.parse({
+            ...base,
+            ENTITY_COLLECTION_URLS: ", https://MAPS.test:443/a.json, ,http://maps.test/b.json,",
+        });
+        expect(env.ENTITY_COLLECTION_URLS).toEqual(["https://maps.test/a.json", "http://maps.test/b.json"]);
+    });
+
+    it("identifies invalid entries without including their values in startup errors", () => {
+        const result = ValidatedEnvironmentVariables.safeParse({
+            ...base,
+            ENTITY_COLLECTION_URLS: "https://maps.test/a.json,invalid,,ftp://maps.test/b.json",
+        });
+        if (result.success) throw new Error("Invalid collections accepted");
+        expect(result.error.format().ENTITY_COLLECTION_URLS?._errors).toEqual([
+            "Entry [1]: expected an HTTP or HTTPS URL",
+            "Entry [3]: expected an HTTP or HTTPS URL",
+        ]);
+    });
+
+    it("ignores unused collections when an HTTP template supplies the WAM", () => {
+        const config = { ...base, ENTITY_COLLECTION_URLS: "invalid", WAM_TEMPLATE_URL: "https://maps.test/template" };
+        expect(ValidatedEnvironmentVariables.parse(config).ENTITY_COLLECTION_URLS).toEqual([]);
+        const invalid = ValidatedEnvironmentVariables.safeParse({ ...config, WAM_TEMPLATE_URL: "ftp://maps.test" });
+        expect(invalid.success).toBe(false);
+    });
 });
