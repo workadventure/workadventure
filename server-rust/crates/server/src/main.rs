@@ -107,7 +107,7 @@ async fn serve(config: Config) {
     let cpu_task =
         tokio::spawn(state.cpu.clone().monitor(state.config.cpu_overheat_threshold, state.shutdown.subscribe()));
     // Like the pusher and the back: nothing listens before the admin gave its capabilities.
-    state.admin = wa_server::admin_api::AdminApi::connect(&state.config, state.http.clone()).await;
+    state.admin = wa_server::admin_api::AdminApi::connect(&state).await;
     if let Some(admin) = &state.admin {
         state.page_script = wa_server::front::script(&state.config, Some(&admin.capabilities));
         state.analytics = wa_server::analytics::Analytics::new(&state.config, admin, state.http.clone());

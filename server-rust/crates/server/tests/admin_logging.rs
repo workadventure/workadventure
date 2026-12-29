@@ -5,10 +5,11 @@ use serde_json::json;
 use wa_server::admin_api::{AdminApi, RoomAccess};
 
 #[tokio::test]
-async fn a_malformed_answer_is_logged_without_the_users_access_token() {
+async fn malformed_answers_log_only_the_endpoint_and_failure_kind() {
     // An admin that echoes the query it got (where the token is encoded) in an answer of the wrong shape.
-    let app = axum::Router::new()
-        .fallback(|uri: axum::http::Uri| async move { axum::Json(json!({"echo": uri.to_string()})) });
+    let app = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        axum::Json(json!({"echo": uri.to_string(), "diagnostic":"private-diagnostic"}))
+    });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(axum::serve(listener, app).into_future());
@@ -48,6 +49,9 @@ async fn a_malformed_answer_is_logged_without_the_users_access_token() {
         (Some("MAP_VALIDATION"), Some("ROOM_ACCESS_VALIDATION"))
     );
     let logs = String::from_utf8(logs.lock().clone()).unwrap();
-    assert!(logs.contains("/api/map?") && logs.contains("/api/room/access?"));
-    assert!(!logs.contains("user-secret"));
+    assert!(logs.contains("/api/map") && logs.contains("/api/room/access"));
+    assert_eq!(logs.matches("AdminSchemaError").count(), 2);
+    for private in ["user-secret", "private-diagnostic", "play.test", "accessToken", "playUri"] {
+        assert!(!logs.contains(private));
+    }
 }

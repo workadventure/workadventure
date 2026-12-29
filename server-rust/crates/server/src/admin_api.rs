@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::Config;
+use crate::error::ErrorReport;
+use crate::observability::Observability;
 
 /// A timeout the TS calls do not have: an admin that stops answering must not hold a page or a socket forever.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -58,6 +59,7 @@ pub struct AdminApi {
     public: String,
     pub(crate) token: String,
     http: reqwest::Client,
+    observability: Option<Arc<Observability>>,
     /// A1, read once at startup.
     pub capabilities: Value,
 }
@@ -122,18 +124,6 @@ fn room_access_error(code: &str, title: &str, details: &str) -> Value {
     error
 }
 
-/// `text` without the user's access token, as sent or as the query encodes it: an admin may echo it back.
-fn redact(text: String, token: Option<&str>) -> String {
-    let Some(token) = token.filter(|t| !t.is_empty()) else { return text };
-    let encoded: String = form_urlencoded::byte_serialize(token.as_bytes()).collect();
-    text.replace(token, "[redacted]").replace(&encoded, "[redacted]")
-}
-
-fn log_invalid_answer(path: &str, body: &Value, token: Option<&str>) {
-    let details = redact(body.to_string(), token);
-    tracing::error!(%details, "unexpected answer of the admin to {path}");
-}
-
 #[derive(Debug)]
 pub enum HostnameChallengeError {
     Request,
@@ -160,10 +150,34 @@ pub struct RoomAccess<'a> {
     pub locale: Option<&'a str>,
 }
 
+enum Lookup {
+    BackMap,
+    PusherMap,
+    RoomAccess,
+}
+
 impl AdminApi {
+    // Reports must never include the request URL, provider response or user identifiers.
+    fn report_lookup_failure(&self, lookup: Lookup, kind: &'static str) {
+        let (entry, path) = match lookup {
+            Lookup::BackMap => ("back.map", "/api/map"),
+            Lookup::PusherMap => ("pusher.map", "/api/map"),
+            Lookup::RoomAccess => ("pusher.room.access", "/api/room/access"),
+        };
+        tracing::error!(entry, kind, path, "Admin lookup failed");
+        let Some(telemetry) = &self.observability else { return };
+        let report = ErrorReport::new(kind, format!("Admin lookup failed for {path}"), entry);
+        match lookup {
+            Lookup::BackMap => telemetry.capture_back_error(report),
+            Lookup::PusherMap | Lookup::RoomAccess => telemetry.capture(report),
+        }
+    }
+
     /// A1: waits for the capabilities, retrying every ADMIN_API_RETRY_DELAY ms (500) for as long as it takes, as the
     /// pusher and the back do before they listen. None without ADMIN_API_URL.
-    pub async fn connect(config: &Config, http: reqwest::Client) -> Option<Arc<Self>> {
+    pub async fn connect(state: &crate::AppState) -> Option<Arc<Self>> {
+        let config = &state.config;
+        let http = state.http.clone();
         let get = |k: &str| config.raw.get(k).filter(|v| !v.is_empty()).cloned();
         let base = config.admin_api_url.clone()?;
         let retry = Duration::from_millis(get("ADMIN_API_RETRY_DELAY").and_then(|v| v.parse().ok()).unwrap_or(500));
@@ -189,13 +203,21 @@ impl AdminApi {
             base,
             token: get("ADMIN_API_TOKEN").unwrap_or_default(),
             http,
+            observability: Some(state.observability.clone()),
             capabilities,
         }))
     }
 
     /// For tests: an admin at `base` with known capabilities.
     pub fn with(base: &str, token: &str, capabilities: Value, http: reqwest::Client) -> Arc<Self> {
-        Arc::new(Self { base: base.into(), public: base.into(), token: token.into(), http, capabilities })
+        Arc::new(Self {
+            base: base.into(),
+            public: base.into(),
+            token: token.into(),
+            http,
+            observability: None,
+            capabilities,
+        })
     }
 
     /// A capability is on at "v1".
@@ -258,19 +280,23 @@ impl AdminApi {
             Some(language) => request.header("Accept-Language", language),
             None => request.header("Accept", "application/json"),
         };
+        let lookup = if locale.is_some() { Lookup::PusherMap } else { Lookup::BackMap };
         let mut error = match Self::schema_body(request).await {
             Ok(body) => {
                 if let Some(answer) = map_answer(&body) {
                     return answer;
                 }
-                log_invalid_answer("/api/map", &body, user.and_then(|(_, token)| token));
+                self.report_lookup_failure(lookup, "AdminSchemaError");
                 error_data(
                     "MAP_VALIDATION",
                     "Invalid server response",
                     "The server answered with an invalid response. The administrator has been notified.",
                 )
             }
-            Err(message) => error_data("ROOM_ACCESS_ERROR", "Connection error", &message),
+            Err(message) => {
+                self.report_lookup_failure(lookup, "AdminRequestError");
+                error_data("ROOM_ACCESS_ERROR", "Connection error", &message)
+            }
         };
         error["subtitle"] = json!("Something wrong happened while fetching map details!");
         if locale.is_some() {
@@ -305,12 +331,15 @@ impl AdminApi {
             .header("Accept-Language", a.locale.unwrap_or("en"));
         let body = match Self::schema_body(builder).await {
             Ok(body) => body,
-            Err(message) => return room_access_error("ROOM_ACCESS_ERROR", "Connection error", &message),
+            Err(message) => {
+                self.report_lookup_failure(Lookup::RoomAccess, "AdminRequestError");
+                return room_access_error("ROOM_ACCESS_ERROR", "Connection error", &message);
+            }
         };
         if let Some(answer) = crate::admin_types::room_access_answer(&body) {
             return answer;
         }
-        log_invalid_answer("/api/room/access", &body, a.access_token);
+        self.report_lookup_failure(Lookup::RoomAccess, "AdminSchemaError");
         room_access_error(
             "ROOM_ACCESS_VALIDATION",
             "Invalid server response",

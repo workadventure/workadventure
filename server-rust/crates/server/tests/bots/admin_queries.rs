@@ -169,7 +169,7 @@ async fn root_relative_admin_uses_the_pusher_origin_for_capabilities() {
         .into(),
     ))
     .unwrap();
-    let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&config, reqwest::Client::new()))
+    let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&AppState::new(config)))
         .await
         .unwrap()
         .unwrap();
@@ -215,10 +215,7 @@ async fn capabilities_retry_invalid_versions_before_enabling_custom_domains() {
     ))
     .unwrap();
     let mut state = AppState::new(config);
-    let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&state.config, state.http.clone()))
-        .await
-        .unwrap()
-        .unwrap();
+    let admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&state)).await.unwrap().unwrap();
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
     assert_eq!(admin.capabilities, json!({"api/domain/verify":"v1","api/ice-servers":"v2"}));
     state.admin = Some(admin);
@@ -517,10 +514,7 @@ async fn ice_server(capabilities: Value) -> (String, tokio::sync::mpsc::Unbounde
     ))
     .unwrap();
     let mut state = AppState::new(config);
-    state.admin =
-        tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&state.config, state.http.clone()))
-            .await
-            .unwrap();
+    state.admin = tokio::time::timeout(WAIT, wa_server::admin_api::AdminApi::connect(&state)).await.unwrap();
     (serve(router(state)).await, received)
 }
 

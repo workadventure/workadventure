@@ -994,3 +994,94 @@ async fn map_storage_failures_go_only_to_their_own_sentry_project() {
     messages.sort();
     assert_eq!(messages, ["HTTP 500 response", "Map update webhook returned HTTP 503"]);
 }
+
+#[tokio::test]
+async fn admin_lookup_failures_reach_only_the_calling_service_without_private_data() {
+    use wa_server::admin_api::{AdminApi, RoomAccess};
+
+    let captures = Captures::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let lookup = get(|uri: Uri| async move {
+        let query = uri.query().unwrap();
+        if query.contains("unavailable") {
+            return (StatusCode::SERVICE_UNAVAILABLE, "private-diagnostic").into_response();
+        }
+        if query.contains("denied") {
+            return Json(
+                json!({"status":"error","type":"error","title":"Denied","subtitle":"","details":"","code":"DENIED"}),
+            )
+            .into_response();
+        }
+        Json(json!({"invalid":"private-response"})).into_response()
+    });
+    let sink = Router::new()
+        .route("/api/42/envelope/", post(capture))
+        .route("/api/73/envelope/", post(capture))
+        .route("/api/capabilities", get(|| async { Json(json!({})) }))
+        .route("/api/map", lookup.clone())
+        .route("/api/room/access", lookup)
+        .with_state(captures.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, sink).await.unwrap() });
+    let config = Config::load(Env::new(
+        [
+            ("SECRET_KEY".into(), "test".into()),
+            ("ADMIN_API_URL".into(), format!("http://{address}")),
+            ("ADMIN_API_TOKEN".into(), "private-admin".into()),
+            ("SENTRY_DSN_PUSHER".into(), format!("http://pusher@{address}/42")),
+            ("SENTRY_DSN".into(), format!("http://back@{address}/73")),
+        ]
+        .into(),
+    ))
+    .unwrap();
+    let mut state = AppState::new(config);
+    state.admin = tokio::time::timeout(Duration::from_secs(3), AdminApi::connect(&state)).await.unwrap();
+    let admin = state.admin.as_ref().unwrap();
+    for case in ["unavailable", "invalid", "denied"] {
+        let room = format!("https://private-domain.test/{case}");
+        let page = admin.map_details(&room, Some(("private-user", Some("private-token"))), None).await;
+        let backend = wa_server::room_map::details(&state, &room).await;
+        let member = admin
+            .room_access(RoomAccess {
+                play_uri: &room,
+                user_identifier: "private-user",
+                access_token: Some("private-token"),
+                ip_address: "",
+                character_texture_ids: &[],
+                companion_texture_id: None,
+                chat_id: None,
+                locale: None,
+            })
+            .await;
+        assert_eq!(page["code"], backend["code"]);
+        if case == "denied" {
+            assert_eq!(page["code"], "DENIED");
+            assert_eq!(member["code"], "DENIED");
+        }
+    }
+    state.observability.flush().await;
+    let mut entries = Vec::new();
+    for (path, envelope) in captures.0.lock().unwrap().iter() {
+        assert!(!envelope.contains("private-"));
+        let event = sentry_event(envelope);
+        let service = if path == "/api/42/envelope/" { "pusher" } else { "back" };
+        assert_eq!(event["tags"]["service"], service);
+        let entry = event["tags"]["entryPoint"].as_str().unwrap();
+        assert!(entry.starts_with(service));
+        let kind = event["exception"]["values"][0]["type"].as_str().unwrap();
+        entries.push(format!("{entry}/{kind}"));
+    }
+    entries.sort();
+    assert_eq!(
+        entries,
+        [
+            "back.map/AdminRequestError",
+            "back.map/AdminSchemaError",
+            "pusher.map/AdminRequestError",
+            "pusher.map/AdminSchemaError",
+            "pusher.room.access/AdminRequestError",
+            "pusher.room.access/AdminSchemaError",
+        ]
+    );
+    task.abort();
+}
