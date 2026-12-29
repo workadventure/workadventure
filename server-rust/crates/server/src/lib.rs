@@ -21,6 +21,7 @@ pub mod front;
 mod grants;
 pub mod html;
 pub mod http;
+mod installation;
 pub mod json_patch;
 pub mod jwt;
 pub mod livekit;
