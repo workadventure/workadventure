@@ -1610,6 +1610,9 @@ mount, private tenant paths, staging files and names that cannot round-trip
 through a URL. A nested directory named `office/private` stays public.
 Disk listings also skip files and directories with consecutive dots because disk reads
 reject those paths. The S3 backend preserves literal consecutive dots in object names.
+Both disk listings follow the TypeScript directory order. For example,
+`office/main.wam` precedes `office.wam`. The exit editor uses the first room as
+the default destination for a new exit.
 The room picker marks one current room. It prefers the exact URL, then
 matches same-origin local WAM paths by decoding each segment once. A query
 or fragment does not hide the selection. Encoded slashes and double-encoded
@@ -2194,8 +2197,19 @@ A speaker who stops watching keeps broadcasting to viewer-only peers. Changes to
 list cannot start WebRTC links while LiveKit is active. Going on or off air restarts the
 20-second delay before switching back to WebRTC.
 
-Recording discovery strips the owner prefix and accepts only `recording-YYYY-MM-DDTHH:MM:SS.mp4`.
-Preview and deletion match numbered JPEG frames for that timestamp. Nested files, manifests
+Composite recordings use `recording-YYYY-MM-DDTHH:MM:SS-<session UUID>.mp4` and
+`thumbnail-YYYY-MM-DDTHH:MM:SS-<session UUID>_<sequence>.jpg` in the owner's folder.
+Both servers still read earlier recordings without the UUID. The API keeps the original
+19-character UTC timestamp for display and includes the full identifier in the base
+filename. Sessions starting in the same second have independent posters, previews,
+downloads and deletions. See `simultaneous_recordings_keep_separate_videos_and_frames_alongside_legacy_files`
+and `RecordingServiceThumbnails.test.ts`.
+
+For a rolling upgrade, deploy the compatible readers before enabling the new writers.
+Earlier readers cannot reliably list the new files. Keep the compatible readers during
+a writer rollback. No migration of existing objects is required.
+
+Preview and deletion match numbered JPEG frames for that session. Nested files, manifests
 and partial uploads stay untouched. The S3 fixture in
 `tests/bots/s3_maps.rs` covers owner IDs containing filename markers, thumbnail order and
 deletion with a second owner's recording at the same timestamp. A recording without frames
