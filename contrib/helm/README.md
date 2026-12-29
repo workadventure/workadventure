@@ -57,10 +57,11 @@ response if the caller is present and the expected pod count is not exceeded.
 For shared map storage, add `SERVER_MAP_CHANGE_TOKEN` and set
 `server.moderation.relayMapChanges: true` to invalidate remote caches and
 notify players after HTTP map changes. Use the same storage root or bucket
-and the same domain layout on every pod. Route writes for a physical map,
-including editor sessions, to one writer. The relay cannot serialize writes
-from multiple pods. A failed notification leaves the committed file in place
-and logs a warning. Reload affected replicas before serving stale cached maps.
+and the same domain layout on every pod. Shared disk storage must support
+exclusive advisory directory locks across pods. S3 storage must return ETags
+and enforce If-Match on writes. Route editor sessions and multi-file
+operations for a physical map to one writer. A failed notification leaves
+the committed file in place and logs a warning. Reload affected replicas before serving stale cached maps.
 
 All four relay options are independent and default to false. With discovery
 enabled, disabled write credentials override inherited environment values

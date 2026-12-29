@@ -821,19 +821,27 @@ A distinct `SERVER_MAP_CHANGE_TOKEN` enables the private
 `crates/proto/private/replica.proto` carries decoded, tenant-qualified physical
 keys. Exact batches cover ZIP publications, individual file writes and removed
 files. Copy and move operations use path prefixes with directory boundaries.
-The receiver checks the credential and domain layout, advances tracked storage
-generations under the local write lock, then queues the change for room actors.
-A stale save that checks its generation after this step cannot overwrite the
-replacement. Rooms using different URLs for the same file receive the same
-change. The receiver neither writes the shared files nor repeats the webhook.
+The receiver checks the credential and domain layout, invalidates cached maps
+and queues the change for room actors. A pending editor save checks its own
+base version because a delayed notice may refer to the version it already
+loaded. The receiver does not repeat the webhook.
 
-The writer reports the result of storage publication. Notifications to available
-peers share a one-second deadline. A failure logs a warning and can leave a
-cache stale. Use one writer per physical map. There is no cross-process write
-lock or durable invalidation queue. In particular, a competing save already
-inside a storage write can race the publication. Live editor commands still
-require sticky routing to the same writer. This relay only covers file changes
-through the map storage HTTP API.
+With the relay enabled, disk writers lock the storage root across map
+mutations. Editor saves compare the current file with the digest of the
+loaded bytes under that lock. This requires a shared filesystem that honors
+exclusive advisory locks on directories across hosts. An uncoordinated
+writer can bypass this protection.
+
+S3 PATCH requests always require an ETag and use If-Match. On HTTP 409,
+reload the map and reapply the intended change. Coordinated S3 editors also
+use If-Match and retain the ETag returned by each successful save. If the
+latest editor save fails, local rooms receive a refresh request. An edit echo
+can precede persistence. There is no automatic merge between editors.
+
+Peer notifications share a one-second deadline. A failure logs a warning and
+can leave a cache stale. Route live editor sessions for a physical map to one
+writer. The relay covers HTTP file changes only. It has no durable queue,
+and S3 operations spanning multiple keys are not atomic.
 
 ## 5. Room API (gRPC, `ROOM_API_PORT`, `ROOM_API_SECRET_KEY` ou admin)
 

@@ -1224,3 +1224,20 @@ outbound keys fixed that case without relaxing inbound validation.
 
 On the final revision, all six focused map replica tests, formatting, Clippy
 with warnings denied and the three two-process checks passed.
+
+### Concurrent map publication across Rust replicas
+
+Reproduced a disk PATCH returning 500 during a competing write, a delayed
+editor save overwriting a replacement, and two successful S3 PATCH responses
+for one base version. Disk map mutations now share an advisory root lock
+when map relaying is enabled. Editors compare the loaded bytes or S3 ETag
+before saving. S3 PATCH returns 409 on a version conflict.
+
+Two Rust processes sharing one Linux directory preserved all eight concurrent
+PATCH updates. Five WebSocket clients exercised PUT, PATCH, DELETE, copy and
+move across replicas. A separate editor test observed a refresh after a
+conflicting replacement and saved the next edit against the new map. A
+delayed peer notice and a failed first save preserved a newer queued edit.
+An S3 protocol fixture checked consecutive conditional writes and rejection
+after an external replacement. Live AWS and cross-host filesystem lock
+semantics remain unverified.
