@@ -2456,7 +2456,7 @@ Rust builds may already have sorted entity keys. Recovering their original order
 | Sujet | État | Preuve | Écart / prochaine action |
 |---|---|---|---|
 | Image `--target prod` | `validé` | Buildx built the release binary and UI. The container ran as UID 1000 with a read-only root and writable temporary maps. | The ARM64 release binary passed under QEMU. Verify native ARM64 on the next multi-arch build. |
-| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. Server URL checks are described below. | Review remaining validation differences described below. |
+| Runtime environment | `partiel` | TypeScript and Rust produced identical `window.env` values for 455 configurations. Both rejected three invalid public map URLs. Server URL checks are described below. | See the startup matrix below for known differences. It checks acceptance only. |
 | OSS, label `deploy` | `partiel` | Helm renders the Rust server, frontend and maps with the same SHA tag. A disposable registry retained both original platform digests in the assembled manifest after both architecture tags were replaced. Single-domain routing uses a private frontend and routes /api to play. The production binary returned 200 on /ready with a matching frontend hash and 503 with an incompatible one. | Verify registry publication and a live cluster rollout. |
 | SaaS | `partiel` | [Rust rehearsal](../dev/saas/README.md#rust-rehearsal) and the A1/A3 fixture run below. | Verify Laravel, the SaaS pipeline and charts with the Admin checkout. |
 | Saturation (files bornées, budgets) | `partiel` | Outbox, resume budgets and CPU movement suppression on Linux. `cancelled_writers_return_only_their_own_bytes_under_sustained_pressure` checks 256 queue lifecycles sharing a budget with an active session. | Four concurrent rooms with two players each passed under a 1 MiB shared queue budget. The opt-in test `sustained_room_joins_release_session_and_resume_budgets` also passed 64 cycles in each of four rooms. Each observer received movement and departure events. Both queue budgets returned to zero after all 260 players left. |
@@ -2481,14 +2481,36 @@ names had no standalone match. Reviewing their TypeScript consumers showed:
   without consuming them. The Rust client configuration continues to
   expose the picker client and app IDs only.
 
-A synthetic startup comparison varied one key at a time across the three TypeScript
-validators and Rust `Config::load`. With 17 inputs per key, the number of different
-accept/reject decisions fell from 139 to 97 out of 3,434. Of those 97, 51 involve
-`HTTP_PORT`, `GRPC_PORT`, `INTERNAL_MAP_STORAGE_URL`, `ADMIN_BO_URL` and `API_URL`.
-Another 22 involve bind hosts. TypeScript accepts arbitrary strings before binding.
-Rust accepts IP addresses and DNS hostnames and resolves names at listener startup.
-The other 24 involve URLs, CORS, desktop versions and authentication prerequisites.
-These counts measure validation only. They do not establish runtime equivalence.
+The startup matrix discovers settings from the three TypeScript object schemas.
+It checks each input with the backend schema and the full pusher and map-storage
+validators, including desktop version dependencies and entity collections.
+The synthetic baseline supplies map authentication credentials so enabling a
+strategy tests the flag itself. The former comparison used the unrefined
+object schemas and omitted those prerequisites.
+
+At `725f86144`, 17 probes across 202 settings gave 3,434 cases. Rust and TypeScript
+agreed in 3,348 cases. The test checks the other 86 decisions explicitly.
+
+- 51 involve `HTTP_PORT`, `GRPC_PORT`, `INTERNAL_MAP_STORAGE_URL`, `ADMIN_BO_URL`
+  or `API_URL`, which the combined Rust process ignores.
+- 22 involve malformed bind hosts. TypeScript accepts arbitrary strings before
+  binding. Rust validates hostnames and IP addresses before starting a listener.
+- 13 use a WebSocket URL for an HTTP service or a browser link. Rust rejects
+  those values at startup.
+
+Run from the repository root with workspace dependencies installed. The comparison
+checks configuration acceptance. It does not start the services or test the values
+they send to clients.
+
+```sh
+(
+    set -eu
+    matrix=$(mktemp)
+    trap 'rm -f "$matrix"' EXIT
+    node_modules/.bin/tsx --tsconfig server-rust/tools/tsconfig.json server-rust/tools/runtime-config.ts > "$matrix"
+    WA_CONFIG_MATRIX="$matrix" cargo test --locked --manifest-path server-rust/Cargo.toml -p wa-server --test runtime_config -- --ignored --nocapture
+)
+```
 
 A supplied `PLAY_URL` must be an absolute HTTP(S) URL without credentials.
 Standalone Rust still permits omission. Local recording uses its origin for
@@ -2512,10 +2534,11 @@ An unset `ALLOWED_CORS_ORIGIN` grants no cross-origin access on the pusher.
 The wildcard reflects a supplied Origin and sends no allow-origin header when
 Origin is absent. Map storage retains its own policy. The HTTP test
 `pusher_cors_requires_an_explicit_origin_policy` covers both GET and OPTIONS.
-An explicit empty string fails startup, as in the pusher. Rust accepts `*` or a single HTTP(S) origin and strips
-the trailing slash and default port. The TypeScript URL validator accepts paths,
-but browsers omit them from the Origin header. Rust rejects those configurations.
-See `cors_distinguishes_unset_wildcard_and_fixed_origins`.
+Both validators accept `*` or a single HTTP(S) origin. They normalize host case,
+the trailing slash and default ports. Paths, credentials, queries, fragments
+and the empty string fail validation. The Rust HTTP test covers both canonical
+and normalized origins, including IPv6. See also `EnvironmentVariable.test.ts`
+and `cors_distinguishes_unset_wildcard_and_fixed_origins`.
 
 When an editor moves a locked area, Rust unlocks it if all previous occupants
 leave, even when the edit places it over new players. This decision is
