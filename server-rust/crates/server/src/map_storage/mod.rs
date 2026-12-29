@@ -1152,7 +1152,10 @@ mod tests {
         let weak = Arc::downgrade(&alias);
         drop(history);
         drop(alias);
-        assert!(weak.upgrade().is_none(), "the index must release history when all slots are evicted");
+        storage.versions.lock().sweep_idle(40 + wa_core::wam::HISTORY_MS - 1);
+        assert!(weak.upgrade().is_some(), "the final edit is still replayable");
+        storage.versions.lock().sweep_idle(40 + wa_core::wam::HISTORY_MS);
+        assert!(weak.upgrade().is_none(), "expired idle history must be reclaimed");
     }
 
     #[test]

@@ -1025,6 +1025,49 @@ async fn same_url_reopen_uses_cached_wam_while_its_save_is_pending() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn reconnect_replays_recent_edits_after_the_last_room_and_idle_map_slot_are_gone() {
+    use pb::edit_map_message::Message as E;
+    use wa_server::map_storage::MapRef;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("t.wam"), wa_core::wam::Wam::fresh("./t.tmj", b"{}").to_json()).unwrap();
+    let (server, _, state) = start_state(&[
+        ("SECRET_KEY", "test"),
+        ("STORAGE_DIRECTORY", dir.path().to_str().unwrap()),
+        ("ENABLE_MAP_EDITOR", "true"),
+    ])
+    .await;
+    let room = "http://play.test/~/t.wam";
+    let (mut editor, mut inbox) = bot(&server, room, "Alice", 100, 100).await;
+    for id in ["base", "latest"] {
+        let area = pb::CreateAreaMessage { id: id.into(), width: 32, height: 32, ..Default::default() };
+        editor.send(edit(id, E::CreateAreaMessage(area))).await.unwrap();
+        inbox
+            .expect(WAIT, |message| {
+                let cmd = edit_echo(message)?;
+                (cmd.id == id && matches!(cmd.edit_map_message.as_ref()?.message, Some(E::CreateAreaMessage(_))))
+                    .then_some(())
+            })
+            .await
+            .unwrap();
+    }
+    editor.close().await;
+    tokio::time::timeout(WAIT, async {
+        while state.rooms.get(room).is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for i in 0..1_025 {
+        let path = format!("maps/{i}.wam");
+        state.storage.map_slot(&MapRef { room_url: format!("http://play.test/~/{path}"), path: path.clone() });
+        state.storage.generation(&path);
+    }
+    let commands = replay_edits(&server, room, Some("base")).await;
+    assert_eq!(commands.iter().map(|cmd| cmd.id.as_str()).collect::<Vec<_>>(), ["latest"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file() {
     use pb::edit_map_message::Message as E;

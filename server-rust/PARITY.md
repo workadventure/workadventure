@@ -1598,6 +1598,9 @@ remaining instances. The two-map test in `tests/bots/map_edits.rs` also checks g
 
 A reconnect replays the commands after the client's last known edit, including asset uploads that
 leave the WAM unchanged. The queue expires commands after 30 seconds, including in idle rooms.
+Evicting a parsed WAM after the last editor disconnects preserves this replay window.
+The storage index reclaims expired idle queues on its next sweep. The reconnect test
+in `tests/bots/map_edits.rs` opens 1,025 unrelated map slots before requesting the missing edit.
 Room URLs that resolve to the same tenant and file share replay history even while a save is pending.
 Their local room locks stay independent. File replacement and rollback of the latest failed save clear
 the file’s replay history, so clients cannot receive commands from a discarded revision.

@@ -297,8 +297,7 @@ impl Clock for SystemClock {
     }
 
     fn monotonic_ms(&self) -> u64 {
-        static STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        u64::try_from(STARTED_AT.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+        crate::clock::monotonic_ms()
     }
 }
 

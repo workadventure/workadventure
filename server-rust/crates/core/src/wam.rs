@@ -821,6 +821,12 @@ impl<T> History<T> {
         self.items.clear();
     }
 
+    /// Discard expired commands before deciding whether an idle queue is still needed.
+    pub fn has_recent_commands(&mut self, now_ms: u64) -> bool {
+        self.expire(now_ms);
+        !self.items.is_empty()
+    }
+
     fn expire(&mut self, now_ms: u64) {
         while self.items.front().is_some_and(|(at, _, _)| now_ms.saturating_sub(*at) >= HISTORY_MS) {
             self.items.pop_front();

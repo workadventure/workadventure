@@ -72,7 +72,7 @@ pub(super) struct RevisionState {
 }
 
 /// Room URL locks are independent, but all aliases of a physical WAM share a replay cursor.
-/// Only open rooms and their bounded idle slots keep this queue alive.
+/// The replay window survives eviction of the parsed map and its room URL slots.
 pub struct MapHistory {
     generation: u64,
     commands: History<EditMapCommandMessage>,
@@ -102,7 +102,7 @@ pub(super) struct Versions {
     retained_after_sweep: usize,
     pub(super) revisions: HashMap<String, RevisionState>,
     reserved: HashSet<String>,
-    histories: HashMap<String, Weak<parking_lot::Mutex<MapHistory>>>,
+    histories: HashMap<String, SharedHistory>,
 }
 
 impl Versions {
@@ -112,14 +112,15 @@ impl Versions {
         }
         // Batch scans even when the number of active rooms exceeds the idle cache.
         if self.generations.len() >= self.retained_after_sweep + super::MAX_CACHED_MAP_SLOTS {
-            self.sweep_idle();
+            self.sweep_idle(crate::clock::monotonic_ms());
         }
         self.generations.insert(key.to_owned(), self.generation_floor);
         self.generation_floor
     }
 
-    fn sweep_idle(&mut self) {
-        self.histories.retain(|_, history| history.strong_count() > 0);
+    pub(super) fn sweep_idle(&mut self, now: u64) {
+        self.histories
+            .retain(|_, history| Arc::strong_count(history) > 1 || history.lock().commands.has_recent_commands(now));
         self.generations.retain(|key, generation| {
             if self.histories.contains_key(key)
                 || self.revisions.get(key).is_some_and(|state| state.patching || state.claimed != state.written)
@@ -158,7 +159,7 @@ impl Versions {
                 creation.recheck();
             }
         }
-        if let Some(history) = self.histories.get(key).and_then(Weak::upgrade) {
+        if let Some(history) = self.histories.get(key) {
             let mut history = history.lock();
             history.generation = *generation;
             history.commands.clear();
@@ -177,12 +178,12 @@ impl Storage {
     pub(crate) fn map_history(&self, rel: &str) -> SharedHistory {
         let key = rel.trim_start_matches('/');
         let mut versions = self.versions.lock();
-        if let Some(history) = versions.histories.get(key).and_then(Weak::upgrade) {
-            return history;
+        if let Some(history) = versions.histories.get(key) {
+            return history.clone();
         }
         let generation = versions.generation(key);
         let history = Arc::new(parking_lot::Mutex::new(MapHistory { generation, commands: History::default() }));
-        versions.histories.insert(key.to_owned(), Arc::downgrade(&history));
+        versions.histories.insert(key.to_owned(), history.clone());
         history
     }
 }
@@ -226,7 +227,7 @@ impl RevisionClaim {
             if versions.generations.get(&self.rel) != Some(&self.generation) {
                 return None;
             }
-            if let Some(history) = versions.histories.get(&self.rel).and_then(Weak::upgrade) {
+            if let Some(history) = versions.histories.get(&self.rel) {
                 history.lock().record(self.generation, now, command);
             }
             let state = versions.revisions.get_mut(&self.rel)?;
