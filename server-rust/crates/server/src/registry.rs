@@ -129,11 +129,6 @@ impl<C> ActorRegistry<C> {
         self.map.get(key).and_then(|w| Self::live_sender(&w))
     }
 
-    /// Called by an actor that stopped: forgets its entry unless a successor already took it.
-    pub fn forget_dead(&self, key: &str) {
-        self.map.remove_if(key, |_, w| Self::live_sender(w).is_none());
-    }
-
     /// Every actor alive now. The handles are collected first: no shard lock outlives this call.
     pub fn live(&self) -> Vec<mpsc::Sender<C>> {
         self.live_with_prefix("")
@@ -200,6 +195,25 @@ mod tests {
         let senders: Vec<_> = futures_util::future::join_all(handles).await.into_iter().map(Result::unwrap).collect();
         assert_eq!(spawned.load(Ordering::SeqCst), 1);
         drop(senders);
+    }
+
+    #[tokio::test]
+    async fn normal_exit_unregisters_only_the_finished_mailbox() {
+        let registry = Arc::new(ActorRegistry::<u32>::new());
+        let (other, _rx) = mpsc::channel(1);
+        let sibling = registry.get_or_spawn("other", || other);
+        let (sender, actor) = registry.spawn_if_missing("room", |ready| {
+            let (tx, mut rx) = mpsc::channel(1);
+            (tx, async move {
+                ready.mark_ready();
+                assert_eq!(rx.recv().await, Some(42));
+            })
+        });
+        sender.send(42).await.unwrap();
+        actor.unwrap().await.unwrap();
+        assert!(sender.is_closed());
+        assert_eq!(registry.count(), 1);
+        assert!(registry.get("other").unwrap().same_channel(&sibling));
     }
 
     #[tokio::test]
@@ -296,7 +310,6 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel(1);
         let next = reg.get_or_spawn("room", || tx);
-        reg.forget_dead("room");
         assert!(reg.get("room").unwrap().same_channel(&next));
         next.try_send(42).unwrap();
         assert_eq!(rx.try_recv(), Ok(42));
@@ -316,7 +329,6 @@ mod tests {
             tx2
         });
         assert!(spawned);
-        reg.forget_dead("room");
         assert_eq!(reg.count(), 1, "a live successor is kept");
     }
 }
