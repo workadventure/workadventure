@@ -436,6 +436,12 @@ lookups remove the public prefix only on the configured origin and at a path bou
 `the_editor_files_of_a_world_stay_in_its_folder` checks a tenant's Tiled variable, uploaded
 files, edit history and deletion through a prefixed room.
 
+When a WAM under the public mount references a Tiled file outside it, the room
+uses the HTTP fetch policy even on the same origin. A local file with the same
+name cannot supply substitute variables. The WebSocket test
+`an_external_tiled_map_supplies_variables_only_when_the_network_policy_allows_it`
+checks both settings of `STORE_VARIABLES_FOR_LOCAL_MAPS` against a loopback server.
+
 Bot previews use the Tiled structure check before reading a map's title and description.
 Malformed map data keeps the defaults. Explicit Admin metadata takes precedence.
 Page and manifest responses vary by user agent so a cache can distinguish bot previews
@@ -1342,6 +1348,14 @@ Zero disables idle expiry. Disconnect retention still applies when the socket cl
 A connection shares a queue across all watched rooms. The queue allows 1,000 messages and defaults to 1 MiB. Set `PUSHER_ADMIN_WS_MAX_BACKPRESSURE_BYTES` to change the byte limit. One frame can go straight to the writer. Rust counts queued payloads in UTF-8 bytes. Blocked writes and full room mailboxes time out after 10 seconds. Reconnect and request a fresh snapshot after a 1011 or 1013 close.
 
 ### Forwarded origins
+
+For an absolute HTTP(S) `FRONT_URL`, both servers check the browser origin's
+scheme and port when predicting whether a site can open in an iframe. Ten
+`frame-ancestors` cases in `EmbeddableHeaders.test.ts` and
+`frame_ancestors_checks_the_front_scheme_and_port` matched Chromium 158 with
+intercepted page responses. They cover default and custom ports, wildcard
+ports and subdomains, and HTTP to HTTPS upgrades. A relative `FRONT_URL`
+does not identify the browser origin, so host matching remains unavailable.
 
 The upload endpoint uses the first forwarded protocol, host and path prefix.
 When the proxy omits the prefix, upload discovery and map change notifications
