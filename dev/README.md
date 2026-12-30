@@ -73,8 +73,8 @@ Run it from the checkout that started the socle. Its maps container mounts only
 Specs that reboot the back or the pusher (`variables`) restart the stack's own containers instead: `dev/dev env`
 exports `DEV_REBOOT_BACK` and `DEV_REBOOT_PLAY` (the candidate's `server` for both). `docker-compose.yaml` is never
 touched. The socle's Traefik serves every stack: the helpers that stop it refuse unless `DEV_TRAEFIK=wa-socle-traefik-1`
-is set, which only makes sense when no other stack is under test. `spaces.spec.ts` checks the TS back itself and does
-not apply.
+is set, which only makes sense when no other stack is under test. For a monolithic server,
+`BACK_DEBUG_URL` uses the stack's play origin for room dumps and space reconnection tests.
 
 Specs that call `resetWamMaps` (map editor, raise hand, megaphone) upload `map-storage/tests/assets.zip`, which git
 ignores. Build it for the stack under test with `dev/dev assets <name>`: the test WAMs load their entity collections
@@ -82,7 +82,9 @@ from `http://play.workadventure.localhost`, the regular stack, and the command p
 
 `room-api.spec.ts` imports the Room API client, generated as in the CI: run `npm ci && npm run ts-proto` once in
 `libs/room-api-clients/room-api-client-js`. `recording.spec.ts` needs `dev/dev socle up --profile recording`; the
-egress starts a headless Chrome per recording, so leave the profile off otherwise.
+two egress workers handle simultaneous megaphone and discussion recordings. Each recording
+starts a headless Chrome, so leave the profile off otherwise. For `livekit_video_layers.spec.ts`
+on Linux, start a virtual audio sink for Firefox as in the CI workflow.
 
 The stacks' environment follows `.env.template` and the CI's end-to-end setup (`docker-compose.e2e.yml`, and the
 `sed` lines of the workflow): map editing rights come from the OIDC tags, and the third-party apps are on.

@@ -135,7 +135,8 @@ services:
 
   # Recording (LiveKit egress + S3), as in docker-compose.livekit.yaml: dev/dev socle up --profile recording.
   # The egress runs a headless Chrome per recording; leave the profile off when the recording specs are not run.
-  egress:
+  egress: &egress
+    init: true
     image: livekit/egress:v1.12.0
     profiles: [recording]
     privileged: true
@@ -160,7 +161,8 @@ services:
   # LiveKit advertises 127.0.0.1 (where the host's browsers reach Traefik); in the egress's network namespace that
   # address is the egress itself, so its headless Chrome gets no media ("Start signal not received"). Relay those
   # ports to LiveKit from inside that namespace.
-  egress-relay:
+  egress-relay: &egress-relay
+    init: true
     image: alpine/socat:1.8.0.3
     profiles: [recording]
     network_mode: service:egress
@@ -169,6 +171,14 @@ services:
       - >-
         socat UDP-LISTEN:${SOCLE_LIVEKIT_UDP_PORT:-7882},bind=127.0.0.1,fork,reuseaddr UDP:livekit:${SOCLE_LIVEKIT_UDP_PORT:-7882} &
         exec socat TCP-LISTEN:${SOCLE_LIVEKIT_TCP_PORT:-7881},bind=127.0.0.1,fork,reuseaddr TCP:livekit:${SOCLE_LIVEKIT_TCP_PORT:-7881}
+
+  # A four-core worker admits one composite recording. The megaphone and
+  # discussion test needs two at once, each with its own loopback relay.
+  egress-second:
+    <<: *egress
+  egress-second-relay:
+    <<: *egress-relay
+    network_mode: service:egress-second
 
   rustfs-livekit:
     image: rustfs/rustfs:1.0.0-alpha.83
