@@ -11,7 +11,7 @@ mod files;
 mod http;
 pub use http::router;
 pub(crate) use http::web_hook;
-pub(super) use http::{send_map_update, unauthorized};
+use http::{send_map_update, unauthorized};
 mod index;
 pub(crate) use index::IndexEdit;
 mod mutate;
