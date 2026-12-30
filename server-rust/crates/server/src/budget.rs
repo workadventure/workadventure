@@ -4,15 +4,67 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bytes::Bytes;
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
+
+/// A queue keeps the corresponding immutable Bytes alive until it releases this key.
+/// Equal contents in distinct allocations still cost memory separately.
+#[derive(Debug, Hash, PartialEq, Eq, Clone, Copy)]
+pub(crate) struct SharedPayload {
+    address: usize,
+    len: usize,
+}
+
 #[derive(Debug)]
 pub struct Budget {
     used: AtomicUsize,
     max: usize,
+    recipients: Mutex<FxHashMap<SharedPayload, usize>>,
 }
 
 impl Budget {
     pub fn new(max: usize) -> Self {
-        Self { used: AtomicUsize::new(0), max }
+        Self { used: AtomicUsize::new(0), max, recipients: Mutex::default() }
+    }
+
+    pub(crate) fn reserve_shared(&self, bytes: &Bytes, limited: bool) -> Option<SharedPayload> {
+        let payload = SharedPayload { address: bytes.as_ptr() as usize, len: bytes.len() };
+        let mut recipients = self.recipients.lock();
+        if let Some(count) = recipients.get_mut(&payload) {
+            if limited && self.exceeded() {
+                return None;
+            }
+            *count += 1;
+        } else {
+            if limited {
+                if !self.try_add(payload.len) {
+                    return None;
+                }
+            } else {
+                self.add(payload.len);
+            }
+            recipients.insert(payload, 1);
+        }
+        Some(payload)
+    }
+
+    pub(crate) fn release(&self, mut bytes: usize, shared: &mut Vec<SharedPayload>) {
+        if shared.is_empty() {
+            self.sub(bytes);
+            return;
+        }
+        let mut recipients = self.recipients.lock();
+        for payload in shared.drain(..) {
+            let count = recipients.get_mut(&payload).expect("queued payload");
+            *count -= 1;
+            if *count == 0 {
+                recipients.remove(&payload);
+            } else {
+                bytes -= payload.len;
+            }
+        }
+        self.sub(bytes);
     }
 
     pub fn add(&self, n: usize) {

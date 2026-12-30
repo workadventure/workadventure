@@ -27,7 +27,7 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use tokio::sync::Notify;
 
-use crate::budget::Budget;
+use crate::budget::{Budget, SharedPayload};
 
 /// Above this, a queue is behind.
 pub const LAGGING_BYTES: usize = 64 * 1024;
@@ -223,6 +223,7 @@ struct State {
     frames: VecDeque<Frame>,
     bytes: usize,
     snapshot_bytes: usize,
+    shared: Vec<SharedPayload>,
     /// When `frames[0]` was queued.
     oldest_at: Option<Instant>,
     /// Sequence number of `frames[0]`.
@@ -252,7 +253,8 @@ pub struct Drained {
 impl Drop for Outbox {
     fn drop(&mut self) {
         // A cancelled writer can leave before draining the last batch.
-        self.budget.sub(self.state.get_mut().bytes);
+        let st = self.state.get_mut();
+        self.budget.release(st.bytes, &mut st.shared);
     }
 }
 
@@ -296,7 +298,7 @@ impl Outbox {
         }
         st.has_direct |= direct;
         let wake = direct || st.frames.is_empty();
-        self.append(&mut st, frame, now)?;
+        self.append(&mut st, frame, now, false)?;
         let earlier_deadline = match (old_deadline, st.schedule.deadline) {
             (Some(old), Some(new)) => new < old,
             (None, Some(_)) => true,
@@ -340,7 +342,7 @@ impl Outbox {
         let wake = st.frames.is_empty();
         let seq = st.head_seq.advance(st.frames.len());
         st.schedule.push(self.timing, now, sub.urgent());
-        self.append(&mut st, Frame::Sub(sub), now)?;
+        self.append(&mut st, Frame::Sub(sub), now, true)?;
         st.moves.insert(mover, seq);
         let earlier_deadline = match (old_deadline, st.schedule.deadline) {
             (Some(old), Some(new)) => new < old,
@@ -361,17 +363,30 @@ impl Outbox {
             .saturating_sub(self.timing.interval())
     }
 
-    fn reserve_growth(&self, st: &mut State, growth: usize, now: Instant) -> Result<(), Closed> {
+    fn reserve_growth(
+        &self,
+        st: &mut State,
+        growth: usize,
+        now: Instant,
+        shared: Option<&Bytes>,
+    ) -> Result<(), Closed> {
         let backlog = st.bytes - st.snapshot_bytes;
         let overdue = self.overdue(st, now);
         if overdue >= STALLED_AFTER && backlog.saturating_add(growth) > self.limits.max_bytes {
             return self.reject_slow(st);
         }
-        if overdue < OVERDUE_AFTER || backlog <= LAGGING_BYTES {
+        let limited = overdue >= OVERDUE_AFTER && backlog > LAGGING_BYTES;
+        if let Some(bytes) = shared {
+            let Some(payload) = self.budget.reserve_shared(bytes, limited) else {
+                return self.reject_slow(st);
+            };
+            st.shared.push(payload);
+        } else if !limited {
             self.budget.add(growth);
-            return Ok(());
+        } else if !self.budget.try_add(growth) {
+            return self.reject_slow(st);
         }
-        if self.budget.try_add(growth) { Ok(()) } else { self.reject_slow(st) }
+        Ok(())
     }
 
     fn reject_slow(&self, st: &mut State) -> Result<(), Closed> {
@@ -384,7 +399,7 @@ impl Outbox {
         let old_len = st.frames.get(idx).ok_or(Closed)?.len();
         let new_len = frame.len();
         if new_len > old_len {
-            self.reserve_growth(st, new_len - old_len, now)?;
+            self.reserve_growth(st, new_len - old_len, now, None)?;
         } else if old_len > new_len {
             self.budget.sub(old_len - new_len);
         }
@@ -393,7 +408,7 @@ impl Outbox {
         Ok(())
     }
 
-    fn append(&self, st: &mut State, frame: Frame, now: Instant) -> Result<(), Closed> {
+    fn append(&self, st: &mut State, frame: Frame, now: Instant, is_move: bool) -> Result<(), Closed> {
         let len = frame.len();
         if st.frames.len() >= self.limits.max_frames && self.overdue(st, now) >= OVERDUE_AFTER {
             return self.reject_slow(st);
@@ -402,7 +417,16 @@ impl Outbox {
             st.snapshot_bytes = len;
             self.budget.add(len);
         } else {
-            self.reserve_growth(st, len, now)?;
+            // A shared payload must stay in the queue until drain or close. Moves and group
+            // updates can be replaced in place. Small messages stay on the atomic fast path.
+            let shared = match &frame {
+                Frame::Direct(bytes) if len > LAGGING_BYTES => Some(bytes),
+                Frame::Sub(sub) if len > LAGGING_BYTES && !is_move && !matches!(sub.cue, SubCue::GroupUpdate(_)) => {
+                    Some(&sub.bytes)
+                }
+                _ => None,
+            };
+            self.reserve_growth(st, len, now, shared)?;
         }
         let group_update = match &frame {
             Frame::Sub(sub) => match sub.cue {
@@ -427,8 +451,8 @@ impl Outbox {
         }
         // Whatever is queued will never be written: free it now.
         st.head_seq = st.head_seq.advance(st.frames.len());
+        self.budget.release(st.bytes, &mut st.shared);
         st.frames = VecDeque::new();
-        self.budget.sub(st.bytes);
         st.bytes = 0;
         st.snapshot_bytes = 0;
         st.oldest_at = None;
@@ -475,7 +499,7 @@ impl Outbox {
         let mut st = self.state.lock();
         let has_subs = st.frames.iter().any(|frame| matches!(frame, Frame::Sub(_)));
         st.head_seq = st.head_seq.advance(st.frames.len());
-        self.budget.sub(st.bytes);
+        self.budget.release(st.bytes, &mut st.shared);
         st.bytes = 0;
         st.snapshot_bytes = 0;
         st.oldest_at = None;
@@ -751,6 +775,46 @@ mod tests {
             assert_eq!(o.drain_at(now + BatchTiming::DEFAULT.interval()).frames.len(), frames);
             assert_eq!(budget.used(), 0);
         }
+    }
+
+    #[test]
+    fn a_large_broadcast_counts_once_until_the_last_recipient_releases_it() {
+        let size = LAGGING_BYTES + 1;
+        for frame in [Frame::Direct(Bytes::from(vec![1; size])), Frame::Sub(raw_entry(Bytes::from(vec![2; size])))] {
+            let budget = Arc::new(Budget::new(size));
+            let queue = || Outbox::new(Limits::default(), budget.clone(), BatchTiming::DEFAULT);
+            let (first, second, third) = (queue(), queue(), queue());
+            for recipient in [&first, &second, &third] {
+                recipient.push(frame.clone()).unwrap();
+            }
+            assert_eq!(budget.used(), size);
+            assert_eq!(first.drain().frames, [frame]);
+            second.close(CloseReason::Ended);
+            assert_eq!(budget.used(), size);
+            first.push(Frame::Direct(Bytes::from(vec![1; size]))).unwrap();
+            assert_eq!(budget.used(), 2 * size, "an independent allocation costs another frame");
+            drop(third);
+            assert_eq!(budget.used(), size);
+            drop(first);
+            assert_eq!(budget.used(), 0);
+        }
+    }
+
+    #[test]
+    fn a_shared_broadcast_still_counts_towards_each_stalled_writers_limit() {
+        let size = LAGGING_BYTES + 1;
+        let budget = Arc::new(Budget::new(size));
+        let queue = || Outbox::new(Limits { max_bytes: size, max_frames: 10 }, budget.clone(), BatchTiming::DEFAULT);
+        let (first, second) = (queue(), queue());
+        let now = Instant::now();
+        let frame = Frame::Sub(raw_entry(Bytes::from(vec![1; size])));
+        first.push_at(frame.clone(), now).unwrap();
+        second.push_at(frame, now).unwrap();
+        let stalled = now + BatchTiming::DEFAULT.interval() + STALLED_AFTER;
+        assert_eq!(second.push_at(Frame::Sub(entry("late")), stalled), Err(Closed));
+        assert_eq!(budget.used(), size);
+        assert_eq!(first.drain().frames.len(), 1);
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]
