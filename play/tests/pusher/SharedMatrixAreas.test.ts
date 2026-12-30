@@ -11,6 +11,16 @@ const synapse = process.env.WA_TEST_SYNAPSE_PORT;
 describe.skipIf(!port)("shared Matrix visits on disposable Redis", () => {
     const redis = createClient({ socket: { host: "127.0.0.1", port: Number(port) } });
     beforeAll(async () => {
+        // SharedMatrixAreas imports the server account ID before the Synapse test starts.
+        if (peer && synapse) {
+            vi.doMock("../../src/pusher/enums/EnvironmentVariable", async () => ({
+                ...(await import("./mocks/pusherEnvironmentVariableMock")),
+                MATRIX_API_URI: `http://127.0.0.1:${synapse}/`,
+                MATRIX_ADMIN_USER: "admin",
+                MATRIX_ADMIN_PASSWORD: "area-fixture",
+                REDIS_HOST: "127.0.0.1",
+            }));
+        }
         await redis.connect();
         vi.doMock("../../src/pusher/services/RedisClient", () => ({ getRedisClient: () => Promise.resolve(redis) }));
     });
@@ -64,13 +74,6 @@ describe.skipIf(!port)("shared Matrix visits on disposable Redis", () => {
         "exchanges moderation with the Rust Synapse bot",
         async () => {
             if (!peer) throw new Error("Missing Matrix peer channel");
-            vi.doMock("../../src/pusher/enums/EnvironmentVariable", async () => ({
-                ...(await import("./mocks/pusherEnvironmentVariableMock")),
-                MATRIX_API_URI: `http://127.0.0.1:${synapse}/`,
-                MATRIX_ADMIN_USER: "admin",
-                MATRIX_ADMIN_PASSWORD: "area-fixture",
-                REDIS_HOST: "127.0.0.1",
-            }));
             const { ChatRoomAreas } = await import("../../src/pusher/services/ChatRoomAreas");
             const areas = new ChatRoomAreas(() => Promise.resolve(true));
             const control = redis.duplicate();
