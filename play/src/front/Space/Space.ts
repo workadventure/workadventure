@@ -1396,12 +1396,6 @@ export class Space implements SpaceInterface {
         this.observeScreenSharingPeerAdded?.unsubscribe();
         this.observeScreenSharingPeerRemoved?.unsubscribe();
         this.observeScreenSharingPeerAdded = this._peerManager.screenSharingPeerAdded.subscribe((peer) => {
-            // Peers sending our own screen carry the recipient's spaceUserId, not ours. Nothing to
-            // attach: they aren't sharing yet; updateUserData attaches this same peer when they do.
-            if (peer.uniqueId === LOCAL_SCREEN_SHARING_STREAM_ID) {
-                return;
-            }
-
             const spaceUserId = peer.spaceUserId;
 
             if (spaceUserId === this._mySpaceUserId) {
@@ -1416,8 +1410,12 @@ export class Space implements SpaceInterface {
             const videoBox = this.getScreenSharingPeerVideoBox(spaceUserId);
 
             if (!videoBox) {
-                // Should not happen , we should have a videoBox for all users
-                console.error("observeScreenSharingPeerAdded : videoBox not found for user", spaceUserId);
+                // Peers sending our own screen carry the recipient's spaceUserId, not ours. While the recipient isn't
+                // sharing, there is nothing to attach: updateUserData attaches this same peer when they do.
+                if (peer.uniqueId !== LOCAL_SCREEN_SHARING_STREAM_ID) {
+                    // Should not happen , we should have a videoBox for all users
+                    console.error("observeScreenSharingPeerAdded : videoBox not found for user", spaceUserId);
+                }
                 return;
             }
 
