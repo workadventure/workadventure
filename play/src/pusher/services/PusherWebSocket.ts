@@ -14,6 +14,35 @@ import { encodeBatchFrame, type BatchEntry } from "./BatchFrame";
 
 export type RawSocket = WebSocket<SocketData>;
 
+// Keep this wire limit aligned with the Rust reader. Uploads retain the full frame allowance.
+const MAX_BROADCAST_BYTES = 4 * 1024 * 1024;
+
+function oversizedBroadcastError(action: ClientToServerMessage["message"]): ServerToClientMessage | undefined {
+    const error = { message: "Broadcast exceeds 4 MiB" };
+    switch (action?.$case) {
+        case "queryMessage": {
+            const { id, query } = action.queryMessage;
+            if (query?.$case !== "sendEventQuery" && query?.$case !== "spaceStateQuery") return undefined;
+            return {
+                message: { $case: "answerMessage", answerMessage: { id, answer: { $case: "error", error } } },
+            };
+        }
+        case "itemEventMessage":
+        case "variableMessage":
+        case "setAreaPropertyVariableMessage":
+        case "entityMessage":
+        case "emotePromptMessage":
+        case "playGlobalMessage":
+        case "setPlayerDetailsMessage":
+        case "publicEvent":
+        case "updateSpaceMetadataMessage":
+        case "updateSpaceUserMessage":
+            return { message: { $case: "errorMessage", errorMessage: error } };
+        default:
+            return undefined;
+    }
+}
+
 export class PusherWebSocket {
     private static readonly KEEP_ALIVE_INTERVAL_MS = 25_000;
 
@@ -120,6 +149,13 @@ export class PusherWebSocket {
             return undefined;
         }
         this.lastReceivedNonce = frame.nonce;
+        if (bytes.byteLength > MAX_BROADCAST_BYTES) {
+            const refusal = oversizedBroadcastError(frame.message.message);
+            if (refusal) {
+                this.send(refusal);
+                return undefined;
+            }
+        }
         return frame.message;
     }
 

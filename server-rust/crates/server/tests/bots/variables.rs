@@ -309,6 +309,34 @@ async fn a_broadcast_larger_than_the_queue_limit_keeps_the_room_connected() {
 }
 
 #[tokio::test]
+async fn oversized_broadcast_is_refused_without_interrupting_the_next_action() {
+    let server = start().await;
+    let room = "http://play.test/_/global/maps.test/item-limit.json";
+    let (mut alice, mut sender) = bot(&server, room, "Alice", 100, 100).await;
+    let (_bob, mut recipient) = bot(&server, room, "Bob", 500, 500).await;
+    let large = format!("\"{}\"", "x".repeat(4 * 1024 * 1024));
+    alice.send(item_event(1, "true", &large)).await.unwrap();
+    alice.send(item_event(2, "true", "{}")).await.unwrap();
+    sender
+        .expect(WAIT, |message| match message {
+            Incoming::Top(Top::ErrorMessage(e)) if e.message.contains("4 MiB") => Some(()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    let next = recipient
+        .expect(WAIT, |message| match message {
+            Incoming::Sub(Sub::ItemEventMessage(item)) => Some(item.item_id),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(next, 2);
+    let (late, _) = bot(&server, room, "Late", 200, 200).await;
+    assert!(late.joined.item.iter().all(|item| item.item_id != 1));
+}
+
+#[tokio::test]
 async fn a_burst_that_adds_up_to_more_than_the_queue_limit_keeps_the_room_connected() {
     let part = format!("\"{}\"", "x".repeat(900 * 1024));
     events_reach_everyone("http://play.test/_/global/maps.test/item-burst.json", &[("true", part.as_str()); 4]).await;

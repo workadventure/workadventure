@@ -560,6 +560,36 @@ async fn reader(
     }
 }
 
+// Keep this wire limit aligned with PusherWebSocket. A single broadcast can span two
+// normal queue budgets, while uploads keep the transport's larger frame allowance.
+const MAX_BROADCAST_BYTES: usize = 4 * 1024 * 1024;
+
+fn oversized_broadcast_error(message: &pb::ClientToServerMessage) -> Option<Frame> {
+    use pb::client_to_server_message::Message as M;
+    use pb::query_message::Query as Q;
+    const REASON: &str = "Broadcast exceeds 4 MiB";
+    match message.message.as_ref()? {
+        M::QueryMessage(query) if matches!(query.query, Some(Q::SendEventQuery(_) | Q::SpaceStateQuery(_))) => {
+            Some(wire::answer_error(query.id, REASON))
+        }
+        M::ItemEventMessage(_)
+        | M::VariableMessage(_)
+        | M::SetAreaPropertyVariableMessage(_)
+        | M::EntityMessage(_)
+        | M::EmotePromptMessage(_)
+        | M::PlayGlobalMessage(_)
+        | M::SetPlayerDetailsMessage(_)
+        | M::PublicEvent(_)
+        | M::UpdateSpaceMetadataMessage(_)
+        | M::UpdateSpaceUserMessage(_) => {
+            Some(wire::direct(pb::server_to_client_message::Message::ErrorMessage(pb::ErrorMessage {
+                message: REASON.into(),
+            })))
+        }
+        _ => None,
+    }
+}
+
 async fn read_transport(
     session: &Session,
     mut stream: impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
@@ -585,6 +615,7 @@ async fn read_transport(
         match next {
             Message::Binary(bytes) => {
                 METRICS.ws_messages_received.inc();
+                let size = bytes.len();
                 let decoded = pb::FrontToPusherWebSocketMessage::decode(bytes).ok();
                 let Some((nonce, message)) = decoded.and_then(|f| f.message.map(|m| (f.nonce, m))) else {
                     break Disconnect::InvalidPayload;
@@ -607,7 +638,14 @@ async fn read_transport(
                     return;
                 }
                 session.last_client_nonce.store(nonce, Ordering::SeqCst);
-                permit.send(message);
+                // Consume the nonce even on refusal so replay cannot repeat the error or create a gap.
+                if size > MAX_BROADCAST_BYTES
+                    && let Some(error) = oversized_broadcast_error(&message)
+                {
+                    session.push(error);
+                } else {
+                    permit.send(message);
+                }
             }
             Message::Close(frame) => break Disconnect::Closed(Some(frame.map_or(1005, |f| f.code))),
             Message::Text(_) | Message::Ping(_) | Message::Pong(_) => {}

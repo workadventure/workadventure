@@ -301,6 +301,35 @@ describe("PusherRoomSocketController reconnect retention", () => {
         expect(getEndMock(socket)).toHaveBeenCalledWith(WS_CLOSE_CODE_SESSION_DESTROYED, "Missing client message");
     });
 
+    it("rejects oversized broadcasts once while allowing subsequent editor uploads", () => {
+        vi.useFakeTimers();
+        const wrapper = createPusherWebSocket(createSocket());
+        const send = vi.spyOn(wrapper, "send");
+        const limit = 4 * 1024 * 1024;
+        const bytes = new ArrayBuffer(limit + 1);
+        const action = { message: { $case: "itemEventMessage" } };
+        decodeMock.mockReturnValue({ nonce: 1, message: action });
+        expect(wrapper.decodeIncomingMessage(new Uint8Array(bytes, 0, limit))).toBe(action);
+        decodeMock.mockReturnValue({ nonce: 2, message: action });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(send).toHaveBeenCalledOnce();
+        expect(send).toHaveBeenCalledWith({ message: { $case: "errorMessage", errorMessage: expect.anything() } });
+
+        const query = { id: 7, query: { $case: "sendEventQuery" } };
+        decodeMock.mockReturnValue({ nonce: 3, message: { message: { $case: "queryMessage", queryMessage: query } } });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(send).toHaveBeenLastCalledWith({
+            message: {
+                $case: "answerMessage",
+                answerMessage: { id: 7, answer: expect.objectContaining({ $case: "error" }) },
+            },
+        });
+        const upload = { message: { $case: "editMapCommandMessage" } };
+        decodeMock.mockReturnValue({ nonce: 4, message: upload });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBe(upload);
+    });
+
     it("lets the wrapper flush queued messages on drain even without an application drain handler", async () => {
         const controller = createController((handlers) => {
             registeredHandlers = handlers;
