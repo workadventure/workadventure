@@ -521,8 +521,8 @@ jobs:
           node-version: 24
           cache: "npm"
 
-      - name: "Install play and back dependencies for mixed-server tests"
-        run: npm ci --workspace=workadventure-play --workspace=workadventureback
+      - name: "Install TypeScript server dependencies for parity tests"
+        run: npm ci --workspace=workadventure-play --workspace=workadventureback --workspace=map-storage
         working-directory: "."
 
       - name: "Install messages dependencies"
@@ -532,6 +532,9 @@ jobs:
       - name: "Build proto messages"
         run: npm run ts-proto
         working-directory: "messages"
+
+      - name: "Check that Rust and TypeScript tag the same protocol version"
+        run: sh tools/check-api-version.sh
 
       - name: "Test player variables across Rust and TypeScript"
         run: ./tools/check-services.sh --mixed-players
@@ -544,6 +547,18 @@ jobs:
           export WA_ADMIN_MATRIX="$RUNNER_TEMP/admin-contract.jsonl"
           ./tools/run-admin-tool.sh admin-contract.ts > "$WA_ADMIN_MATRIX"
           cargo test --locked -p wa-server --lib admin_types::contract -- --ignored --nocapture
+
+      - name: "Compare startup settings with all three TypeScript servers"
+        run: |
+          export WA_CONFIG_MATRIX="$RUNNER_TEMP/runtime-config.json"
+          ./tools/run-admin-tool.sh runtime-config.ts > "$WA_CONFIG_MATRIX"
+          cargo test --locked -p wa-server --test runtime_config -- --ignored --nocapture
+
+      - name: "Compare Rust map uploads and migrations with the TypeScript editor"
+        run: |
+          export WA_WAM_MATRIX="$RUNNER_TEMP/wam-contract.jsonl"
+          ../node_modules/.bin/tsx --tsconfig tools/tsconfig.json tools/wam-contract.ts > "$WA_WAM_MATRIX"
+          cargo test --locked -p wa-core --test wam_contract -- --ignored --nocapture
 
       - name: "Install cargo-typify"
         run: cargo install --locked cargo-typify --version 0.8.0
