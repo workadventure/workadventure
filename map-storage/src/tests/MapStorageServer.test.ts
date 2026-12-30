@@ -477,6 +477,34 @@ describe("MapStorageServer entity edit permissions", () => {
             await expectRefused(ZONE_EDITOR, upload("plans.pdf", "vault"));
         });
 
+        it("reads each other map once for the sources and destinations of multiple copies", async () => {
+            await expectAccepted(
+                ZONE_EDITOR,
+                place(
+                    openFile("first", "draft.pdf", link("draft-source.pdf")),
+                    openFile("second", "notes.pdf", link("notes-source.pdf")),
+                ),
+            );
+            expect(copy).toHaveBeenCalledTimes(2);
+            expect(fileSystem.listFiles).toHaveBeenCalledOnce();
+            const reads = vi.mocked(fileSystem.readFileAsString).mock.calls.map(([key]) => key);
+            expect(reads.sort()).toEqual(["annex.wam", "broken.wam"]);
+        });
+
+        it("checks later destinations and reads the world again on the next command", async () => {
+            const command = place(
+                openFile("first", "draft.pdf", link("draft-source.pdf")),
+                openFile("vault", "plans.pdf", link("plans-source.pdf")),
+            );
+            await expectRefused(ZONE_EDITOR, command);
+            expect(copy).not.toHaveBeenCalled();
+            expect(fileSystem.listFiles).toHaveBeenCalledOnce();
+
+            vi.mocked(fileSystem.readFileAsString).mockResolvedValue(JSON.stringify(makeWam()));
+            await expectAccepted(ZONE_EDITOR, command);
+            expect(fileSystem.listFiles).toHaveBeenCalledTimes(2);
+        });
+
         it("copies the documents that the editor may read", async () => {
             vi.mocked(fileSystem.exist).mockImplementation((key) => Promise.resolve(!key.includes("-new")));
             await expectAccepted(
