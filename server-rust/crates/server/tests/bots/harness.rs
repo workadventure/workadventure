@@ -489,7 +489,10 @@ pub(crate) async fn fake_synapse_with_pending_invite(
                 }
                 ("POST", "/_matrix/client/r0/login") => (200, serde_json::json!({"access_token": "admin-token"})),
                 (_, p) if p.starts_with("/_matrix/client/r0/directory/room/") => {
-                    (404, serde_json::json!({"errcode": "M_NOT_FOUND"}))
+                    (200, serde_json::json!({"room_id": "!folder:d"}))
+                }
+                ("GET", p) if p.contains("/state/m.space.child/") => {
+                    (200, serde_json::json!({"sender":"@admin:d","content":{"via":["d"]}}))
                 }
                 ("POST", "/_matrix/client/r0/createRoom") if body.windows(16).any(|w| w == b"creation_content") => {
                     (200, serde_json::json!({"room_id": "!folder:d"}))

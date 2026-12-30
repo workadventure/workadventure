@@ -336,6 +336,27 @@ impl Matrix {
             .cloned()
     }
 
+    /// The WAM names a room. Only the server account's current folder link confirms it.
+    async fn require_area_room(&self, room: &str) -> Result<(), String> {
+        let child = format!("state/m.space.child/{}?format=event", room_segment(room)?);
+        self.lift_rate_limit().await?;
+        let folder = self
+            .folder
+            .get_or_try_init(|| async {
+                let alias = format!("_matrix/client/r0/directory/room/%23{FOLDER}:{}", self.domain);
+                let value = self.call(reqwest::Method::GET, &alias, None).await.map_err(|error| error.message)?;
+                value["room_id"].as_str().map(str::to_owned).ok_or_else(|| "no room_id".to_owned())
+            })
+            .await?;
+        let event = self.admin_call(reqwest::Method::GET, &room_path(folder, &child)?, None).await?;
+        if event["sender"] != self.admin_id()
+            || !event["content"]["via"].as_array().is_some_and(|via| via.iter().any(|host| host == &self.domain))
+        {
+            return Err("Missing Matrix area room registration".into());
+        }
+        Ok(())
+    }
+
     /// createRoomForArea: a private room, its history for those who joined, invitations for the admin only,
     /// in the areas' space.
     pub async fn create_room_for_area(&self) -> Result<String, String> {
@@ -466,6 +487,9 @@ pub async fn room_area_change(
     }
     if let Some(room) = property["serverData"]["matrixRoomId"].as_str().filter(|id| !id.is_empty()) {
         let Some(matrix) = &state.matrix else { return failed("Matrix is not configured".into()) };
+        if let Err(error) = matrix.require_area_room(room).await {
+            return failed(error);
+        }
         let result = if *method == Method::PATCH {
             matrix.rename(room, property["displayName"].as_str().unwrap_or_default()).await
         } else {

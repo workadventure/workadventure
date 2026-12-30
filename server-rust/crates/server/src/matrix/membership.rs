@@ -79,6 +79,7 @@ impl Matrix {
         if user == self.admin_id() {
             return Err("The Matrix server account cannot visit an area".into());
         }
+        self.require_area_room(room).await?;
         if self.shared_areas {
             let visit = shared::enter(self, room, &user, session).await?;
             return Ok(Membership { user, source: Source::Shared(visit) });
