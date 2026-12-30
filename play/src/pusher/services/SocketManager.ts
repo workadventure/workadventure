@@ -53,7 +53,7 @@ import type {
     WorldUsersAnswer,
 } from "@workadventure/messages";
 import { AvailabilityStatus, noUndefined } from "@workadventure/messages";
-import { Metadata } from "@grpc/grpc-js";
+import { Metadata, status } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
 import type { AxiosResponse } from "axios";
 import axios, { isAxiosError } from "axios";
@@ -61,7 +61,7 @@ import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
 import { roomInWorld } from "@workadventure/shared-utils/src/WorldRooms";
 import { PusherRoom } from "../models/PusherRoom";
-import type { BackConnection } from "../models/Websocket/SocketData";
+import type { BackConnection, SocketData } from "../models/Websocket/SocketData";
 
 import type { GroupDescriptor, UserDescriptor, ZoneEventListener } from "../models/Zone";
 import type { AdminConnection, AdminSocketData } from "../models/Websocket/AdminSocketData";
@@ -1725,8 +1725,31 @@ export class SocketManager implements ZoneEventListener {
         if (!data.chatID) {
             throw new Error("Error: Chat ID not found");
         }
-        data.chatRoomAreas ??= new ChatRoomAreas();
+        data.chatRoomAreas ??= new ChatRoomAreas((chatRoomId) => this.opensChatRoom(data, chatRoomId));
         await data.chatRoomAreas.enter(roomID, data.chatID, data.tags.includes("admin"));
+    }
+
+    /** Asks the back, which holds the map of the user's room. */
+    private async opensChatRoom({ roomId, tags, canEdit }: SocketData, chatRoomId: string): Promise<boolean> {
+        const back = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
+        return new Promise((resolve, reject) => {
+            back.opensChatRoom(
+                { roomUrl: roomId, chatRoomId, tags, canEdit },
+                new Metadata(),
+                { deadline: Date.now() + 10_000 },
+                (error, answer) => {
+                    if (!error) {
+                        resolve(answer.opens);
+                    } else if (error.code === status.UNIMPLEMENTED) {
+                        // Rolling upgrade: this back cannot tell yet. Keep chat areas working until it is replaced.
+                        console.warn("The back does not check chat areas yet, entering without the check");
+                        resolve(true);
+                    } else {
+                        reject(error);
+                    }
+                },
+            );
+        });
     }
 
     async handleMapStorageJwtQuery(socket: PusherWebSocket): Promise<string> {

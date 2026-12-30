@@ -3,6 +3,7 @@ import type { AreaData, AtLeast, WamFile } from "@workadventure/map-editor";
 import { AreaDataProperties, UpdateAreaCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
+import { keepAssignedChatRooms } from "../../Services/keepAssignedChatRooms";
 
 const limit = pLimit(10);
 
@@ -22,8 +23,10 @@ export class UpdateAreaMapStorageCommand extends UpdateAreaCommand {
         if (this.newConfig.properties === undefined) {
             return super.execute();
         }
-        const newProperties = AreaDataProperties.parse(this.newConfig.properties);
         const oldProperties = this.oldConfig.properties ?? [];
+        AreaDataProperties.parse(this.newConfig.properties);
+        keepAssignedChatRooms(oldProperties, this.newConfig.properties);
+        const newProperties = AreaDataProperties.parse(this.newConfig.properties);
 
         const oldById = new Map(oldProperties.map((property) => [property.id, property]));
         const newById = new Map(newProperties.map((property) => [property.id, property]));

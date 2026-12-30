@@ -9,6 +9,7 @@ import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
 import type {
     EditMapCommandMessage,
+    EditMapCommandsArrayMessage,
     EmoteEventMessage,
     EntityEvent,
     JoinRoomMessage,
@@ -1100,6 +1101,58 @@ export class GameRoom implements BrothersFinder {
 
     public getWamManager(): WamManager | undefined {
         return this.wamManager;
+    }
+
+    // Set for the rest of the room's life: the room keeps running on the WAM it started with.
+    private wamReplaced = false;
+
+    /** Another version of the WAM was uploaded. */
+    public markWamReplaced(): void {
+        this.wamReplaced = true;
+    }
+
+    /** Whether the map opens this Matrix room to the user, through an area they may enter. */
+    public async opensChatRoom(matrixRoomId: string, tags: string[], canEdit: boolean): Promise<boolean> {
+        if (!this._wamUrl || !this.wamManager) return false;
+        const opens = (wam: WamManager) =>
+            wam.getWamFile().getGameMapAreas().opensChatRoom(matrixRoomId, tags, canEdit);
+        if (!this.wamReplaced) {
+            const answer = opens(this.wamManager);
+            if (answer !== undefined) return answer;
+        }
+        // This room may have started from a stored map that missed the latest edits.
+        return opens(await this.getCurrentWam(this._wamUrl)) ?? false;
+    }
+
+    private currentWamPromise: Promise<WamManager> | undefined;
+
+    /** Reads the WAM as it is now in map storage. Concurrent callers share one read. */
+    private getCurrentWam(wamUrl: string): Promise<WamManager> {
+        this.currentWamPromise ??= this.loadCurrentWam(wamUrl).finally(() => {
+            this.currentWamPromise = undefined;
+        });
+        return this.currentWamPromise;
+    }
+
+    private async loadCurrentWam(wamUrl: string): Promise<WamManager> {
+        const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_URL);
+        // Map storage saves edits some seconds late. Catch up with them as the front does when it connects.
+        const { editMapCommands } = await new Promise<EditMapCommandsArrayMessage>((resolve, reject) => {
+            getMapStorageClient().handleUpdateMapToNewestMessage(
+                { mapKey: wamUrl, updateMapToNewestMessage: { commandId: wam.lastCommandId ?? "" } },
+                new Metadata(),
+                { deadline: Date.now() + 5000 },
+                (error: unknown, answer: EditMapCommandsArrayMessage) =>
+                    error ? reject(asError(error)) : resolve(answer),
+            );
+        });
+        const current = new WamManager(wam);
+        for (const command of editMapCommands) {
+            // Edits build on each other. The stored map can already hold one of them, which then does not apply.
+            // eslint-disable-next-line no-await-in-loop
+            await current.applyCommand(command).catch(() => undefined);
+        }
+        return current;
     }
 
     private variableManagerPromise: Promise<VariablesManager> | undefined;

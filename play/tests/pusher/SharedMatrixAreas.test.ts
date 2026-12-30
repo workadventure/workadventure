@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "redis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
+
 const port = process.env.WA_TEST_REDIS_PORT;
 const peer = process.env.WA_TEST_MATRIX_PEER;
 const synapse = process.env.WA_TEST_SYNAPSE_PORT;
@@ -70,7 +72,7 @@ describe.skipIf(!port)("shared Matrix visits on disposable Redis", () => {
                 REDIS_HOST: "127.0.0.1",
             }));
             const { ChatRoomAreas } = await import("../../src/pusher/services/ChatRoomAreas");
-            const areas = new ChatRoomAreas();
+            const areas = new ChatRoomAreas(() => Promise.resolve(true));
             const control = redis.duplicate();
             await control.connect();
             try {

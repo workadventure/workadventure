@@ -9,12 +9,20 @@ const matrix = vi.hoisted(() => ({
     membershipState: vi.fn<() => Promise<string | undefined>>(),
 }));
 vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: matrix }));
+type Reply = (error: { code: number } | null, answer?: { opens: boolean }) => void;
+const back = vi.hoisted(() => ({
+    opensChatRoom: vi.fn<(query: unknown, metadata: unknown, options: unknown, reply: Reply) => void>(),
+}));
+vi.mock("../../src/pusher/services/ApiClientRepository", () => ({
+    apiClientRepository: { getClient: () => Promise.resolve(back) },
+}));
 
+import { UnconfirmedInvitationError } from "../../src/pusher/services/MatrixAreaRooms";
 import { SocketManager } from "../../src/pusher/services/SocketManager";
 import type { PusherWebSocket } from "../../src/pusher/services/PusherWebSocket";
 
 function setup() {
-    const data = { chatID: "@alice:d", tags: ["admin"] };
+    const data = { chatID: "@alice:d", tags: ["admin"], canEdit: false, roomId: "https://play.test/~/here.wam" };
     const socket = mock<PusherWebSocket>({ getUserData: vi.fn().mockReturnValue(data) });
     return { manager: new SocketManager(), socket, data };
 }
@@ -23,6 +31,83 @@ describe("Matrix area membership", () => {
     beforeEach(() => {
         for (const action of Object.values(matrix)) {
             action.mockReset().mockResolvedValue(undefined);
+        }
+        back.opensChatRoom
+            .mockReset()
+            .mockImplementation((_query, _metadata, _options, reply) => reply(null, { opens: true }));
+    });
+
+    it("enters only the chat rooms that the back opens to the player on their map", async () => {
+        const { manager, socket } = setup();
+        back.opensChatRoom.mockImplementation((_query, _metadata, _options, reply) => reply(null, { opens: false }));
+        await expect(manager.handleEnterChatRoomAreaQuery(socket, "!elsewhere:d")).rejects.toThrow("No area");
+        expect(back.opensChatRoom.mock.lastCall?.[0]).toEqual({
+            roomUrl: "https://play.test/~/here.wam",
+            chatRoomId: "!elsewhere:d",
+            tags: ["admin"],
+            canEdit: false,
+        });
+        expect(matrix.inviteUserToRoom).not.toHaveBeenCalled();
+        expect(matrix.promoteUserToModerator).not.toHaveBeenCalled();
+    });
+
+    it("ends a visit when the player enters again without access", async () => {
+        const { manager, socket } = setup();
+        await manager.handleEnterChatRoomAreaQuery(socket, "!closed:d");
+        back.opensChatRoom.mockImplementation((_query, _metadata, _options, reply) => reply(null, { opens: false }));
+        await expect(manager.handleEnterChatRoomAreaQuery(socket, "!closed:d")).rejects.toThrow("No area");
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledExactlyOnceWith("@alice:d", "!closed:d");
+    });
+
+    it("keeps the current visit when the back cannot answer", async () => {
+        const { manager, socket } = setup();
+        await manager.handleEnterChatRoomAreaQuery(socket, "!busy:d");
+        back.opensChatRoom.mockImplementation((_query, _metadata, _options, reply) =>
+            reply(Object.assign(new Error("unavailable"), { code: 14 })),
+        );
+        await expect(manager.handleEnterChatRoomAreaQuery(socket, "!busy:d")).rejects.toThrow("unavailable");
+        expect(matrix.kickUserFromRoom).not.toHaveBeenCalled();
+        await manager.leaveChatRoomArea(socket);
+        expect(matrix.kickUserFromRoom).toHaveBeenCalledOnce();
+    });
+
+    it("still enters through a back that predates the question", async () => {
+        const { manager, socket } = setup();
+        back.opensChatRoom.mockImplementation((_query, _metadata, _options, reply) =>
+            reply(Object.assign(new Error("unimplemented"), { code: 12 })),
+        );
+        await manager.handleEnterChatRoomAreaQuery(socket, "!upgrade:d");
+        expect(matrix.inviteUserToRoom).toHaveBeenCalledOnce();
+        await manager.leaveChatRoomArea(socket);
+    });
+
+    it("never invites or removes the server account as a visitor", async () => {
+        const { manager, socket, data } = setup();
+        data.chatID = "@test-matrix-user:matrix.test";
+        await expect(manager.handleEnterChatRoomAreaQuery(socket, "!bot:d")).rejects.toThrow("server account");
+        await manager.leaveChatRoomArea(socket);
+        expect(matrix.inviteUserToRoom).not.toHaveBeenCalled();
+        expect(matrix.kickUserFromRoom).not.toHaveBeenCalled();
+    });
+
+    it("withdraws an invitation whose reply was lost, unless the account returns", async () => {
+        vi.useFakeTimers();
+        const { manager, socket } = setup();
+        const lost = new UnconfirmedInvitationError("reply lost");
+        try {
+            matrix.inviteUserToRoom.mockRejectedValueOnce(lost);
+            await expect(manager.handleEnterChatRoomAreaQuery(socket, "!lost:d")).rejects.toBe(lost);
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(matrix.kickUserFromRoom).toHaveBeenCalledExactlyOnceWith("@alice:d", "!lost:d");
+
+            matrix.inviteUserToRoom.mockRejectedValueOnce(lost);
+            await expect(manager.handleEnterChatRoomAreaQuery(socket, "!lost:d")).rejects.toBe(lost);
+            await manager.handleEnterChatRoomAreaQuery(socket, "!lost:d");
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(matrix.kickUserFromRoom).toHaveBeenCalledOnce();
+        } finally {
+            await manager.leaveChatRoomArea(socket);
+            vi.useRealTimers();
         }
     });
 

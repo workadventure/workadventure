@@ -1,5 +1,11 @@
 import pLimit from "p-limit";
-import { finishDeparture, type Presence, updateAreaRoom } from "./MatrixAreaRooms";
+import {
+    finishDeparture,
+    type Presence,
+    SERVER_CHAT_ID,
+    UnconfirmedInvitationError,
+    updateAreaRoom,
+} from "./MatrixAreaRooms";
 import { matrixProvider } from "./MatrixProvider";
 
 async function cleanupVisit(
@@ -48,15 +54,25 @@ export class ChatRoomAreas {
     >();
     private closed = false;
 
+    /** `opens` tells whether the user's current map opens a chat room to them. */
+    constructor(private readonly opens: (roomID: string) => Promise<boolean>) {}
+
     enter(roomID: string, chatID: string, admin: boolean): Promise<void> {
         return this.run(async () => {
             if (this.closed) {
                 throw new Error("Chat session closed");
             }
-            if (this.invited.get(roomID)?.chatID === chatID) {
+            const allowed = await this.opens(roomID);
+            if (allowed && this.invited.get(roomID)?.chatID === chatID) {
                 return;
             }
             await this.remove(roomID);
+            if (!allowed) {
+                throw new Error("No area of this map opens this chat room to the user");
+            }
+            if (chatID === SERVER_CHAT_ID) {
+                throw new Error("The Matrix server account cannot visit an area");
+            }
             if (matrixProvider.sharedAreas) {
                 const leave = await matrixProvider.sharedAreas.enter(roomID, chatID, admin, () => this.closed);
                 this.invited.set(roomID, { chatID, leave });
@@ -74,7 +90,16 @@ export class ChatRoomAreas {
                     if (this.closed) throw new Error("Chat session closed");
                 }
                 if (!presence?.tabs) {
-                    await matrixProvider.inviteUserToRoom(chatID, roomID);
+                    try {
+                        await matrixProvider.inviteUserToRoom(chatID, roomID);
+                    } catch (error) {
+                        if (error instanceof UnconfirmedInvitationError) {
+                            const departure = { tabs: 0, moderators: 0, pendingKick: true };
+                            members.set(chatID, departure);
+                            scheduleRetry(roomID, chatID, departure, 1000);
+                        }
+                        throw error;
+                    }
                     presence = { tabs: 0, moderators: 0 };
                     members.set(chatID, presence);
                 }

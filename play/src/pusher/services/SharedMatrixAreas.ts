@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pLimit from "p-limit";
-import { finishDeparture } from "./MatrixAreaRooms";
+import { finishDeparture, UnconfirmedInvitationError } from "./MatrixAreaRooms";
 import type { matrixProvider } from "./MatrixProvider";
 import type { Account, VisitRoom } from "./MatrixVisitStore";
 import { MatrixVisitStore, needsRestore } from "./MatrixVisitStore";
@@ -123,9 +123,20 @@ export class SharedMatrixAreas {
             const account = await this.restore(room, user, previous, state);
             if (closed()) throw new Error("Chat session closed");
             if (!Object.keys(account.tabs).length) {
-                await state.check();
-                await this.matrix.inviteUserToRoom(user, room);
+                // Without a tab this record is a departure: whoever finds it after a crash withdraws the invitation.
+                const wasJoined = account.joined;
                 account.joined = true;
+                state.accounts.set(user, account);
+                await state.save();
+                try {
+                    await this.matrix.inviteUserToRoom(user, room);
+                } catch (error) {
+                    if (!(error instanceof UnconfirmedInvitationError)) {
+                        account.joined = wasJoined;
+                        await state.save();
+                    }
+                    throw error;
+                }
             }
             const moderator = admin && !closed();
             account.tabs[id] = { moderator, until: state.now + lifetime };
