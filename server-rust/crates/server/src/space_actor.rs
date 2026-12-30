@@ -24,9 +24,9 @@ mod media;
 mod recording;
 pub(crate) mod relay;
 
-use media::{AwaitingCredentials, Media, Out, SystemClock, rand_u64, refuse_queries, sleep_until_ms};
 #[cfg(test)]
 use media::metadata_json;
+use media::{AwaitingCredentials, Media, Out, SystemClock, rand_u64, refuse_queries, sleep_until_ms};
 
 use recording::RecordingQueries;
 pub(crate) use recording::{EgressChange, PendingRecording, detach_recording, recording_webhook};

@@ -665,8 +665,7 @@ async fn pair() -> (WebSocket, Client) {
 
 /// A resumable session on `socket`, as the pusher's /room upgrade starts it.
 fn start(socket: WebSocket) -> SessionParts {
-    let budgets =
-        Budgets { outboxes: Arc::new(Budget::new(usize::MAX)), resume: Arc::new(Budget::new(usize::MAX)) };
+    let budgets = Budgets { outboxes: Arc::new(Budget::new(usize::MAX)), resume: Arc::new(Budget::new(usize::MAX)) };
     let info = SessionInfo { connection_id: Some("c".into()), ..Default::default() };
     let limits = ResumeLimits { retention: Duration::from_secs(60), max_frames: None, max_bytes: None };
     Session::start(

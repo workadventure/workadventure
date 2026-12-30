@@ -128,8 +128,7 @@ async fn s3_delete_waits_for_an_accepted_map_edit_before_contacting_the_bucket()
     assert_eq!(requests.try_recv().unwrap(), Method::DELETE);
 }
 
-async fn room_cleanup_fixture()
--> (AppState, std::path::PathBuf, String, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+async fn room_cleanup_fixture() -> (AppState, std::path::PathBuf, String, tokio::sync::mpsc::UnboundedReceiver<Value>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let (tx, rooms) = tokio::sync::mpsc::unbounded_channel();
@@ -658,8 +657,7 @@ async fn relocation_never_discards_a_pending_map_edit_or_copies_stale_bytes() {
         assert_eq!(storage.generation(key), generation);
     }
     storage.save(key, generation, revision, b"edited".to_vec()).await;
-    let response =
-        apply_relocation(state.clone(), "office/".into(), "target".into(), "maps.test".into(), false).await;
+    let response = apply_relocation(state.clone(), "office/".into(), "target".into(), "maps.test".into(), false).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(storage.load("target/floor.wam").await.unwrap(), b"edited");
     std::fs::remove_dir_all(root).unwrap();
@@ -760,11 +758,6 @@ async fn object_move_copies_the_whole_tree_before_removing_sources() {
     assert!(relocate_objects(&objects, "old", "new", false).await.unwrap());
     assert_eq!(
         *requests.lock(),
-        [
-            "PUT /maps/new/map.wam",
-            "PUT /maps/new/img/a.png",
-            "DELETE /maps/old/map.wam",
-            "DELETE /maps/old/img/a.png"
-        ]
+        ["PUT /maps/new/map.wam", "PUT /maps/new/img/a.png", "DELETE /maps/old/map.wam", "DELETE /maps/old/img/a.png"]
     );
 }

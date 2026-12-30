@@ -127,8 +127,7 @@ fn backend_queue_keeps_its_own_limits_and_requires_admin_configuration() {
         ("ANALYTICS_TIMEOUT_MS", "27"),
     ]);
     let analytics = |base: &str, token: &str| {
-        let admin =
-            AdminApi::with(base, token, json!({"api/analytics/events-batch": "v1"}), reqwest::Client::new());
+        let admin = AdminApi::with(base, token, json!({"api/analytics/events-batch": "v1"}), reqwest::Client::new());
         Analytics::new(&config, &admin, reqwest::Client::new())
     };
     assert!(analytics("", "fixture").is_none());

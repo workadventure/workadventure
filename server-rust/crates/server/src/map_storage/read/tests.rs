@@ -85,10 +85,7 @@ async fn stalled_s3_download_fails_and_releases_capacity_for_the_next_request() 
     server.abort();
 }
 
-async fn bucket_with_a_large_file(
-    parallel_requests: &str,
-    request_timeout: &str,
-) -> super::super::objects::Objects {
+async fn bucket_with_a_large_file(parallel_requests: &str, request_timeout: &str) -> super::super::objects::Objects {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let mock = axum::Router::new()

@@ -54,16 +54,12 @@ fn cors_distinguishes_unset_wildcard_and_fixed_origins() {
 
 #[test]
 fn admin_paths_require_an_absolute_pusher_origin() {
-    let load =
-        |base, path| Config::load(env(&[("SECRET_KEY", "test"), ("PUSHER_URL", base), ("ADMIN_API_URL", path)]));
+    let load = |base, path| Config::load(env(&[("SECRET_KEY", "test"), ("PUSHER_URL", base), ("ADMIN_API_URL", path)]));
     let config = load("https://play.test/game", "/admin/").unwrap();
     assert_eq!(config.admin_api_url.as_deref(), Some("https://play.test/admin"));
-    for (base, path) in [
-        ("", "/admin"),
-        ("/play", "/admin"),
-        ("https://play.test", "//other.test"),
-        ("https://play.test", "/admin?x"),
-    ] {
+    for (base, path) in
+        [("", "/admin"), ("/play", "/admin"), ("https://play.test", "//other.test"), ("https://play.test", "/admin?x")]
+    {
         assert!(load(base, path).is_err());
     }
 }
@@ -87,9 +83,7 @@ fn asset_bases_are_validated_before_starting_the_frontend() {
     let load = |public, internal| {
         Config::load(env(&[("SECRET_KEY", "test"), ("ASSETS_URL", public), ("ASSETS_INTERNAL_URL", internal)]))
     };
-    for invalid in
-        ["front", "/assets", "file:///front", "https://user@front", "https://front/?a", "http://front/#b"]
-    {
+    for invalid in ["front", "/assets", "file:///front", "https://user@front", "https://front/?a", "http://front/#b"] {
         assert!(load(invalid, "").unwrap_err()[0].starts_with("ASSETS_URL:"));
         assert!(load("", invalid).unwrap_err()[0].starts_with("ASSETS_INTERNAL_URL:"));
     }
@@ -128,8 +122,8 @@ fn a_template_takes_precedence_over_the_collection_list() {
     };
     assert_eq!(load("").unwrap_err(), ["ENTITY_COLLECTION_URLS[1]: expected an HTTP or HTTPS URL"]);
     assert!(matches!(load("https://maps.test/template").unwrap().wam_template, WamTemplate::Admin(_)));
-    let error = Config::load(env(&[("SECRET_KEY", "test"), ("PUBLIC_MAP_STORAGE_URL", "https://user@maps.test")]))
-        .unwrap_err();
+    let error =
+        Config::load(env(&[("SECRET_KEY", "test"), ("PUBLIC_MAP_STORAGE_URL", "https://user@maps.test")])).unwrap_err();
     assert_eq!(error, ["PUBLIC_MAP_STORAGE_URL: credentials are not allowed in a public URL"]);
 }
 

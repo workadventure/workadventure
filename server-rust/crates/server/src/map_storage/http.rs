@@ -165,7 +165,10 @@ async fn require_auth(
 }
 
 // OriginalUri keeps the path prefix and the raw query that the client signed.
-pub(super) fn unauthorized<'a>(state: &'a AppState, request: &'a Request) -> impl Future<Output = Option<Response>> + 'a {
+pub(super) fn unauthorized<'a>(
+    state: &'a AppState,
+    request: &'a Request,
+) -> impl Future<Output = Option<Response>> + 'a {
     let uri = request.extensions().get::<axum::extract::OriginalUri>().map_or(request.uri(), |original| &original.0);
     let target = uri.path_and_query().map_or("/", |path| path.as_str());
     authenticate(state, request.headers(), request.method(), target)
@@ -214,4 +217,3 @@ async fn authenticate(state: &AppState, headers: &HeaderMap, method: &Method, ta
     }
     Some(response)
 }
-

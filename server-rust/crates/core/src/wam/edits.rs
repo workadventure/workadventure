@@ -57,7 +57,6 @@ fn is_claim(area: &Value, fields: &Map<String, Value>, properties: Option<&[Valu
     })
 }
 
-
 impl Wam {
     /// Applies an editor command, with map-storage's rights. A refused or invalid command changes nothing.
     pub fn apply(&mut self, command_id: &str, edit: Edit, editor: Editor<'_>) -> Result<Applied, String> {
@@ -213,7 +212,7 @@ impl Wam {
         Ok(applied)
     }
 
-    fn ensure_object_mut(&mut self, key: &str) -> &mut Map<String, Value> {
+    pub(super) fn ensure_object_mut(&mut self, key: &str) -> &mut Map<String, Value> {
         let entry = self.doc.entry(key).or_insert_with(|| json!({}));
         if !entry.is_object() {
             *entry = json!({});
