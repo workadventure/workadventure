@@ -25,6 +25,7 @@ use wa_proto::messages as pb;
 use crate::budget::Budget;
 use crate::metrics::METRICS;
 use crate::outbox::{BatchTiming, CloseReason, Frame, Limits, Outbox, Sub};
+use crate::progress::WriteProgress;
 use crate::resume::{ResumeLimits, ResumeStore};
 use crate::wire;
 
@@ -33,6 +34,7 @@ pub const CLOSE_SESSION_DESTROYED: u16 = 4000;
 const WS_PING_EVERY: Duration = Duration::from_secs(25);
 /// The front reloads the scene when it gets no batched ping for 100 s.
 const APP_PING_EVERY: Duration = Duration::from_secs(80);
+/// How long a write may stay blocked while the peer takes no bytes.
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const INBOX_CAPACITY: usize = 256;
 const NOT_RETAINED: &str = "Cannot replace socket: previous connection not retained";
@@ -56,7 +58,21 @@ impl WriterTiming {
     }
 }
 
-pub type WsSink = Box<dyn futures_util::Sink<Message, Error = std::io::Error> + Send + Unpin>;
+/// The writing half of a transport, with the progress of its connection.
+pub struct WsSink {
+    frames: Box<dyn futures_util::Sink<Message, Error = std::io::Error> + Send + Unpin>,
+    progress: WriteProgress,
+}
+
+impl WsSink {
+    fn new(
+        frames: impl futures_util::Sink<Message, Error = std::io::Error> + Send + Unpin + 'static,
+        progress: WriteProgress,
+    ) -> Self {
+        Self { frames: Box::new(frames), progress }
+    }
+}
+
 pub type WsStream = SplitStream<WebSocket>;
 
 /// Who the client is, fixed at upgrade.
@@ -150,13 +166,14 @@ impl Session {
     pub fn start(
         info: SessionInfo,
         socket: WebSocket,
+        progress: WriteProgress,
         idle_timer: Duration,
         resume_limits: ResumeLimits,
         timing: BatchTiming,
         budgets: &Budgets,
     ) -> SessionParts {
         let (sink, stream) = socket.split();
-        let sink: WsSink = Box::new(sink.sink_map_err(std::io::Error::other));
+        let sink = WsSink::new(sink.sink_map_err(std::io::Error::other), progress.clone());
         let (writer_tx, writer_rx) = mpsc::channel(4);
         let (inbox_tx, inbox_rx) = mpsc::channel(INBOX_CAPACITY);
         let (ended_tx, ended_rx) = watch::channel(false);
@@ -177,7 +194,7 @@ impl Session {
             resume_budget: budgets.resume.clone(),
         });
         tokio::spawn(writer(session.clone(), sink, writer_rx, WriterTiming::for_idle_timer(idle_timer)));
-        tokio::spawn(reader(session.clone(), stream, 0));
+        tokio::spawn(reader(session.clone(), stream, progress, 0));
         SessionParts { session, inbox: inbox_rx, ended: ended_rx }
     }
 
@@ -250,17 +267,22 @@ impl Session {
 
     /// A new transport for this session (`lastReceivedNonce`). False when it cannot be resumed: the
     /// transport is then closed with 1008 and the front opens a fresh connection.
-    pub async fn resume(self: &Arc<Self>, socket: WebSocket, last_received: u32) -> bool {
+    pub async fn resume(self: &Arc<Self>, socket: WebSocket, progress: WriteProgress, last_received: u32) -> bool {
         let (sink, stream) = socket.split();
-        let sink: WsSink = Box::new(sink.sink_map_err(std::io::Error::other));
+        let sink = WsSink::new(sink.sink_map_err(std::io::Error::other), progress.clone());
         let (reply, answer) = oneshot::channel();
         if let Err(err) = self.writer.send(WriterCmd::Attach { sink, last_received, reply }).await {
             err.0.reject_after_shutdown(SEND_TIMEOUT);
             return false;
         }
         let Ok(Some(generation)) = answer.await else { return false };
-        tokio::spawn(reader(self.clone(), stream, generation));
+        tokio::spawn(reader(self.clone(), stream, progress, generation));
         true
+    }
+
+    /// The writer has something to do that must not wait for a slow transport.
+    fn needs_writer(&self) -> bool {
+        self.outbox.is_closed() || self.writer.capacity() < self.writer.max_capacity()
     }
 
     fn retention_deadline(&self, reason: Disconnect) -> Option<Instant> {
@@ -279,23 +301,36 @@ enum SendOutcome {
     TimedOut,
 }
 
-async fn bounded_send(sink: &mut Option<WsSink>, message: Message, send_timeout: Duration) -> SendOutcome {
-    let Some(s) = sink else { return SendOutcome::Failed };
-    match timeout(send_timeout, s.send(message)).await {
-        Ok(Ok(())) => SendOutcome::Sent,
-        Ok(Err(_)) => {
-            *sink = None;
-            SendOutcome::Failed
-        }
-        Err(_) => {
-            *sink = None;
-            SendOutcome::TimedOut
+/// Gives a blocked write `send_timeout`, and as much again each time the peer took bytes in the meantime and
+/// `may_extend` still holds.
+async fn bounded_send(
+    sink: &mut Option<WsSink>,
+    message: Message,
+    send_timeout: Duration,
+    may_extend: impl Fn() -> bool,
+) -> SendOutcome {
+    let Some(WsSink { frames, progress }) = sink else { return SendOutcome::Failed };
+    let mut send = frames.send(message);
+    loop {
+        let written = progress.written();
+        match timeout(send_timeout, &mut send).await {
+            Ok(Ok(())) => return SendOutcome::Sent,
+            Ok(Err(_)) => {
+                *sink = None;
+                return SendOutcome::Failed;
+            }
+            Err(_) if progress.written() != written && may_extend() => progress.record_slow_window(),
+            Err(_) => {
+                *sink = None;
+                return SendOutcome::TimedOut;
+            }
         }
     }
 }
 
 /// The transport the writer currently writes to.
 struct Transport {
+    session: Arc<Session>,
     sink: Option<WsSink>,
     /// The last write timed out: the network is gone, but the client may come back.
     stalled: bool,
@@ -304,7 +339,7 @@ struct Transport {
 
 impl Transport {
     async fn send(&mut self, message: Message) -> SendOutcome {
-        let outcome = bounded_send(&mut self.sink, message, self.send_timeout).await;
+        let outcome = bounded_send(&mut self.sink, message, self.send_timeout, || !self.session.needs_writer()).await;
         self.stalled |= outcome == SendOutcome::TimedOut;
         outcome
     }
@@ -319,12 +354,13 @@ impl Transport {
 fn spawn_close(sink: WsSink, code: u16, reason: &'static str, send_timeout: Duration) {
     tokio::spawn(async move {
         let mut sink = Some(sink);
-        let _ = bounded_send(&mut sink, close(code, reason), send_timeout).await;
+        let _ = bounded_send(&mut sink, close(code, reason), send_timeout, || false).await;
     });
 }
 
 async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiver<WriterCmd>, timing: WriterTiming) {
-    let mut transport = Transport { sink: Some(first), stalled: false, send_timeout: timing.send_timeout };
+    let mut transport =
+        Transport { session: session.clone(), sink: Some(first), stalled: false, send_timeout: timing.send_timeout };
     let mut nonce: u32 = 0;
     let mut store = ResumeStore::new(session.resume_limits, session.resume_budget.clone());
     let mut ws_ping = tokio::time::interval_at(Instant::now() + timing.ws_ping_every, timing.ws_ping_every);
@@ -418,7 +454,7 @@ async fn writer(session: Arc<Session>, first: WsSink, mut commands: mpsc::Receiv
                                             // Tungstenite queues the peer's close acknowledgement while reading.
                                             // Flush that socket without delaying session cleanup or a new transport.
                                             tokio::spawn(async move {
-                                                let _ = timeout(timing.send_timeout, old.flush()).await;
+                                                let _ = timeout(timing.send_timeout, old.frames.flush()).await;
                                             });
                                         }
                                         Disconnect::Closed(None) => {}
@@ -509,6 +545,7 @@ fn close(code: u16, reason: &'static str) -> Message {
 async fn reader(
     session: Arc<Session>,
     stream: impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+    progress: WriteProgress,
     generation: u64,
 ) {
     // A timed-out writer has dropped its sink without sending a close frame. Release the
@@ -519,20 +556,27 @@ async fn reader(
         biased;
         _ = ended.wait_for(|done| *done) => {}
         _ = current.wait_for(|active| *active != generation) => {}
-        _ = read_transport(&session, stream, generation) => {}
+        _ = read_transport(&session, stream, progress, generation) => {}
     }
 }
 
 async fn read_transport(
     session: &Session,
     mut stream: impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+    progress: WriteProgress,
     generation: u64,
 ) {
     let reason = loop {
+        let slow_windows = progress.slow_windows();
         let next = if session.idle_timer.is_zero() {
             stream.next().await
         } else {
-            timeout(session.idle_timer, stream.next()).await.unwrap_or(None)
+            match timeout(session.idle_timer, stream.next()).await {
+                Ok(next) => next,
+                // No ping goes out behind a large frame, so a peer still taking it may have nothing to say.
+                Err(_) if progress.slow_windows() != slow_windows => continue,
+                Err(_) => None,
+            }
         };
         let Some(Ok(next)) = next else { break Disconnect::Closed(None) };
         if *session.generation.borrow() != generation {
@@ -616,13 +660,18 @@ mod tests {
         }
     }
 
+    /// A transport that reports no progress.
+    fn untracked(sink: impl futures_util::Sink<Message, Error = std::io::Error> + Send + Unpin + 'static) -> WsSink {
+        WsSink::new(sink, WriteProgress::default())
+    }
+
     #[tokio::test]
     async fn a_stuck_frame_send_ends_a_session_without_retention() {
         let (mut session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
         let config = Arc::get_mut(&mut session).unwrap();
         config.info.connection_id = Some("unretained".into());
         config.resume_limits.retention = Duration::ZERO;
-        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, short_timing()));
+        tokio::spawn(writer(session.clone(), untracked(StuckSink), commands, short_timing()));
         session.push(Frame::Direct(Bytes::from_static(b"frame")));
         timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
         assert!(session.outbox.is_closed());
@@ -830,7 +879,7 @@ mod tests {
 
     fn recording_sink() -> (WsSink, mpsc::UnboundedReceiver<Message>) {
         let (messages, received) = mpsc::unbounded_channel();
-        (Box::new(RecordingSink { messages }), received)
+        (untracked(RecordingSink { messages }), received)
     }
 
     fn short_timing() -> WriterTiming {
@@ -848,7 +897,7 @@ mod tests {
         let (reply, attached) = oneshot::channel();
         session.writer.send(WriterCmd::Attach { sink: new, last_received: 0, reply }).await.unwrap();
         session.push(Frame::Direct(Bytes::from_static(b"pending")));
-        let task = tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, short_timing()));
+        let task = tokio::spawn(writer(session.clone(), untracked(StuckSink), commands, short_timing()));
         assert_eq!(timeout(Duration::from_secs(1), attached).await.unwrap().unwrap(), Some(1));
         assert!(matches!(timeout(Duration::from_secs(1), messages.recv()).await.unwrap(), Some(Message::Binary(_))));
         session.end();
@@ -900,7 +949,7 @@ mod tests {
     async fn a_stuck_replacement_close_is_bounded_and_stale_detach_keeps_the_new_sink() {
         let (session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
         let (close_started, started) = oneshot::channel();
-        let old_sink: WsSink = Box::new(BlockingCloseSink { started: Some(close_started) });
+        let old_sink = untracked(BlockingCloseSink { started: Some(close_started) });
         let (new_sink, mut writes) = recording_sink();
         tokio::spawn(writer(session.clone(), old_sink, commands, short_timing()));
 
@@ -927,7 +976,7 @@ mod tests {
         tokio::spawn(writer(session.clone(), initial_sink, commands, short_timing()));
 
         let (reply, refused) = oneshot::channel();
-        session.writer.send(WriterCmd::Attach { sink: Box::new(StuckSink), last_received: 1, reply }).await.unwrap();
+        session.writer.send(WriterCmd::Attach { sink: untracked(StuckSink), last_received: 1, reply }).await.unwrap();
         assert_eq!(tokio::time::timeout(Duration::from_millis(100), refused).await.unwrap().unwrap(), None);
         assert!(!session.is_ended());
 
@@ -946,7 +995,7 @@ mod tests {
         let config = Arc::get_mut(&mut session).unwrap();
         config.info.connection_id = Some("retained".into());
         config.resume_limits.retention = Duration::from_millis(500);
-        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, timing));
+        tokio::spawn(writer(session.clone(), untracked(StuckSink), commands, timing));
         (session, ended)
     }
 
@@ -988,7 +1037,7 @@ mod tests {
         let (sink, stream) = socket.split();
         drop(sink);
         let (session, _ended) = stalled_session(short_timing());
-        tokio::spawn(reader(session.clone(), stream, 0));
+        tokio::spawn(reader(session.clone(), stream, WriteProgress::default(), 0));
         session.push(Frame::Direct(Bytes::from_static(b"stalled")));
 
         let next = timeout(Duration::from_millis(300), client.next()).await.expect("the reader kept the idle socket");
@@ -1004,7 +1053,7 @@ mod tests {
             ws_ping_every: Duration::from_millis(5),
             app_ping_every: Duration::from_secs(3600),
         };
-        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, timing));
+        tokio::spawn(writer(session.clone(), untracked(StuckSink), commands, timing));
 
         tokio::time::timeout(Duration::from_millis(200), ended.changed()).await.unwrap().unwrap();
         assert!(session.is_ended());
@@ -1016,13 +1065,78 @@ mod tests {
         let (sink, stream) = socket.split();
         drop(sink);
         let (session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
-        tokio::spawn(reader(session.clone(), stream, 0));
-        tokio::spawn(writer(session.clone(), Box::new(StuckSink), commands, short_timing()));
+        tokio::spawn(reader(session.clone(), stream, WriteProgress::default(), 0));
+        tokio::spawn(writer(session.clone(), untracked(StuckSink), commands, short_timing()));
         session.push(Frame::Direct(Bytes::from_static(b"stalled")));
 
         timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
         let next = timeout(Duration::from_secs(2), client.next()).await.expect("reader kept the idle socket open");
         assert!(matches!(next, None | Some(Err(_))));
+    }
+
+    /// A resumable session blocked on one frame, whose transport advances until the returned task is aborted.
+    fn slow_session() -> (Arc<Session>, watch::Receiver<bool>, WriteProgress, tokio::task::JoinHandle<()>) {
+        let (mut session, commands, ended) = test_session(BatchTiming::DEFAULT);
+        Arc::get_mut(&mut session).unwrap().info.connection_id = Some("slow".into());
+        let progress = WriteProgress::default();
+        let advancing = progress.clone();
+        let link = tokio::spawn(async move {
+            loop {
+                advancing.add(1);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let timing = WriterTiming { send_timeout: Duration::from_millis(100), ..short_timing() };
+        tokio::spawn(writer(session.clone(), WsSink::new(StuckSink, progress.clone()), commands, timing));
+        session.push(Frame::Direct(Bytes::from_static(b"large")));
+        (session, ended, progress, link)
+    }
+
+    #[tokio::test]
+    async fn a_slow_transport_is_dropped_only_once_it_stops_advancing() {
+        let (session, _ended, _, link) = slow_session();
+        let mut generation = session.generation.subscribe();
+        assert!(timeout(Duration::from_millis(500), generation.changed()).await.is_err(), "dropped while advancing");
+        link.abort();
+        timeout(Duration::from_secs(2), generation.changed()).await.expect("a stopped transport was kept").unwrap();
+        assert!(!session.is_disconnecting(), "the session must stay resumable");
+    }
+
+    #[tokio::test]
+    async fn an_advancing_transport_does_not_hold_up_a_resume_or_the_end_of_the_session() {
+        let (session, mut ended, progress, _link) = slow_session();
+        while progress.slow_windows() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (sink, mut writes) = recording_sink();
+        let (reply, attached) = oneshot::channel();
+        session.writer.send(WriterCmd::Attach { sink, last_received: 0, reply }).await.unwrap();
+        assert!(timeout(Duration::from_secs(2), attached).await.expect("the resume waited").unwrap().is_some());
+        let replay = timeout(Duration::from_secs(2), writes.recv()).await.unwrap();
+        assert_eq!(replay, Some(Message::Binary(wire::envelope(1, b"large"))));
+        session.end();
+        timeout(Duration::from_secs(2), ended.changed()).await.unwrap().unwrap();
+
+        let (session, mut ended, _, _link) = slow_session();
+        session.end();
+        timeout(Duration::from_secs(2), ended.changed()).await.expect("the end waited").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_silent_peer_is_not_idle_while_it_takes_a_large_frame() {
+        let (mut session, mut commands, _ended) = test_session(BatchTiming::DEFAULT);
+        Arc::get_mut(&mut session).unwrap().idle_timer = Duration::from_millis(200);
+        let progress = WriteProgress::default();
+        tokio::spawn(reader(session.clone(), futures_util::stream::pending(), progress.clone(), 0));
+        for _ in 0..20 {
+            progress.record_slow_window();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(commands.try_recv().is_err(), "the reader expired during the write");
+        // Bytes a socket buffer absorbs say nothing about the peer.
+        progress.add(1);
+        let command = timeout(Duration::from_secs(2), commands.recv()).await.expect("the idle peer was kept");
+        assert!(matches!(command, Some(WriterCmd::Detach { reason: Disconnect::Closed(None), .. })));
     }
 
     fn incoming(nonces: &[u32]) -> impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin {
@@ -1047,8 +1161,9 @@ mod tests {
         let (mut expiring, mut idle, _) = test_session(BatchTiming::DEFAULT);
         Arc::get_mut(&mut unlimited).unwrap().idle_timer = Duration::ZERO;
         Arc::get_mut(&mut expiring).unwrap().idle_timer = Duration::from_millis(10);
-        let retained = tokio::spawn(reader(unlimited.clone(), futures_util::stream::pending(), 0));
-        let expired = tokio::spawn(reader(expiring, futures_util::stream::pending(), 0));
+        let retained =
+            tokio::spawn(reader(unlimited.clone(), futures_util::stream::pending(), WriteProgress::default(), 0));
+        let expired = tokio::spawn(reader(expiring, futures_util::stream::pending(), WriteProgress::default(), 0));
         timeout(Duration::from_secs(1), expired).await.unwrap().unwrap();
         assert!(matches!(idle.try_recv(), Ok(WriterCmd::Detach { reason: Disconnect::Closed(None), .. })));
         assert!(live.is_empty() && !retained.is_finished());
@@ -1062,7 +1177,7 @@ mod tests {
         let (inbox, _full) = mpsc::channel(1);
         inbox.try_send(pb::ClientToServerMessage::default()).unwrap();
         Arc::get_mut(&mut session).unwrap().inbox = inbox;
-        let task = reader(session.clone(), incoming(&[1]), 0);
+        let task = reader(session.clone(), incoming(&[1]), WriteProgress::default(), 0);
         tokio::pin!(task);
         assert!(futures_util::FutureExt::now_or_never(task.as_mut()).is_none());
         session.ended.send_replace(true);
@@ -1074,7 +1189,7 @@ mod tests {
         let (mut session, commands, _ended) = test_session(BatchTiming::DEFAULT);
         let (inbox, mut messages) = mpsc::channel(1);
         Arc::get_mut(&mut session).unwrap().inbox = inbox;
-        let old = reader(session.clone(), incoming(&[1, 2]), 0);
+        let old = reader(session.clone(), incoming(&[1, 2]), WriteProgress::default(), 0);
         tokio::pin!(old);
         assert!(futures_util::FutureExt::now_or_never(old.as_mut()).is_none());
         assert_eq!(messages.len(), 1);
@@ -1088,7 +1203,7 @@ mod tests {
         assert!(futures_util::FutureExt::now_or_never(old.as_mut()).is_some(), "the previous reader is still blocked");
         assert_eq!(session.last_client_nonce.load(Ordering::SeqCst), 1);
         messages.try_recv().unwrap();
-        reader(session.clone(), incoming(&[1, 2, 2]), generation).await;
+        reader(session.clone(), incoming(&[1, 2, 2]), WriteProgress::default(), generation).await;
         assert_eq!(messages.len(), 1);
         assert_eq!(session.last_client_nonce.load(Ordering::SeqCst), 2);
         session.end();
@@ -1127,7 +1242,7 @@ mod tests {
 
         let (session, commands, mut ended) = test_session(BatchTiming::DEFAULT);
         let (close_started, started) = oneshot::channel();
-        let old_sink: WsSink = Box::new(BlockingCloseSink { started: Some(close_started) });
+        let old_sink = untracked(BlockingCloseSink { started: Some(close_started) });
         let (new_sink, mut writes) = recording_sink();
         tokio::spawn(writer(session.clone(), old_sink, commands, long_timing));
 
@@ -1149,7 +1264,7 @@ mod tests {
         tokio::spawn(writer(session.clone(), initial_sink, commands, long_timing));
 
         let (reply, refused) = oneshot::channel();
-        session.writer.send(WriterCmd::Attach { sink: Box::new(StuckSink), last_received: 1, reply }).await.unwrap();
+        session.writer.send(WriterCmd::Attach { sink: untracked(StuckSink), last_received: 1, reply }).await.unwrap();
         assert_eq!(tokio::time::timeout(Duration::from_millis(50), refused).await.unwrap().unwrap(), None);
 
         session.push(Frame::Direct(Bytes::from_static(b"existing-socket")));
@@ -1190,7 +1305,15 @@ mod tests {
             Budgets { outboxes: Arc::new(Budget::new(usize::MAX)), resume: Arc::new(Budget::new(usize::MAX)) };
         let info = SessionInfo { connection_id: Some("c".into()), ..Default::default() };
         let limits = ResumeLimits { retention: Duration::from_secs(60), max_frames: None, max_bytes: None };
-        Session::start(info, socket, Duration::from_secs(120), limits, BatchTiming::DEFAULT, &budgets)
+        Session::start(
+            info,
+            socket,
+            WriteProgress::default(),
+            Duration::from_secs(120),
+            limits,
+            BatchTiming::DEFAULT,
+            &budgets,
+        )
     }
 
     async fn close_code(client: &mut Client) -> Option<u16> {
@@ -1218,7 +1341,7 @@ mod tests {
         let (session, commands, _ended) = test_session(BatchTiming::DEFAULT);
         let (queued, mut queued_client) = pair().await;
         let (late, mut late_client) = pair().await;
-        let pending = session.resume(queued, 0);
+        let pending = session.resume(queued, WriteProgress::default(), 0);
         tokio::pin!(pending);
         use futures_util::FutureExt;
         assert!(pending.as_mut().now_or_never().is_none());
@@ -1229,7 +1352,7 @@ mod tests {
         writer(session.clone(), original, commands, short_timing()).await;
 
         assert!(!pending.await);
-        assert!(!session.resume(late, 0).await);
+        assert!(!session.resume(late, WriteProgress::default(), 0).await);
         assert_eq!(close_code(&mut queued_client).await, Some(1008));
         assert_eq!(close_code(&mut late_client).await, Some(1008));
     }
@@ -1241,7 +1364,7 @@ mod tests {
         let (late, mut late_client) = pair().await;
         // Ended after the upgrade checked it, before the writer took the transport.
         parts.session.end();
-        assert!(!parts.session.resume(late, 0).await);
+        assert!(!parts.session.resume(late, WriteProgress::default(), 0).await);
         assert_eq!(close_code(&mut late_client).await, Some(1008));
     }
 
@@ -1251,7 +1374,7 @@ mod tests {
         let (socket, mut old) = pair().await;
         let mut parts = start(socket);
         let (new, _new_client) = pair().await;
-        assert!(parts.session.resume(new, 0).await);
+        assert!(parts.session.resume(new, WriteProgress::default(), 0).await);
         // The old client sends garbage before it reads its 1008: the pusher only closes that transport.
         old.send(WsMsg::Binary(vec![0xff; 3].into())).await.unwrap();
         let ended = timeout(Duration::from_millis(500), parts.ended.wait_for(|e| *e)).await;

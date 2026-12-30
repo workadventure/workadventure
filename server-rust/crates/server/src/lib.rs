@@ -39,6 +39,7 @@ pub mod oidc;
 pub mod openapi;
 pub mod outbox;
 pub mod player_variables;
+pub mod progress;
 pub mod recordings;
 pub mod redis_store;
 pub mod registry;
