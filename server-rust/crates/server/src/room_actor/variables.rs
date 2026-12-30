@@ -212,7 +212,23 @@ impl RoomActor {
         }
     }
 
+    // A WAM outside our storage may still supply a readable Tiled map. Without its
+    // declarations neither a client nor the Room API can establish permission to write.
+    fn external_wam_read_only(&self) -> Option<&'static str> {
+        let external = self.map.is_none() || matches!(self.variable_source, Some(room_map::MapSource::Remote(_)));
+        (external && self.details["wamUrl"].is_string() && self.map_warning.is_some()).then_some(
+            "Room variables are read-only because the server could not load this external map's variable rules.",
+        )
+    }
+
+    pub(super) fn variable_warning(&self) -> Option<&'static str> {
+        self.external_wam_read_only().or(self.map_warning)
+    }
+
     fn try_write_variable(&mut self, source: &VariableSource, name: &str, value: &str) -> Result<(), VariableError> {
+        if let Some(reason) = self.external_wam_read_only() {
+            return Err(VariableError(reason.to_owned()));
+        }
         let writer = match source {
             VariableSource::Player { session, .. } => player(&self.room, session),
             VariableSource::Api { .. } => Writer::RoomApi,

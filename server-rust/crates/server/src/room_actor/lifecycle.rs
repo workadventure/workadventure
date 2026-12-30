@@ -224,7 +224,7 @@ impl RoomActor {
         if let Some(owner) = player_variables {
             self.owners.insert(joined.user_id, owner);
         }
-        if let Some(warning) = self.map_warning {
+        if let Some(warning) = self.variable_warning() {
             session.push(wire::sub(pb::sub_message::Message::ErrorMessage(pb::ErrorMessage {
                 message: warning.to_owned(),
             })));
