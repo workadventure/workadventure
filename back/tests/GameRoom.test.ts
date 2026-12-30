@@ -874,6 +874,37 @@ describe("GameRoom", () => {
     });
 
     describe("variable listeners", () => {
+        it.each([new LocalUrlError("Local map"), new Error("Map unavailable")])(
+            "keeps WAM room variables read-only when the map cannot load (%s)",
+            async (error) => {
+                const storage = vi
+                    .spyOn(environment, "PUBLIC_MAP_STORAGE_URL", "get")
+                    .mockReturnValue("https://storage.test/base/");
+                const fetchWam = vi.spyOn(mapFetcher, "fetchWamFile").mockResolvedValue({
+                    version: "1",
+                    mapUrl: "https://maps.test/map.tmj",
+                    entities: {},
+                    areas: [],
+                    entityCollections: [],
+                    settings: {},
+                });
+                const fetchMap = vi.spyOn(mapFetcher, "fetchMap").mockRejectedValue(error);
+                try {
+                    const room = await createWorld("https://play.test/~/a.wam");
+                    const listener = createMockVariableSocket("state");
+                    room.addVariableListener(listener.socket);
+                    await expect(room.setVariable("state", "1", "RoomApi")).rejects.toThrow("read-only");
+                    await expect(room.setVariable("state", "2", createMockUser(1))).rejects.toThrow("read-only");
+                    expect(await room.getVariablesForTags(undefined)).toEqual(new Map());
+                    expect(listener.write).not.toHaveBeenCalled();
+                } finally {
+                    fetchMap.mockRestore();
+                    fetchWam.mockRestore();
+                    storage.mockRestore();
+                }
+            },
+        );
+
         it("reports a deletion once and keeps listening for the next value", async () => {
             vi.spyOn(mapFetcher, "fetchMap").mockRejectedValue(new LocalUrlError("Local map"));
             const world = await createWorld();

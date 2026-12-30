@@ -1167,40 +1167,24 @@ export class GameRoom implements BrothersFinder {
                     return variablesManager.init();
                 })
                 .catch(async (e) => {
-                    if (e instanceof LocalUrlError) {
-                        // If we are trying to load a local URL, we are probably in test mode.
-                        // In this case, let's bypass the server-side checks completely.
+                    const fallback = this._wamUrl ? "unavailable-wam" : null;
+                    const reason =
+                        e instanceof LocalUrlError
+                            ? "You are loading a local map."
+                            : "Your map does not seem accessible from the WorkAdventure servers. Is it behind a firewall or a proxy?";
+                    const consequence = fallback
+                        ? "Room variables are read-only because the map rules could not be loaded."
+                        : "Server-side checks and variable persistence are disabled.";
 
-                        // Note: we run this message inside a setTimeout so that the room listeners can have time to connect.
-                        setTimeout(() => {
-                            for (const roomListener of this.roomListeners) {
-                                emitErrorOnRoomSocket(
-                                    roomListener,
-                                    "You are loading a local map. If you use the scripting API in this map, please be aware that server-side checks and variable persistence is disabled.",
-                                );
-                            }
-                        }, 1000);
+                    // Give room listeners time to connect before reporting the fallback.
+                    setTimeout(() => {
+                        for (const roomListener of this.roomListeners) {
+                            emitErrorOnRoomSocket(roomListener, reason + " " + consequence);
+                        }
+                    }, 1000);
 
-                        const variablesManager = await VariablesManager.create(this._roomUrl, null);
-                        return variablesManager.init();
-                    } else {
-                        // An error occurred while loading the map
-                        // Right now, let's bypass the error. In the future, we should make sure the user is aware of that
-                        // and that he/she will act on it to fix the problem.
-
-                        // Note: we run this message inside a setTimeout so that the room listeners can have time to connect.
-                        setTimeout(() => {
-                            for (const roomListener of this.roomListeners) {
-                                emitErrorOnRoomSocket(
-                                    roomListener,
-                                    "Your map does not seem accessible from the WorkAdventure servers. Is it behind a firewall or a proxy? Your map should be accessible from the WorkAdventure servers. If you use the scripting API in this map, please be aware that server-side checks and variable persistence is disabled.",
-                                );
-                            }
-                        }, 1000);
-
-                        const variablesManager = await VariablesManager.create(this._roomUrl, null);
-                        return variablesManager.init();
-                    }
+                    const variablesManager = await VariablesManager.create(this._roomUrl, fallback);
+                    return variablesManager.init();
                 });
         }
         return this.variableManagerPromise;
