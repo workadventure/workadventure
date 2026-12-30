@@ -1,5 +1,6 @@
 //! An editor of a few areas may attach files to the entities placed there and upload new ones. What a file already
 //! belongs to decides whether they may read it into an attachment or replace it.
+use std::collections::HashMap;
 use std::io;
 
 use futures_util::{StreamExt, stream};
@@ -121,18 +122,23 @@ impl Storage {
         access: FileAccess,
         files: &[String],
     ) -> Result<(), String> {
+        // Index only the requested paths, for one edit. Disk and bucket writers can change maps
+        // without notifying this process, so the next edit must build its own view.
+        let mut uses = HashMap::new();
         for file in files {
-            let used = match self.is_stored(&format!("{}{file}", scope.world)).await {
-                Ok(true) => self.used_by_another_map(scope, file).await,
-                other => other,
+            let unavailable = |error: io::Error| {
+                tracing::warn!(%error, %file, "could not check which maps use a file");
+                "Could not check which maps use this file. Try again.".to_owned()
             };
-            match used {
-                Ok(false) => {}
-                Ok(true) => return Err(refusal(uuid, access, file)),
-                Err(error) => {
-                    tracing::warn!(%error, %file, "could not check which maps use a file");
-                    return Err("Could not check which maps use this file. Try again.".into());
-                }
+            if !self.is_stored(&format!("{}{file}", scope.world)).await.map_err(unavailable)? {
+                continue;
+            }
+            if uses.is_empty() {
+                uses.extend(files.iter().map(|path| (path.as_str(), false)));
+                self.index_other_maps(scope, file, &mut uses).await.map_err(unavailable)?;
+            }
+            if uses[file.as_str()] {
+                return Err(refusal(uuid, access, file));
             }
         }
         Ok(())
@@ -149,7 +155,7 @@ impl Storage {
         tokio::fs::try_exists(self.path(path).ok_or(io::ErrorKind::InvalidInput)?).await
     }
 
-    async fn used_by_another_map(&self, scope: &MapFiles, file: &str) -> io::Result<bool> {
+    async fn index_other_maps(&self, scope: &MapFiles, first: &str, uses: &mut HashMap<&str, bool>) -> io::Result<()> {
         let (unsaved, aliases) = {
             let versions = self.versions.lock();
             let others =
@@ -159,27 +165,42 @@ impl Storage {
             let aliases: Vec<_> = others().filter(|(_, state)| state.wam_alias).map(|(key, _)| key.clone()).collect();
             (unsaved, aliases)
         };
-        // Nobody can open a file through a map that is not valid JSON.
-        let uses = |bytes: &[u8]| {
-            Wam::parse(bytes).is_some_and(|wam| wam.area_and_entity_properties().any(|p| scope.refers(p, file)))
+        // Stop early only for the first stored candidate, preserving the refusal order.
+        let mut record = |bytes: &[u8]| {
+            let Some(wam) = Wam::parse(bytes) else { return false };
+            for property in wam.area_and_entity_properties() {
+                for path in owned(property).into_iter().chain(scope.linked(property)) {
+                    if let Some(found) = uses.get_mut(path.as_str()) {
+                        *found = true;
+                        if path == first {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
         };
-        if unsaved.iter().any(|bytes| uses(bytes)) {
-            return Ok(true);
+        if unsaved.iter().any(|bytes| record(bytes)) {
+            return Ok(());
         }
         let mut maps = self.map_keys(&scope.world).await?;
-        maps.extend(aliases);
+        if !aliases.is_empty() {
+            maps.extend(aliases);
+            maps.sort_unstable();
+            maps.dedup();
+        }
         maps.retain(|key| *key != scope.map);
         let mut reads = stream::iter(maps).map(|key| async move { self.load(&key).await }).buffer_unordered(8);
         while let Some(read) = reads.next().await {
             match read {
-                Ok(bytes) if uses(&bytes) => return Ok(true),
+                Ok(bytes) if record(&bytes) => return Ok(()),
                 Ok(_) => {}
                 // Deleted since the listing.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
         }
-        Ok(false)
+        Ok(())
     }
 
     async fn map_keys(&self, world: &str) -> io::Result<Vec<String>> {

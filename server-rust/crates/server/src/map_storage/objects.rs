@@ -419,6 +419,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attachment_checks_read_each_map_once_per_edit_and_see_external_changes() {
+        use super::super::{MapFiles, Storage};
+        use wa_core::wam::FileAccess;
+
+        let reads = Arc::new(AtomicU64::new(0));
+        let other = reads.clone();
+        let app = axum::Router::new().fallback(move |request: Request| async move {
+            if request.method() == Method::HEAD {
+                return StatusCode::OK.into_response();
+            }
+            if request.uri().path().ends_with("other.wam") {
+                if other.fetch_add(1, Ordering::Relaxed) == 0 {
+                    return "{}".into_response();
+                }
+                return r#"{"areas":[{"properties":[{"type":"openFile","link":"/private/files/b.pdf"}]}]}"#
+                    .into_response();
+            }
+            "<ListBucketResult><Contents><Key>other.wam</Key></Contents></ListBucketResult>".into_response()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = config(&format!("http://{}", listener.local_addr().unwrap()));
+        config.use_domain_name_in_path = false;
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let storage = Storage::from_config(&config);
+        let scope = MapFiles::new(&config, "http://maps.test/current.wam", "current.wam");
+        let files = ["private/files/a.pdf".into(), "private/files/b.pdf".into()];
+        storage.check_other_maps(&scope, "alice", FileAccess::Read, &files).await.unwrap();
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        let result = storage.check_other_maps(&scope, "alice", FileAccess::Read, &files).await;
+        assert!(result.unwrap_err().ends_with("private/files/b.pdf"));
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
     async fn storage_pools_use_defaults_for_missing_or_empty_limits() {
         for value in [None, Some(""), Some("002")] {
             let mut vars = config("http://storage.invalid").raw;
