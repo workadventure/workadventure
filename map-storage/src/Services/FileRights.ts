@@ -11,7 +11,7 @@ import type { LoadedMaps } from "../Upload/MatrixRoomReferences";
 import { CustomFileService } from "./CustomFileService";
 import { decodeServedPath, mapPathUsingDomain, mapPathUsingDomainWithPrefix } from "./PathMapper";
 
-type Access = "attach" | "replace";
+type FileCheck = { access: "attach" | "replace"; key: string };
 type FileProperty = Parameters<typeof uploadedFile>[0];
 
 interface Editor {
@@ -34,7 +34,7 @@ export class FileRights {
     ) {}
 
     public async assertCanUpload({ name, propertyId, kind }: UploadFileMessage): Promise<void> {
-        await this.assertAccess("replace", this.storageKey(uploadPath(name, propertyId, kind)));
+        await this.assertAccess([{ access: "replace", key: this.storageKey(uploadPath(name, propertyId, kind)) }]);
     }
 
     /** Checks the files that the properties attach to an entity, except those it already had. */
@@ -51,29 +51,33 @@ export class FileRights {
             // Only an added property gets a copy.
             if (copy && !previous.some(({ id }) => id === property.id)) replaceable.add(copy.to);
         }
+        const checks: FileCheck[] = [];
         for (const key of readable) {
-            if (previous.some((property) => this.opens(property, key))) continue;
-            // eslint-disable-next-line no-await-in-loop
-            await this.assertAccess("attach", key);
+            if (!previous.some((property) => this.opens(property, key))) checks.push({ access: "attach", key });
         }
-        for (const key of replaceable) {
-            // eslint-disable-next-line no-await-in-loop
-            await this.assertAccess("replace", key);
-        }
+        for (const key of replaceable) checks.push({ access: "replace", key });
+        await this.assertAccess(checks);
     }
 
-    private async assertAccess(access: Access, key: string): Promise<void> {
-        const allowed = this.allowedOnThisMap(access, key);
-        // This map already lets them read the file.
-        if (allowed && access === "attach" && this.openedOnThisMap(key)) return;
-        // The rights of the editor on the other maps of the world are not known here.
-        if (allowed === false || ((await fileSystem.exist(key)) && (await this.usedByAnotherMap(key)))) {
+    private async assertAccess(checks: FileCheck[]): Promise<void> {
+        // Other maps may change between commands. Index only the requested files, once per command.
+        let used: Set<string> | undefined;
+        for (const { access, key } of checks) {
+            const allowed = this.allowedOnThisMap(access, key);
+            if (allowed && access === "attach" && this.openedOnThisMap(key)) continue;
+            if (allowed !== false) {
+                // eslint-disable-next-line no-await-in-loop
+                if (!(await fileSystem.exist(key))) continue;
+                // eslint-disable-next-line no-await-in-loop
+                used ??= await this.usedByOtherMaps(new Set(checks.map((check) => check.key)), key);
+                if (!used.has(key)) continue;
+            }
             throw new Error(`User ${this.editor.userUUID} is not allowed to ${access} the file ${key}`);
         }
     }
 
     /** Every area and entity using the file must allow it. Undefined when nothing on this map uses it. */
-    private allowedOnThisMap(access: Access, key: string): boolean | undefined {
+    private allowedOnThisMap(access: FileCheck["access"], key: string): boolean | undefined {
         const uses = (item: { properties?: FileProperty[] }) => item.properties?.some((p) => this.refers(p, key));
         const areas = this.wam.areas.filter(uses);
         const entities = Object.values(this.wam.entities).filter(uses);
@@ -137,30 +141,38 @@ export class FileRights {
         return mapPathUsingDomain(filePath, this.mapUrl.hostname);
     }
 
-    private async usedByAnotherMap(key: string): Promise<boolean> {
-        const uses = (wam: WAMFileFormat) =>
-            [...wam.areas, ...Object.values(wam.entities)].some((item) =>
-                item.properties?.some((property) => this.refers(property, key)),
-            );
+    private async usedByOtherMaps(requested: Set<string>, first: string): Promise<Set<string>> {
+        const used = new Set<string>();
+        const record = (wam: WAMFileFormat) => {
+            for (const item of [...wam.areas, ...Object.values(wam.entities)]) {
+                for (const property of item.properties ?? []) {
+                    const linked = this.linkedKey(property);
+                    const owned = this.ownKey(property);
+                    if (linked && requested.has(linked)) used.add(linked);
+                    if (owned && requested.has(owned)) used.add(owned);
+                }
+            }
+        };
         const world = this.storageKey("/");
         for (const map of this.maps.getLoadedMaps()) {
             if (map === this.mapKey || !map.startsWith(world)) continue;
             const wam = this.maps.getWamFile(map)?.getWam();
-            if (wam && uses(wam)) return true;
+            if (wam) record(wam);
+            if (used.has(first)) return used;
         }
         const limit = pLimit(10);
         const maps = (await fileSystem.listFiles(world, ".wam")).map((name) => world + name);
-        const found = await Promise.all(
+        await Promise.all(
             maps
                 .filter((map) => map !== this.mapKey)
                 .map((map) =>
                     limit(async () => {
                         const wam = parseMap(await fileSystem.readFileAsString(map));
-                        return wam !== undefined && uses(wam);
+                        if (wam) record(wam);
                     }),
                 ),
         );
-        return found.includes(true);
+        return used;
     }
 }
 
