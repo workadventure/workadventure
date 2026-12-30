@@ -1515,3 +1515,51 @@ Mixed Matrix moderation and player variable tests passed with Rust and TypeScrip
 Map storage passed 262 TypeScript tests, type checking and targeted lint and formatting.
 The run used disposable services on a remote Linux builder. Browser suites, hosted CI and
 production providers were outside this run.
+
+### Structural decomposition and browser verification on 2026-12-30
+
+`git fetch upstream` and `git fetch origin` confirmed no new commits past `upstream/master`
+(`4db52edbb`). Nine obsolete worktrees and 13 superseded local branches were removed.
+
+A parallel decomposition (`7e66d8f37`, `54f7bd276`, `f46c4abad`) split all nine
+`server-rust/crates/**/src/**/*.rs` files over 1,000 lines (`config.rs`, `session.rs`,
+`analytics.rs`, `map_storage/{mod,mutate,read}.rs`, `wa-core/src/wam.rs`, `space_actor.rs`,
+and `room_actor/mod.rs`) into cohesive submodules and sibling `tests.rs` files. No `src/`
+file over 1,000 lines remains (largest: `map_storage/upload.rs` at 923 lines). `Cargo.lock`
+and the I/O-free invariant of `wa-core` were unchanged. Independent diff review reported
+zero P0–P2 defects.
+
+Remote Linux verification on `sbh` (4-CPU Ubuntu, Rust 1.94.1) at `f46c4abad`:
+
+- Gate 1 (workspace): `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test --locked` (1,113 passed, 0 failed, 35 ignored), and release build
+  (`workadventure-server`, 227,028,672 bytes).
+- Gate 2 (real services): `compose.integration.yaml` against disposable Redis 7,
+  LiveKit 1.13.11, Synapse 1.140.0, and RustFS 1.1.0 passed 31/31 tests.
+- Gate 3 (Playwright Chromium E2E, `mcr.microsoft.com/playwright:v1.65.0-noble`, `--workers=1`,
+  `wa-socle` with `WA_TAG=master-c2fff544462bf1739f603169080f28719a346809` and
+  `--profile recording`, paired with the `wa-rust` release binary): 162 passed, 2 skipped,
+  4 failed across 168 tests (zero Rust regressions):
+  - Batch 1 (core and social): 39 passed, 1 skipped, 1 failed.
+  - Batch 2 (map editor and storage): 86 passed, 1 skipped, 1 failed.
+  - Batch 3 (`api_players`, `livekit`, `recording`, `scripting_events`, `scripting_spaces`,
+    `swagger_doc`): 25 passed, 2 failed.
+  - `room-api.spec.ts` (after generating `room-api-client-js` proto bindings): 5 passed.
+  - Batch 4 (Matrix `matrixChatArea.spec.ts` and `matrixChatModeration.spec.ts` after
+    `synapse reset` and warming `UserMatrix`): 7 passed.
+
+Known environment and image-skew caveats observed in Gate 3:
+
+- `brotli_static on;` in `play/nginx-front.conf` was commented out only in the remote temp
+  copy because `dev/socle.yaml` builds `front` on stock `nginx:1.30-alpine3.24` (repo file
+  untouched).
+- `say_bubbles.spec.ts:77` asserts frontend fix `aae2e4ab6`, which is absent from the
+  published `WA_TAG` front image.
+- `map_editor_livekit.spec.ts:66` and `scripting_spaces.spec.ts:402` POST directly to
+  `api.workadventure.localhost:80`, which returns 404 outside the legacy stack.
+- `recording.spec.ts:185` timed out (`408`) starting a second simultaneous `RoomComposite`
+  egress on the single 4-CPU `livekit/egress` container; all four single-egress tests passed.
+
+Live SaaS Admin/Laravel, production S3 IAM, real external OIDC/Jitsi/BBB providers, and
+GitHub-hosted CI remain outside local/`sbh` verification. Follow coordinated disclosure in
+`SECURITY.md` before any public push.
