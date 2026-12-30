@@ -55,6 +55,17 @@ pub(super) fn served_path(raw: &str) -> std::borrow::Cow<'_, str> {
     if !raw.ends_with(".wam") && raw.contains('+') { raw.replace('+', " ").into() } else { raw.into() }
 }
 
+/// The paths that downloads may serve for a link. Sounds read a raw '+' as a space, private files as a plus.
+pub(super) fn linked_paths(link: &str) -> Vec<String> {
+    let Some(url) = crate::custom_entities::link_url(link) else { return Vec::new() };
+    let mut paths: Vec<_> = [url.path(), &served_path(url.path())]
+        .into_iter()
+        .filter_map(|raw| decode(raw).map(|path| normalize_path(&path)))
+        .collect();
+    paths.dedup();
+    paths
+}
+
 /// Everything that is not a named route: serving for reads (and for a POST, as Express falls through to the
 /// static files), writes by method.
 pub(super) async fn any(State(state): State<AppState>, request: Request) -> Response {

@@ -15,7 +15,7 @@ use super::{matching_keys, object_key};
 use crate::AppState;
 use crate::map_storage::publication::Origin;
 use crate::map_storage::versions::{AttachmentCopies, DeferredCleanup, ResourceKey, ResourceRemovals};
-use crate::map_storage::{self, MapChange, Objects, SaveOutcome, Storage, WamSnapshot, notify};
+use crate::map_storage::{self, MapChange, Objects, SaveOutcome, Storage, WamSnapshot, files, notify};
 
 enum RemovedUpload {
     Saved { map: String, generation: u64, editor: std::sync::Weak<crate::session::Session>, origin: Option<Origin> },
@@ -155,14 +155,14 @@ impl Deletion {
                 self.files.remove(&path);
             }
             // Older copies may have a new property ID but still point at the original upload.
-            let (field, folder) = match property["type"].as_str() {
-                Some("openFile") => ("link", "/private/files/"),
-                Some("playAudio") => ("audioLink", "/assets/sounds/"),
+            let link = match property["type"].as_str() {
+                Some("openFile") => &property["link"],
+                Some("playAudio") => &property["audioLink"],
                 _ => continue,
             };
-            if let Some(url) = property[field].as_str() {
-                let path = crate::custom_entities::link_path(url);
-                if let Some(start) = path.rfind(folder) {
+            for path in link.as_str().map(files::linked_paths).unwrap_or_default() {
+                // Uploads sit in a folder of two segments, under whatever prefix the link was served from.
+                if let Some((start, _)) = path.rmatch_indices('/').nth(2) {
                     self.files.remove(&path[start + 1..]);
                 }
             }
