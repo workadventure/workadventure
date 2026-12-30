@@ -153,6 +153,24 @@ fn only_speakers_and_admins_manage_the_floor_of_a_broadcast() {
 }
 
 #[test]
+fn a_speaker_without_a_floor_grant_can_stop_and_leave_without_patching_questions() {
+    let filter = FilterType::LiveStreamingUsers;
+    let mut room = space(filter);
+    let mut sink = Rec::default();
+    let host = SpaceUser { megaphone_state: true, ..user("host") };
+    room.join(filter, host, &mut sink).unwrap();
+    room.join(filter, user("guest"), &mut sink).unwrap();
+    query(&mut room, &mut sink, "guest", StateQuery::AskQuestion("When?".into())).unwrap();
+    let before = room.state().clone();
+    sink.take();
+
+    room.update_from_client("host", &client_patch(&[(ClientField::MegaphoneState, false)]), &mut sink);
+    room.leave("host", &mut sink);
+    assert_eq!(room.state(), &before);
+    assert!(kinds(&mut sink, "patch").is_empty());
+}
+
+#[test]
 fn broadcast_cleanup_patches_reach_every_member_before_watchers_lose_the_speaker() {
     for leave in [false, true] {
         let filter = FilterType::LiveStreamingUsers;
@@ -1339,5 +1357,54 @@ fn active_peers_get_fresh_links_when_a_filter_is_restored() {
         assert_eq!(kinds(&mut r, "WebRtcDisconnect").len(), 2);
         space.watch("a", &mut r);
         assert_eq!(kinds(&mut r, "WebRtcStart").len(), 2);
+    }
+}
+
+#[test]
+fn a_rejoin_preserves_survivor_order_and_puts_the_returning_member_last() {
+    let mut room = space(FilterType::AllUsers);
+    let mut sink = Rec::default();
+    let filter = FilterType::AllUsers;
+    for id in ["d", "b", "a", "c"] {
+        room.join(filter, user(id), &mut sink).unwrap();
+    }
+    room.leave("b", &mut sink);
+    assert!(room.member("b").is_none());
+    room.join(filter, user("b"), &mut sink).unwrap();
+    assert_eq!(room.join(filter, user("a"), &mut sink), Err(wa_core::space::JoinError::AlreadyMember));
+    assert!(room.watch("d", &mut sink));
+    assert_eq!(sink.take(), [(to(&["d"]), "init d,a,c,b".to_owned())]);
+}
+
+#[test]
+#[ignore = "release measurement for 10,000 members"]
+fn measure_space_membership() {
+    use std::time::Instant;
+
+    let ids: Vec<_> = (0..10_000).map(|i| format!("member-{i:05}")).collect();
+    for sample in 1..=3 {
+        let mut room = space(FilterType::AllUsers);
+        let mut sink = Rec::default();
+        let start = Instant::now();
+        for id in &ids {
+            room.join(FilterType::AllUsers, user(id), &mut sink).unwrap();
+        }
+        let join = start.elapsed();
+        assert!(room.member_ids().eq(ids.iter().map(String::as_str)));
+
+        let start = Instant::now();
+        for i in 0..ids.len() {
+            let id = &ids[(i * 7919) % ids.len()];
+            assert_eq!(room.member(id).unwrap().space_user_id, *id);
+        }
+        let lookup = start.elapsed();
+
+        let start = Instant::now();
+        for id in ids.iter().skip(1).step_by(2) {
+            room.leave(id, &mut sink);
+        }
+        let leave = start.elapsed();
+        assert!(room.member_ids().eq(ids.iter().step_by(2).map(String::as_str)));
+        eprintln!("sample={sample} join={join:?} lookup={lookup:?} leave={leave:?}");
     }
 }

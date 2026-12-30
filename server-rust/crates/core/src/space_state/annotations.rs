@@ -67,7 +67,7 @@ pub(super) fn upsert(
     target: String,
     element: ScreenAnnotationElement,
 ) -> Result<(), String> {
-    if !ctx.members.iter().any(|m| m.space_user_id == target && m.screen_sharing_state) {
+    if ctx.members.get(&target).is_none_or(|m| !m.screen_sharing_state) {
         return Err(format!("User {target} is not sharing their screen"));
     }
     let sender = &ctx.sender.space_user_id;
