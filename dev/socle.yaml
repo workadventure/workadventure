@@ -109,7 +109,7 @@ services:
       - oidc-server-mock
 
   livekit:
-    image: livekit/livekit-server:v1.10.1
+    image: livekit/livekit-server:v1.13.11
     environment:
       # Single node, no Redis. The browser reaches the media ports through Traefik on 127.0.0.1, so that is the
       # address LiveKit advertises, with the host's port numbers.
