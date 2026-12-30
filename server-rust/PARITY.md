@@ -1524,13 +1524,11 @@ takes priority over the next direct frame. Each session uses its own `SOCKET_IDL
 WebSocket pings run at half the idle timeout, capped at 25 seconds. Zero disables idle
 expiry and keeps the 25-second ping interval. Disconnect retention still applies when the socket closes.
 
-A frame or ping write blocked for ten seconds drops the transport and starts
-`CLIENT_DISCONNECTION_RETENTION_MS`, as a closed socket does. The client can resume within
-that period. A resume received during the blocked write is served when the write times out,
-whereas TypeScript swaps the socket at once. The ten seconds cover the whole frame. A link
-that cannot take one frame in that time stalls again on replay, and the session is refused
-with 1008 when the frame expires. TypeScript delivers such a frame. This case was found by
-reading and has no test.
+A frame or ping write gets another ten seconds whenever the socket accepted bytes during
+the last ten seconds and no resume or close is waiting. A stalled write drops the transport
+and starts `CLIENT_DISCONNECTION_RETENTION_MS`. A resume can wait until the end of the current
+window. See `a_slow_client_that_keeps_reading_receives_a_large_frame_on_the_same_socket`
+and `a_slow_transport_is_dropped_only_once_it_stops_advancing`.
 
 ### Admin socket limits
 
@@ -2000,10 +1998,10 @@ restart if Redis retained the state. Admission requires Redis when configured.
 Redis data loss or an outage longer than the visit lifetime can disrupt active
 visits. Avoid splitting the same room across shared and process-local servers.
 
-Rust records a departure before it invites the first tab and adds the visit once Synapse
+Both servers record a departure before inviting the first tab and add the visit once Synapse
 accepts. If the server stops in between, another replica withdraws the invitation after the
 room lock expires. An invitation whose answer is lost is also withdrawn, with or without
-Redis. The TypeScript pusher still invites before it records.
+Redis.
 
 Both servers accept a Matrix room ID only if it is `!` and an opaque part, at most 255 bytes
 in total, without control characters or URL delimiters. They send it as one encoded path
@@ -2011,10 +2009,10 @@ segment. IDs without a server name (room version 12) are valid.
 
 Intentional differences from the TypeScript servers:
 
-- Rust opens an area chat room only when an area of the session's current map holds that room
+- Both servers open an area chat room only when an area of the session's current map holds that room
   and the user may enter the area by its tags or map edit rights. While a map edit is waiting
   for a hook or file copy, an entry can be refused and needs another visit to the area.
-- Rust refuses the configured Matrix server account as a player account.
+- Both servers refuse the configured Matrix server account as a player account.
 - Only the resource hook (`/roomArea` or a whitelisted resource URL) assigns the Matrix room of
   an area. An edit that submits another room ID gets the stored server data back, or none, and
   the echo updates the editor's copy. A chat property without a `resourceUrl` loses its room ID
@@ -2196,6 +2194,10 @@ final extension. A WAM in a sibling folder does not suppress creation of a missi
 document. Generated links encode spaces, Unicode and fragment markers in filenames.
 The TypeScript tests in `ConcurrentPatch.test.ts` use HTTP and real ZIP files on disk.
 `DeleteFiles.test.ts` checks relative keys and partial deletion failures with simulated S3 responses.
+
+Both servers keep uploaded files while another map in the same world links to them.
+A raw plus in a link may refer to a space or a literal plus. See `AttachmentRemoval.test.ts`
+and `a_file_stays_while_another_map_links_to_it`.
 
 Rust disk uploads stage every file under a temporary `.wa-upload-` directory on the destination
 filesystem. Exclusive file creation also rejects ZIP entries that resolve to the
@@ -2953,7 +2955,7 @@ A custom `play.extraVolumeMounts` entry at `/maps` retains its existing ownershi
 With `server.enabled`, the chart requires a front source: `front.enabled`, or `ASSETS_INTERNAL_URL`,
 `ASSETS_URL` or `FRONT_ASSETS_DIRECTORY` in the chart values. External ConfigMaps and Secrets cannot be
 inspected and are accepted. If they contain no front source, the server logs an error at startup, `/ready`
-still returns 200 and pages return 503.
+and pages return 503. The server excludes these startup responses from error reports.
 
 The play pod also takes `extraVolumes` and `extraVolumeMounts` from `back` and `mapstorage`. Different entries
 with the same volume name or mount path are rejected. A `persistentVolumeClaim` in `mapstorage.extraVolumes`

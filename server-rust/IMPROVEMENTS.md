@@ -106,17 +106,20 @@ behavior and names the tests. The TypeScript servers received the changes marked
 The private event restriction and the file rights rules are deliberate differences from `upstream/master` and
 candidates for an upstream contribution.
 
+### Follow-up on 2026-12-30
+
+- WebSocket writes continue while the socket makes progress. A pending resume or close bounds the wait.
+- Both servers keep linked uploads and check area access before opening a Matrix room. Upgrade the TypeScript
+  back before the pusher because the pusher calls the new `opensChatRoom` RPC.
+- The pusher removes a cancelled space query by its own ID and releases completed queries on error.
+- The gateway forwards client error statuses from the room owner except for internal relay authentication failures.
+- Without a front template, pages and `/ready` return 503 without reporting an exception.
+
+The integrated branch passed the Redis, Synapse, LiveKit and RustFS checks, including mixed
+Rust and TypeScript visits and player variables.
+
 ### Remaining work
 
-- With room routing on, the gateway turns a client error from the owning replica into a reported 503.
-  Pass the owner's 4xx through. The 503 sent while the front template is not loaded is also still reported.
-- `/ready` returns 200 when no front source is configured. Report not ready in that case.
-- A frame that a link cannot take within ten seconds costs the session. Measure progress instead of the whole write.
 - One large broadcast is charged to the shared outbound budget once per recipient. Charge shared bytes once.
 - For editors without map rights, attaching a document that the map does not use yet, or replacing a stored file,
   reads the other WAM files of the world. An index of file uses would avoid this in worlds with many maps.
-- `preserveUploads` in `map-storage/src/Upload/AttachmentReferences.ts` does not read a raw plus as a space. This
-  affects file retention for such links. It was found by reading and not reproduced.
-- In `play/src/pusher/models/SpaceQuery.ts`, a timed-out query stays in the map because the abort listener deletes
-  the latest query ID instead of its own.
-- Repeat the Synapse, LiveKit and S3 service checks on the integrated branch.
