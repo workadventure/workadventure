@@ -42,6 +42,8 @@ export class SimplePeer implements SimplePeerConnectionInterface {
             promise: Promise<RemotePeer>;
             // Note: the abort controller is used for both the regular shutdown of the screenSharePeer and for cleaning errors
             abortController: AbortController;
+            // The SDP session id of the remote RTCPeerConnection: it survives renegotiations and ICE restarts
+            remoteSessionId?: string;
         }
     > = new Map();
     // A map of all video peers, indexed by spaceUserId
@@ -58,6 +60,8 @@ export class SimplePeer implements SimplePeerConnectionInterface {
 
     // Retry state management with exponential backoff
     private readonly retryManager: RetryWithBackoff;
+    // The attempts of a user are counted until we stop sharing, however many of them connect
+    private readonly screenSharingRetryManager = new RetryWithBackoff();
     // Delayed reset for attempt counter - keeps history if connection is unstable
     private readonly attemptResetTimeouts: Map<string, ReturnType<typeof setTimeout>> = new Map();
     private readonly ATTEMPT_RESET_DELAY_MS = 60_000; // Wait 60 seconds of stable connection before resetting attempts
@@ -281,9 +285,9 @@ export class SimplePeer implements SimplePeerConnectionInterface {
                 // Event listener is valid for the lifetime of the object and will be garbage collected when the object is destroyed
                 // eslint-disable-next-line listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener
                 peer.on("connect", () => {
-                    const streamResult = get(this._screenSharingLocalStreamStore);
-                    if (streamResult && streamResult.type === "success" && streamResult.stream !== undefined) {
-                        this.sendLocalScreenSharingStreamToUser(user.userId, streamResult.stream);
+                    const screenSharingStream = this.getLocalScreenSharingStream();
+                    if (screenSharingStream) {
+                        this.sendLocalScreenSharingStreamToUser(user.userId, screenSharingStream);
                     }
 
                     // Now, in case a stream is generated from the scripting API, we need to send it to the new peer
@@ -388,8 +392,11 @@ export class SimplePeer implements SimplePeerConnectionInterface {
                     "screenSharing",
                     spaceUserId,
                     this._blockedUsersStore,
-                    (_intentionalClose: boolean) => {
+                    (intentionalClose: boolean) => {
                         abortController.abort();
+                        if (!intentionalClose) {
+                            this.retryScreenSharing(user.userId, user.initiator ?? false);
+                        }
                     },
                     connectionId,
                 );
@@ -400,12 +407,7 @@ export class SimplePeer implements SimplePeerConnectionInterface {
             });
         });
 
-        const peerObj: { promise: Promise<RemotePeer>; abortController: AbortController } = {
-            promise: peerPromise,
-            abortController: abortController,
-        };
-
-        this.screenSharePeers.set(user.userId, peerObj);
+        this.screenSharePeers.set(user.userId, { promise: peerPromise, abortController });
 
         const onAbort = () => {
             this.screenSharePeers.delete(user.userId);
@@ -466,6 +468,7 @@ export class SimplePeer implements SimplePeerConnectionInterface {
             // If unintentional (error), let the retry mechanism handle it
             if (intentional) {
                 this.retryManager.cancel(userId);
+                this.screenSharingRetryManager.cancel(userId);
                 this.cancelDelayedAttemptReset(userId); // Cancel any pending delayed reset
                 this.cancelRestartAnswerTimeout(userId);
             }
@@ -659,6 +662,7 @@ export class SimplePeer implements SimplePeerConnectionInterface {
     public destroy() {
         // Clear all retry state
         this.retryManager.cancelAll();
+        this.screenSharingRetryManager.cancelAll();
         this.cancelAllRestartAnswerTimeouts();
 
         // Clear all delayed attempt reset timeouts
@@ -727,18 +731,22 @@ export class SimplePeer implements SimplePeerConnectionInterface {
         spaceUser: SpaceUserExtended,
         connectionId: string,
     ) {
-        const streamResult = get(this._screenSharingLocalStreamStore);
-        let stream: MediaStream | undefined = undefined;
-        if (streamResult && streamResult.type === "success" && streamResult.stream !== undefined) {
-            stream = streamResult.stream;
-        }
+        const stream = this.getLocalScreenSharingStream();
+        const remoteSessionId = data.signal.sdp?.match(/^o=\S+ (\S+)/m)?.[1];
         try {
             //if offer type, create peer connection
             if (data.signal.type === "offer") {
+                // The remote user gave up on the previous connection and opened another one, with the same connectionId.
+                // Our side of the previous one can still be waiting for its own timeout: it cannot take this offer.
+                const previousPeer = this.screenSharePeers.get(data.userId);
+                if (previousPeer?.remoteSessionId && previousPeer.remoteSessionId !== remoteSessionId) {
+                    previousPeer.abortController.abort("intentional");
+                }
                 await this.createPeerScreenSharingConnection(data, spaceUser.spaceUserId, stream, false, connectionId);
             }
             const peerObj = this.screenSharePeers.get(data.userId);
             if (peerObj !== undefined) {
+                peerObj.remoteSessionId ??= remoteSessionId;
                 const peer = await raceTimeout(peerObj.promise, 20_000);
                 if (peerObj.abortController.signal.aborted) {
                     return;
@@ -782,8 +790,45 @@ export class SimplePeer implements SimplePeerConnectionInterface {
      * Triggered locally when clicking on the screen sharing button
      */
     public stopLocalScreenSharingStream() {
+        this.screenSharingRetryManager.cancelAll();
         for (const userId of this.videoPeers.keys()) {
             this.stopLocalScreenSharingStreamToUser(userId);
+        }
+    }
+
+    private getLocalScreenSharingStream(): MediaStream | undefined {
+        const streamResult = get(this._screenSharingLocalStreamStore);
+        return streamResult?.type === "success" ? streamResult.stream : undefined;
+    }
+
+    /**
+     * Sends our screen again to a user after the connection that carried it failed. The back only restarts video
+     * connections: the user who shares their screen opens its connection, so it is up to them to open it again.
+     */
+    private retryScreenSharing(userId: string, wasInitiator: boolean): void {
+        if (this.abortController.signal.aborted || !this.getLocalScreenSharingStream()) {
+            return;
+        }
+
+        const scheduled = this.screenSharingRetryManager.scheduleRetry(userId, () => {
+            const stream = this.getLocalScreenSharingStream();
+            // Without a video peer there is nothing to do: our screen is sent when the next one connects
+            if (!stream || !this.videoPeers.has(userId)) {
+                return;
+            }
+            // When both users share their screen, one connection carries both. Only the user who opened it opens it
+            // again: two offers crossing each other would fail on both sides.
+            if (!wasInitiator && this._space.getSpaceUserBySpaceUserId(userId)?.screenSharingState) {
+                return;
+            }
+            this.sendLocalScreenSharingStreamToUser(userId, stream);
+        });
+
+        if (!scheduled) {
+            Sentry.captureMessage("Screen sharing to a peer given up after the maximum number of retries", {
+                level: "warning",
+                extra: { userId, attempt: this.screenSharingRetryManager.getAttemptCount(userId) },
+            });
         }
     }
 
@@ -848,6 +893,7 @@ export class SimplePeer implements SimplePeerConnectionInterface {
             // If there are no more screen sharing streams, let's close the connection
             if (!peerConnectionScreenSharing.isReceivingScreenSharingStream()) {
                 // Destroy the peer connection
+                peerConnectionScreenSharing.markAsIntentionalClose();
                 peerConnectionScreenSharing.destroy();
                 // Close the screen sharing connection
                 this.closeScreenSharingConnection(userId);
@@ -894,6 +940,7 @@ export class SimplePeer implements SimplePeerConnectionInterface {
 
         // Cancel all pending retries to prevent new reconnecting events after shutdown
         this.retryManager.cancelAll();
+        this.screenSharingRetryManager.cancelAll();
         this.cancelAllRestartAnswerTimeouts();
 
         // Clear all delayed attempt reset timeouts

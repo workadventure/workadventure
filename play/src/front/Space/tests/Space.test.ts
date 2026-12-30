@@ -504,6 +504,32 @@ describe("Space test", () => {
         consoleErrorSpy.mockRestore();
     });
 
+    it("should show the screen of a user who is already sharing through the peer that sends them ours", async () => {
+        const space = await Space.create(
+            "space-name",
+            FilterType.ALL_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+            {
+                metadata: new Map<string, unknown>(),
+            },
+        );
+        const localScreenShare = createStreamable(LOCAL_SCREEN_SHARING_STREAM_ID, "alice-id", "screenSharing");
+        space.initUsers([
+            createSpaceUser({
+                spaceUserId: "alice-id",
+                name: "Alice",
+                screenSharingState: true,
+            }),
+        ]);
+
+        getStreamableSubjects(space).screenSharingPeerAdded.next(localScreenShare);
+
+        const videoBox = space.getScreenSharingPeerVideoBox("alice-id");
+        expect(videoBox && get(videoBox.streamable)).toBe(localScreenShare);
+    });
+
     it("should show a named recording toast immediately when the recorder is already known", async () => {
         const space = await Space.create(
             "space-name",
