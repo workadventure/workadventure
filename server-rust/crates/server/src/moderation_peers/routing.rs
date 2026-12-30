@@ -231,7 +231,11 @@ async fn forward(mut request: Request, slot: usize, routing: &RoomRouting, addre
     }
     let mut response = sender.send_request(upstream.body(Body::empty()).ok()?).await.ok()?;
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
-        // The owner sends Retry-After only when it refuses admission. Any other answer is a fault.
+        // A 401 refers to the relay credentials, not the browser.
+        if response.status().is_client_error() && response.status() != StatusCode::UNAUTHORIZED {
+            return Some(response.status().into_response());
+        }
+        // The owner sends Retry-After only when it refuses admission.
         return response.headers().contains_key(header::RETRY_AFTER).then(ws::unavailable);
     }
     let downstream = hyper::upgrade::on(&mut request);

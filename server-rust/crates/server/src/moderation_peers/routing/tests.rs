@@ -623,6 +623,8 @@ async fn a_refusal_by_the_owner_keeps_its_retry_delay_and_is_not_reported() {
     let routing = router_of(&gateway);
     let room = (0..100).map(|n| format!("http://play.test/~/map-{n}.wam")).find(|key| routing.owner(key) == 1).unwrap();
     let endpoint = serve(crate::router(gateway.clone())).await;
+    let malformed = reqwest::get(format!("http://{endpoint}/ws/room?roomId={room}")).await.unwrap();
+    assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
     let error = tokio_tungstenite::connect_async(format!("ws://{endpoint}/ws/room?roomId={room}")).await.unwrap_err();
     let tokio_tungstenite::tungstenite::Error::Http(response) = error else { panic!("{error}") };
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
