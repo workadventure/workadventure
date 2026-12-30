@@ -2018,8 +2018,12 @@ Intentional differences from the TypeScript servers:
   the echo updates the editor's copy. A chat property without a `resourceUrl` loses its room ID
   when it is deleted and then restored with undo.
 
-Room IDs in stored WAM files are trusted, including files written through the map-storage HTTP
-API and files that predate these checks. Restrict that API to trusted operators.
+Before entry, rename or deletion, both servers verify the stored room ID against the
+current `m.space.child` event in the areas space. The configured service account must
+have published the link and its `via` list must include the configured domain. This also
+applies to older WAM files and HTTP imports. If the homeserver cannot return the full
+event, the operation fails. This checks registration within the deployment. It does
+not bind a managed room to a particular map.
 
 The replicated Synapse tests exercise three tabs on two Rust servers and
 simulate a lost heartbeat by expiring fixture visits in Redis.
@@ -2107,8 +2111,13 @@ can load the repaired file even without a storage revision notification. An
 explicit deletion still notifies clients and closes the affected connections.
 The same protection against an unreadable WAM applies without an Admin.
 
-Known gap: a room whose `wamUrl` is outside this server's storage is admitted with
-variable permission checks disabled and the map warning shown.
+Rust admits rooms with an external `wamUrl`. If the server cannot load the variable
+rules, it warns players and makes room variables read-only for players and the Room API.
+This also covers WAMs referencing remote Tiled maps. TypeScript applies the same
+fallback to any loaded WAM with unavailable rules. Rust preserves the existing fallback
+for fully local storage. Neither changes plain maps without a WAM.
+With single-origin storage and a configured public URL, Admin WAM URLs must match the
+public origin and mount to select a local file.
 
 See `room_refresh_reloads_admin_group_and_wam_metadata_before_notifying_users`,
 `stale_local_url_edits_are_refused_and_reloaded_from_the_shared_file` and
@@ -2808,6 +2817,11 @@ while the same Sentry project receives an error. Shutdown flushes again when lis
 recording tasks and storage hooks finish. The second pass shares the original
 `DRAIN_TIMEOUT_MS` deadline. `shutdown_flushes_errors_from_the_last_service_after_the_first_flush`
 checks that a late error reaches the collector exactly once.
+
+Both WebSocket servers accept up to 4 MiB per client broadcast, counting the complete
+encoded envelope. Larger broadcasts consume their nonce and return an error to the
+sender without forwarding the payload. Queries receive the error with their query ID.
+Other messages, including map edits, retain the transport frame limit of 16 MiB.
 
 A session is a slow consumer when its oldest queued frame has waited too long past the
 batch deadline, whatever the size of the queue. Once overdue by one second, it is closed
