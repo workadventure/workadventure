@@ -192,11 +192,9 @@ impl AppState {
         self.recording_shutdown.closed().await;
     }
 
-    /// A configured frontend must have a compatible template before the server is ready.
+    /// Pages need a compatible template, even when the front source was omitted.
     pub fn is_ready(&self) -> bool {
-        !*self.shutdown.borrow()
-            && ((self.config.assets_internal_url.is_none() && self.config.front_assets_directory.is_none())
-                || self.front.is_ready())
+        !*self.shutdown.borrow() && self.front.is_ready()
     }
 }
 

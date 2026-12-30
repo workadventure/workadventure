@@ -715,7 +715,11 @@ async fn only_the_current_owner_of_a_connection_id_is_retained() {
 
 #[tokio::test]
 async fn shutdown_refuses_new_connections_and_resumes_and_removes_readiness() {
-    let (server, _, state) = start_state(&[("SECRET_KEY", "test")]).await;
+    let front = tempfile::tempdir().unwrap();
+    std::fs::write(front.path().join("index.html"), "<title>Ready</title>").unwrap();
+    let (server, _, state) =
+        start_state(&[("SECRET_KEY", "test"), ("FRONT_ASSETS_DIRECTORY", front.path().to_str().unwrap())]).await;
+    wa_server::front::poll_template(state.clone()).await;
     let request = resume_request(&server);
     let (_active, _) = tokio_tungstenite::connect_async(request(None)).await.unwrap();
     tokio::time::timeout(WAIT, async {

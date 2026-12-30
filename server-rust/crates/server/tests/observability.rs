@@ -636,7 +636,6 @@ async fn intentional_readiness_503s_are_not_captured_but_other_503s_are() {
     let posthog_url = format!("http://{sink_address}/");
     let config = Config::load(raw(&[
         ("SECRET_KEY", "test-key".into()),
-        ("ASSETS_INTERNAL_URL", "http://assets.test".into()),
         ("POSTHOG_API_KEY", "phc-test-project".into()),
         ("POSTHOG_URL", posthog_url),
     ]))
@@ -644,6 +643,7 @@ async fn intentional_readiness_503s_are_not_captured_but_other_503s_are() {
     let state = AppState::new(config);
     assert!(!state.is_ready());
     let app = wa_server::http::routes()
+        .merge(wa_server::front::routes())
         .merge(Router::new().route(
             "/ordinary-server-error",
             get(|| async { (StatusCode::SERVICE_UNAVAILABLE, "ordinary service failure") }),
@@ -663,7 +663,7 @@ async fn intentional_readiness_503s_are_not_captured_but_other_503s_are() {
         }
     }
     state.shutdown.send_replace(false);
-    for path in ["/ready", "/api-version"] {
+    for path in ["/ready", "/api-version", "/"] {
         assert_eq!(
             reqwest::get(format!("{server_url}{path}")).await.unwrap().status(),
             StatusCode::SERVICE_UNAVAILABLE

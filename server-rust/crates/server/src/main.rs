@@ -496,7 +496,7 @@ mod shutdown_tests {
         listen(&mut servers, &state, ws, router(state.clone()));
         let request = tokio::spawn(reqwest::get(format!("http://{address}/hold")));
         tokio::time::timeout(Duration::from_secs(2), started.notified()).await.unwrap();
-        assert_eq!(reqwest::get(format!("http://{ws_address}/ready")).await.unwrap().status(), 200);
+        assert_eq!(reqwest::get(format!("http://{ws_address}/ping-backs")).await.unwrap().status(), 200);
         let limit = Duration::from_millis(100);
         let start = tokio::time::Instant::now();
         state.shutdown.send_replace(true);

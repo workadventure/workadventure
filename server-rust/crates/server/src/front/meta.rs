@@ -130,12 +130,11 @@ pub(super) async fn page(State(state): State<AppState>, request: Request) -> Res
     };
     let template = state.front.template.read().clone();
     let Some(template) = template else {
-        return (
+        return crate::observability::intentional_refusal((
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::RETRY_AFTER, "2")],
             "WorkAdventure is starting, please retry in a few seconds.",
-        )
-            .into_response();
+        ));
     };
     // MetaTagsBuilder with the admin (A2): it may send the browser elsewhere, and dresses the page (white label).
     let details = admin_details(&state, &url, &parts.headers).await;
