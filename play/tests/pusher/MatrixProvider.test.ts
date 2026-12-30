@@ -68,6 +68,23 @@ describe("MatrixProvider admin access token", () => {
         vi.doUnmock("../../src/pusher/enums/EnvironmentVariable");
     });
 
+    it("only accepts current area folder links from the server account", async () => {
+        const client = fakeAxiosInstance();
+        axiosMocks.create.mockReturnValue(client);
+        const provider = await loadMatrixProvider("configured-token");
+        const sender = "@test-matrix-user:matrix.test";
+        const content = { via: ["matrix.test"] };
+        client.get
+            .mockResolvedValueOnce({ status: 200, data: { room_id: "!folder:d" } })
+            .mockResolvedValueOnce({ data: { sender, content } })
+            .mockResolvedValueOnce({ data: { sender, content: {} } })
+            .mockResolvedValueOnce({ data: { sender: "@other:matrix.test", content } });
+        await provider.requireAreaRoom("!area:d");
+        const missing = "Missing Matrix area room registration";
+        await expect(provider.requireAreaRoom("!removed:d")).rejects.toThrow(missing);
+        await expect(provider.requireAreaRoom("!foreign:d")).rejects.toThrow(missing);
+    });
+
     it.each([400, 409])("uses the winning folder after a concurrent creation (%s)", async (status) => {
         const client = fakeAxiosInstance();
         axiosMocks.create.mockReturnValue(client);

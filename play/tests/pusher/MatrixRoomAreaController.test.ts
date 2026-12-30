@@ -6,6 +6,7 @@ import { MatrixRoomAreaController } from "../../src/pusher/controllers/MatrixRoo
 import { SwaggerController } from "../../src/pusher/controllers/SwaggerController";
 
 const matrix = vi.hoisted(() => ({
+    requireAreaRoom: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     createRoomForArea: vi.fn(),
     changeRoomName: vi.fn(),
     deleteRoom: vi.fn(),
@@ -54,6 +55,14 @@ it.each(["POST", "PATCH", "DELETE"])("answers an invalid %s once without a Matri
     expect(await response.text()).toBe(method === "POST" ? "Invalid Request Body" : "Invalid request body");
     expect(errors).not.toHaveBeenCalled();
     expect(matrix.createRoomForArea).not.toHaveBeenCalled();
+    expect(matrix.changeRoomName).not.toHaveBeenCalled();
+    expect(matrix.deleteRoom).not.toHaveBeenCalled();
+});
+
+it.each(["PATCH", "DELETE"])("rejects an unregistered room before %s", async (method) => {
+    matrix.requireAreaRoom.mockRejectedValueOnce(new Error("Missing registration"));
+    const response = await change(method, { ...property, serverData: { matrixRoomId: "!unknown:test" } });
+    expect(response.status).toBe(500);
     expect(matrix.changeRoomName).not.toHaveBeenCalled();
     expect(matrix.deleteRoom).not.toHaveBeenCalled();
 });

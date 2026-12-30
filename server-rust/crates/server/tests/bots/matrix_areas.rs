@@ -38,11 +38,13 @@ pub(crate) fn storage(maps: &[(&str, String)]) -> PathBuf {
 
 /// Synapse with one outcome per room: `!hang:d` never answers an invitation, `!lost:d` loses the answer, and
 /// `!refused:d` refuses it. Nobody is a member of the last two.
-async fn synapse() -> (String, Calls) {
+async fn synapse(domain: &str) -> (String, Calls) {
     let calls = Calls::default();
     let log = calls.clone();
+    let domain = domain.to_owned();
     let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
         let log = log.clone();
+        let domain = domain.clone();
         async move {
             let call = format!("{} {}", request.method(), request.uri().path());
             let body = axum::body::to_bytes(request.into_body(), 1 << 20).await.unwrap();
@@ -51,6 +53,14 @@ async fn synapse() -> (String, Calls) {
                 std::future::pending::<()>().await;
             }
             let (status, answer) = match call.as_str() {
+                c if c.contains("/directory/room/") => (200, json!({"room_id":"!folder:d"})),
+                c if c.ends_with("/m.space.child/!removed:d") => (200, json!({"sender":"@admin:d","content":{}})),
+                c if c.ends_with("/m.space.child/!foreign:d") => {
+                    (200, json!({"sender":"@else:d","content":{"via":["d"]}}))
+                }
+                c if c.contains("/m.space.child/") => {
+                    (200, json!({"sender":format!("@admin:{domain}"),"content":{"via":[domain]}}))
+                }
                 c if c.ends_with("!lost:d/invite") => (502, json!({})),
                 c if c.ends_with("!lost:d/kick") || c.ends_with("!refused:d/invite") => {
                     (403, json!({"errcode":"M_FORBIDDEN"}))
@@ -134,8 +144,21 @@ fn sent(calls: &Calls, request: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn area_entries_require_a_current_link_from_the_server_account() {
+    let (synapse, calls) = synapse("d").await;
+    let storage = storage(&[("here.wam", chat_map(&[("!removed:d", &[]), ("!foreign:d", &[])]))]);
+    let server = server(&synapse, &storage, &[]).await;
+    let mut visitor = player(&server, "here.wam", "@visitor:d", &[]).await;
+    for room in ["!removed:d", "!foreign:d"] {
+        assert!(!enters(&mut visitor, room).await);
+    }
+    assert_eq!(sent(&calls, "/invite"), 0);
+    std::fs::remove_dir_all(storage).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn players_enter_only_the_chat_rooms_of_areas_they_can_access_on_their_map() {
-    let (synapse, calls) = synapse().await;
+    let (synapse, calls) = synapse("d").await;
     let storage = storage(&[
         ("here.wam", chat_map(&[("!open:d", &[]), ("!staff:d", &["staff"])])),
         ("there.wam", chat_map(&[("!there:d", &[])])),
@@ -192,7 +215,7 @@ fn modify_area(id: &str, properties: &[Value]) -> AreaEdit {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_map_edit_keeps_the_chat_rooms_the_server_assigned() {
-    let (synapse, calls) = synapse().await;
+    let (synapse, calls) = synapse("d").await;
     let hook = "http://play.test/roomArea";
     let mut map: Value =
         serde_json::from_str(&chat_map(&[("!plain:d", &[]), ("!hooked:d", &[]), ("!moved:d", &[])])).unwrap();
@@ -262,7 +285,7 @@ async fn a_map_edit_keeps_the_chat_rooms_the_server_assigned() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_server_account_never_enters_or_leaves_an_area_room_as_a_player() {
-    let (synapse, calls) = synapse().await;
+    let (synapse, calls) = synapse("d").await;
     let storage = storage(&[("here.wam", chat_map(&[("!open:d", &[]), ("!next:d", &[])]))]);
     let server = server(&synapse, &storage, &[]).await;
     let mut player = player(&server, "here.wam", "@admin:d", &[]).await;
@@ -286,7 +309,7 @@ async fn the_server_account_never_enters_or_leaves_an_area_room_as_a_player() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_invitation_without_an_answer_is_withdrawn() {
-    let (synapse, calls) = synapse().await;
+    let (synapse, calls) = synapse("d").await;
     let storage = storage(&[("here.wam", chat_map(&[("!lost:d", &[]), ("!refused:d", &[])]))]);
     let server = server(&synapse, &storage, &[]).await;
     let mut player = player(&server, "here.wam", "@alice:d", &[]).await;
@@ -312,7 +335,7 @@ async fn an_interrupted_entry_is_cleaned_up_by_another_replica() {
     let domain = uuid::Uuid::new_v4().to_string();
     let prefix = format!("wa:matrix:v1:{{{domain}}}");
     let extra = [("REDIS_HOST", "127.0.0.1"), ("REDIS_PORT", port.as_str()), ("MATRIX_DOMAIN", domain.as_str())];
-    let (synapse, calls) = synapse().await;
+    let (synapse, calls) = synapse(&domain).await;
     let storage = storage(&[("here.wam", chat_map(&[("!hang:d", &[]), ("!lost:d", &[]), ("!refused:d", &[])]))]);
     let first = server(&synapse, &storage, &extra).await;
     let _second = server(&synapse, &storage, &extra).await;

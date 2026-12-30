@@ -3094,9 +3094,11 @@ async fn area_updates_echo_and_replay_stored_server_data_and_skip_deleted_area_h
     // After Synapse admin setup, only the rename should run. Defaults alone do not change the highlight.
     {
         let requests = calls.lock();
-        assert_eq!(requests.len(), 2, "{requests:?}");
+        assert_eq!(requests.len(), 4, "{requests:?}");
         assert!(requests[0].starts_with("POST /_synapse/admin/v1/users/@admin:d/override_ratelimit "));
-        assert_eq!(requests[1], r#"PUT /_matrix/client/r0/rooms/!saved:d/state/m.room.name {"name":"Renamed"}"#);
+        assert!(requests[1].contains("/directory/room/"));
+        assert!(requests[2].contains("/state/m.space.child/!saved:d"));
+        assert_eq!(requests[3], r#"PUT /_matrix/client/r0/rooms/!saved:d/state/m.room.name {"name":"Renamed"}"#);
     }
     assert_eq!(replay_edits(&server, room, None).await, expected);
     tokio::time::timeout(WAIT, async {

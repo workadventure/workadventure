@@ -73,6 +73,7 @@ export class ChatRoomAreas {
             if (chatID === SERVER_CHAT_ID) {
                 throw new Error("The Matrix server account cannot visit an area");
             }
+            await matrixProvider.requireAreaRoom(roomID);
             if (matrixProvider.sharedAreas) {
                 const leave = await matrixProvider.sharedAreas.enter(roomID, chatID, admin, () => this.closed);
                 this.invited.set(roomID, { chatID, leave });
