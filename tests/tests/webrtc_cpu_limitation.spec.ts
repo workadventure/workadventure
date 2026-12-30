@@ -132,9 +132,12 @@ test.describe("CPU-limited encoders @nomobile", () => {
         await using bubble = await bubbleOfThree(browser);
         const { alice, bob, carol } = bubble;
 
-        await expect.poll(() => boxText(alice), { timeout: 2 * WINDOW_MS }).toMatch(/Codec:\s*H264/i);
-        await expect.poll(() => boxText(bob), { timeout: 30_000 }).toMatch(/Codec:\s*H264/i);
-        await expect.poll(() => boxText(carol), { timeout: 30_000 }).toMatch(/Codec:\s*H264/i);
+        // Both of Alice's connections must switch. Bob and Carol can keep VP9
+        // between themselves, and the encoder list has no guaranteed peer order.
+        const codecs = (page: Page) => statsBox(page).getByTestId("encoder-codec");
+        await expect(codecs(alice)).toHaveText(/^H264\/H264$/i, { timeout: 2 * WINDOW_MS });
+        await expect(codecs(bob)).toHaveText(/(^|\/)H264(\/|$)/i, { timeout: 30_000 });
+        await expect(codecs(carol)).toHaveText(/(^|\/)H264(\/|$)/i, { timeout: 30_000 });
         console.log("Alice and both peers renegotiated H.264");
     });
 });
