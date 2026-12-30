@@ -3,6 +3,7 @@ import { mock } from "vitest-mock-extended";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
 const matrix = vi.hoisted(() => ({
+    requireAreaRoom: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     inviteUserToRoom: vi.fn<() => Promise<void>>(),
     promoteUserToModerator: vi.fn<() => Promise<(() => Promise<void>) | undefined>>(),
     kickUserFromRoom: vi.fn<() => Promise<void>>(),

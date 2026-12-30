@@ -78,6 +78,7 @@ export class MatrixRoomAreaController extends BaseHttpController {
             const { displayName, serverData } = property.data;
             const roomId = serverData?.matrixRoomId;
             try {
+                if (req.method !== "POST" && roomId) await matrixProvider.requireAreaRoom(roomId);
                 if (req.method === "POST") {
                     const matrixRoomId = await matrixProvider.createRoomForArea();
                     res.status(201).json({ ...property.data, serverData: { matrixRoomId } });

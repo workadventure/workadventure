@@ -556,6 +556,23 @@ class MatrixProvider {
         return id;
     }
 
+    /** A stored room ID needs a current link from the server account in the area folder. */
+    async requireAreaRoom(roomID: string): Promise<void> {
+        const child = roomSegment(roomID);
+        await this.ensureAdminRateLimitOverridden();
+        const folder = this.roomAreaFolderID ?? (await this.getChatFolderAreaID());
+        if (!folder) throw new Error("Missing Matrix area folder");
+        this.roomAreaFolderID = folder;
+        const client = await this.getAxios();
+        const { data } = await client.get<{ sender?: string; content?: { via?: unknown } }>(
+            `${roomPath(folder)}/state/m.space.child/${child}?format=event`,
+        );
+        const via = data?.content?.via;
+        if (!MATRIX_DOMAIN || data?.sender !== SERVER_CHAT_ID || !Array.isArray(via) || !via.includes(MATRIX_DOMAIN)) {
+            throw new Error("Missing Matrix area room registration");
+        }
+    }
+
     async AddRoomToFolder(roomID: string): Promise<string> {
         await this.ensureAdminRateLimitOverridden();
 
