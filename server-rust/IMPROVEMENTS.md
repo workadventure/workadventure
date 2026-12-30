@@ -42,11 +42,11 @@ corrigé (avec le commit) ; le reste est noté ici, avec la raison et la prochai
 | Priorité | Sujet | État |
 |---|---|---|
 | P0 | `room_actor` : I/O attendue dans une commande | **fait** (Jalon 6) : I/O dans des tâches, commandes d'édition dans l'ordre, sauvegardes versionnées ; test rouge avant, vert après |
-| P1 | `core/space.rs` : recherches linéaires dans les membres | **non fait** : aucune mesure ne le justifie encore. À mesurer sur l'étude « salle à 10 000 » avant d'indexer (l'ordre des joins est observable par le front et doit rester) |
-| P1 | `space_state.rs` : clones et sérialisation avant/après | **non fait** : chaque requête d'état clone l'état puis calcule le patch, comme le TS. À mesurer sur un space dense avant de faire des patchs ciblés |
-| P1 | watchers et listes temporaires | **non fait**, même raison ; à mesurer avec le banc commun |
+| P1 | Space membership | Indexed in join order. See [the membership measurements](#space-membership) for the cost of preserving order on removal. |
+| P1 | Space state copies | Empty hand and floor lists skip the teardown copy. Queries that change the state still generate a patch from the previous and next values. |
+| P1 | Watcher lists | Spaces without watchers skip the recipient scan. Other spaces keep delivery in join order. |
 | P1 | `map_storage/` : octets préparés hors verrou, commit avec génération | **partiel** : écritures versionnées par génération (une sauvegarde en retard n'écrase rien), écritures disque en `spawn_blocking` ; la sérialisation se fait encore sous le verrou d'écriture |
-| P2 | `session.rs` : partage `Bytes`, budgets, clients lents | **en place, non mesuré** : une trame encodée une fois et partagée (`Bytes`), budgets outbox et reprise globaux ; pas de mesure d'allocations ni de clients lents |
+| P2 | Queues and slow connections | See [queue accounting](#queue-accounting-and-attachment-lookups) and the slow transport tests in [session.rs](crates/server/src/session.rs). |
 | — | Remarques : un `await` ne laisse pas passer la commande suivante du même acteur ; les budgets ne bornent pas toute la mémoire | la première est la règle du guide (`docs/ADDING_A_FEATURE.md`) ; la seconde rejoint le §5.4 (admission, endurance, pics), **non fait** |
 
 ## À faire (noté, pas corrigé)
@@ -118,8 +118,31 @@ candidates for an upstream contribution.
 The integrated branch passed the Redis, Synapse, LiveKit and RustFS checks, including mixed
 Rust and TypeScript visits and player variables.
 
-### Remaining work
+### Queue accounting and attachment lookups
 
-- One large broadcast is charged to the shared outbound budget once per recipient. Charge shared bytes once.
-- For editors without map rights, attaching a document that the map does not use yet, or replacing a stored file,
-  reads the other WAM files of the world. An index of file uses would avoid this in worlds with many maps.
+- The Rust server counts a shared immutable broadcast larger than 64 KiB once across outgoing queues.
+  Each recipient still has its own backlog limit. Independent allocations, snapshots, replaceable
+  updates and replay buffers keep their own charges. The counter measures queued payloads, not process RSS.
+- Rust and TypeScript index the requested attachment paths during an edit. The TypeScript copy test
+  previously listed the world four times and now lists it once. Both servers rebuild the index for the
+  next edit because another writer can change a map on disk or in the bucket without notifying this process.
+  A single edit can still require reading every other map in the world.
+
+### Space membership
+
+The core uses an ordered index to find a member by ID. Removal shifts the remaining entries
+to keep join order visible to subscribers. Leaving and rejoining puts the member at the end.
+
+| Operation | Before | After |
+|---|---:|---:|
+| 10,000 joins | 302.66 ms | 7.46 ms |
+| 10,000 lookups in permuted order | 156.39 ms | 0.93 ms |
+| 5,000 alternating departures | 233.39 ms | 196.17 ms |
+
+Medians of six samples per version on one pinned CPU of the shared Linux builder. The order
+was baseline, candidate, candidate, baseline, with three samples per run. The baseline used
+the same measurement on `cf540e71b` and the candidate used `016e9fdfd`. The test uses an
+in-memory space with no subscribers and checks the remaining member order. It excludes
+WebSocket delivery, media setup and fan-out to active watchers.
+
+Run from `server-rust` with `cargo test --release --locked -p wa-core --test space measure_space_membership -- --ignored --exact --nocapture`.

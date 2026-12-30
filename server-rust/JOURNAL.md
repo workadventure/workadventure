@@ -1491,3 +1491,27 @@ budget at one instant, while a single 2 MiB join snapshot was queued against the
 cache was not the cause. By reading, it stays near half of its budget in that test. Admission now refuses only
 when the outbound queues stay above the threshold for one second. The test passed five times in a row on the
 transport branch before integration.
+
+### Local consolidation on 2026-12-30
+
+At `46f7bdeab`, `eval/server-rust` already contained `upstream/master` (`4db52edbb`),
+`origin/eval/server-rust` (`496e710ae`), `upstream/feat/server-rust` (`49bc89e73`) and
+all eight `fix/rust-*` tips. The eight worktrees had no uncommitted changes.
+
+| Other history | Decision | Evidence |
+|---|---|---|
+| 41 local `sync/*` branches and the PR 6811 lineage | Keep the current ports. | Of 87 distinct non-merge commits, 60 matched stable patch IDs on the Rust line. The remaining comparisons used source, tests and generated contracts. For example, `7a733ea1f` extended the mixed variable test and `dd131c187` superseded the room-only fallback. |
+| `pr-6811-server-rust` at `6bb22b34e` | Keep the current catalog and session logic. | 185 event names and 218 client property constraints agree. Session attachment assigns a transport number only after accepting the resume. |
+| `rust-gap/integrated` at `69c5784e5` | Leave this historical branch separate. | It split at `07e7c7076`. Both sides changed 37 of its 49 paths. The current grant cache (`98f44175a`), actor guards (`9886e8a37`, `b856ba6d8`) and recording lifecycle (`4b681dfcb`) supersede the earlier implementations. |
+
+CI now runs the editor WAM comparison, startup configuration matrix and protocol version check.
+The remote replay matched 5,685 WAM inputs and 674 Admin responses. All 86 differences in
+3,434 startup cases matched the explicit exceptions in [runtime_config.rs](crates/server/tests/runtime_config.rs).
+
+The integrated tree at `d3fb358b6` passed formatting, Clippy with warnings denied and
+1,113 ordinary Rust tests. The 35 opt-in cases ran separately with 31 service tests,
+three generated comparisons and one [membership measurement](IMPROVEMENTS.md#space-membership).
+Mixed Matrix moderation and player variable tests passed with Rust and TypeScript peers.
+Map storage passed 262 TypeScript tests, type checking and targeted lint and formatting.
+The run used disposable services on a remote Linux builder. Browser suites, hosted CI and
+production providers were outside this run.
