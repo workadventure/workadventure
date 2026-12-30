@@ -79,7 +79,7 @@ impl Space {
     }
 
     fn cpu_limited(&self) -> bool {
-        self.media.switch_on_cpu && self.members.iter().any(|m| m.cpu_limited)
+        self.media.switch_on_cpu && self.members.values().any(|m| m.cpu_limited)
     }
 
     pub(super) fn wanted(&self) -> Option<Comm> {
@@ -231,7 +231,7 @@ impl Space {
 
     /// Only current publishers and watchers receive tokens when room creation completes.
     pub fn livekit_invitees(&self) -> impl Iterator<Item = &super::SpaceUser> {
-        self.members.iter().filter(|m| self.comm == Comm::Livekit && self.invited.contains(&m.space_user_id))
+        self.members.values().filter(|m| self.comm == Comm::Livekit && self.invited.contains(&m.space_user_id))
     }
 
     /// LivekitCommunicationStrategy: once a publisher is there the room opens, and every publisher and watcher
@@ -246,14 +246,14 @@ impl Space {
         if self.comm != Comm::Livekit {
             return;
         }
-        let publishing = self.members.iter().any(|m| self.active(m));
+        let publishing = self.members.values().any(|m| self.active(m));
         if publishing && !self.room_open {
             self.room_open = true;
             sink.emit(&[], SpaceEvent::LivekitRoom(true));
         }
         let should: BTreeSet<SpaceUserId> = if publishing {
             self.members
-                .iter()
+                .values()
                 .filter(|m| self.active(m) || self.watchers.contains(&m.space_user_id))
                 .map(|m| m.space_user_id.clone())
                 .collect()

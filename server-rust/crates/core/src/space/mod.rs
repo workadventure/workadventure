@@ -7,6 +7,7 @@ mod visibility;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use indexmap::IndexMap;
 use media::NoClock;
 pub use media::{Comm, FINALIZE_SWITCH_MS, LIVEKIT_TO_WEBRTC_MS, MediaConfig};
 use recording::MEDIA_PROPERTIES;
@@ -25,7 +26,7 @@ pub struct Space {
     pub filter: FilterType,
     pub properties_to_sync: Vec<String>,
     /// In joining order.
-    members: Vec<SpaceUser>,
+    members: IndexMap<SpaceUserId, SpaceUser>,
     publishers: usize,
     watchers: HashSet<SpaceUserId>,
     metadata: BTreeMap<String, String>,
@@ -66,7 +67,7 @@ impl Space {
             local_name,
             filter,
             properties_to_sync,
-            members: Vec::new(),
+            members: IndexMap::new(),
             publishers: 0,
             watchers: HashSet::new(),
             metadata: BTreeMap::new(),
@@ -124,11 +125,11 @@ impl Space {
     }
 
     pub fn member(&self, id: &str) -> Option<&SpaceUser> {
-        self.members.iter().find(|m| m.space_user_id == id)
+        self.members.get(id)
     }
 
     fn member_mut(&mut self, id: &str) -> Option<&mut SpaceUser> {
-        self.members.iter_mut().find(|m| m.space_user_id == id)
+        self.members.get_mut(id)
     }
 
     pub fn is_member(&self, id: &str) -> bool {
@@ -140,12 +141,12 @@ impl Space {
     }
 
     pub fn member_ids(&self) -> impl Iterator<Item = &str> {
-        self.members.iter().map(|m| m.space_user_id.as_str())
+        self.members.keys().map(String::as_str)
     }
 
     /// CommunicationManager counts filtered members and subscribed listeners once each.
     pub(crate) fn meeting_members(&self) -> impl Iterator<Item = &SpaceUser> {
-        self.members.iter().filter(|user| self.active(user) || self.watchers.contains(&user.space_user_id))
+        self.members.values().filter(|user| self.active(user) || self.watchers.contains(&user.space_user_id))
     }
 
     pub fn state(&self) -> &SpaceState {
@@ -166,8 +167,8 @@ impl Space {
         }
         user.show_voice_indicator &= self.carries_voice_indicator();
         self.publishers += usize::from(self.publishing(&user));
-        self.members.push(user);
-        let user = self.members.last().expect("just pushed");
+        self.members.insert(user.space_user_id.clone(), user);
+        let (_, user) = self.members.last().expect("just inserted");
         emit(sink, &self.watchers_seeing(user), SpaceEvent::UserAdded(user));
         Ok(())
     }
@@ -206,7 +207,7 @@ impl Space {
             return true;
         }
         let me = self.member(id).expect("checked above");
-        let users: Vec<&SpaceUser> = self.members.iter().filter(|u| self.sees(me, u)).collect();
+        let users: Vec<&SpaceUser> = self.members.values().filter(|u| self.sees(me, u)).collect();
         emit(sink, &[id], SpaceEvent::InitUsers(users, &self.metadata));
         if self.evaluate(sink) {
             return true;
@@ -236,11 +237,12 @@ impl Space {
         self.dropped.retain(|(a, b)| a != id && b != id);
         // Watching or not, its peers are told before it disappears from the members.
         self.disconnect_peers(id, sink, |_, _| true);
-        let Some(pos) = self.members.iter().position(|m| m.space_user_id == id) else { return };
-        let user = self.members.remove(pos);
+        let Some(user) = self.members.shift_remove(id) else { return };
         self.publishers -= usize::from(self.publishing(&user));
         // The back's userRemoved subscribers run before the filtered user list changes.
-        self.update_state(sink, |s| space_state::forget_hand_and_floor(s, id));
+        if !self.state.raised_hands.is_empty() || !self.state.floor_holders.is_empty() {
+            self.update_state(sink, |s| space_state::forget_hand_and_floor(s, id));
+        }
         self.forget_annotations(id, sink);
         emit(sink, &self.watchers_seeing(&user), SpaceEvent::UserRemoved(id));
         if let Some(c) = &mut self.connections {
@@ -266,7 +268,7 @@ impl Space {
     }
 
     pub fn update_from_client(&mut self, id: &str, patch: &ClientPatch, sink: &mut impl SpaceSink) {
-        let Some(index) = self.members.iter().position(|user| user.space_user_id == id) else { return };
+        let Some(index) = self.members.get_index_of(id) else { return };
         let before = self.members[index].clone();
         let applied = self.members[index].apply_client_update(patch);
         if applied.is_empty() {
@@ -279,7 +281,7 @@ impl Space {
         let stopped_sharing = before.screen_sharing_state && !after.screen_sharing_state;
         // RaiseHandManager and ScreenAnnotationManager publish their patches synchronously,
         // in that order, before a watcher sees a role change or removal.
-        if stopped_streaming {
+        if stopped_streaming && !self.state.floor_holders.is_empty() {
             self.update_state(sink, |s| space_state::stopped_streaming(s, id));
         }
         if stopped_sharing {
@@ -354,7 +356,7 @@ impl Space {
         let user = self.member(id).expect("checked by the caller");
         let (mut updated, mut added, mut removed) = (Vec::new(), Vec::new(), Vec::new());
         let mut seen = Vec::new();
-        for w in self.members.iter().filter(|m| self.watchers.contains(&m.space_user_id)) {
+        for w in self.members.values().filter(|m| self.watchers.contains(&m.space_user_id)) {
             let observer_before = if w.space_user_id == id { before } else { w };
             match (self.sees(observer_before, before), self.sees(w, user)) {
                 (true, true) => updated.push(w.space_user_id.as_str()),
@@ -372,7 +374,7 @@ impl Space {
             && before.megaphone_state != user.megaphone_state
             && self.watchers.contains(id)
         {
-            for other in self.members.iter().filter(|m| m.space_user_id != id) {
+            for other in self.members.values().filter(|m| m.space_user_id != id) {
                 let o = other.space_user_id.as_str();
                 match (self.sees(before, other), self.sees(user, other)) {
                     (false, true) => emit(sink, &[id], SpaceEvent::UserAdded(other)),

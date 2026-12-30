@@ -14,8 +14,11 @@ impl Space {
 
     /// The watchers that see `target`, as observers are now.
     pub(super) fn watchers_seeing(&self, target: &SpaceUser) -> Vec<&str> {
+        if self.watchers.is_empty() {
+            return Vec::new();
+        }
         self.members
-            .iter()
+            .values()
             .filter(|m| self.watchers.contains(&m.space_user_id) && self.sees(m, target))
             .map(|m| m.space_user_id.as_str())
             .collect()
@@ -41,7 +44,7 @@ impl Space {
         let Some(me) = self.member(id).filter(|_| self.comm == Comm::WebRtc) else { return };
         let plan: Vec<(SpaceUserId, bool)> = self
             .members
-            .iter()
+            .values()
             .filter(|m| m.space_user_id != id)
             .map(|m| (m.space_user_id.clone(), self.wants_connection(me, m)))
             .collect();
@@ -84,7 +87,7 @@ impl Space {
         }
         let others: Vec<SpaceUserId> = self
             .members
-            .iter()
+            .values()
             .filter(|peer| peer.space_user_id != id && select(self, peer))
             .map(|peer| peer.space_user_id.clone())
             .collect();

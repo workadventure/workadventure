@@ -11,6 +11,8 @@ mod generated;
 
 use std::num::NonZeroU64;
 
+use indexmap::IndexMap;
+
 pub use annotations::{ScreenAnnotation, ScreenAnnotationElement, ScreenAnnotationPoint, StoredAnnotation};
 pub use generated::*;
 
@@ -36,7 +38,7 @@ impl std::ops::DerefMut for SpaceState {
     }
 }
 
-use crate::space::{FilterType, SpaceUser};
+use crate::space::{FilterType, SpaceUser, SpaceUserId};
 
 /// PROXIMITY_POLL_MAX_ANSWERS.
 pub const POLL_MAX_ANSWERS: usize = 20;
@@ -84,7 +86,7 @@ pub enum StateQuery {
 pub(crate) struct Ctx<'a> {
     pub sender: &'a SpaceUser,
     pub filter: FilterType,
-    pub members: &'a [SpaceUser],
+    pub members: &'a IndexMap<SpaceUserId, SpaceUser>,
     pub now: i64,
     pub new_id: &'a mut dyn FnMut() -> String,
 }
@@ -134,7 +136,7 @@ pub(crate) fn apply(state: &mut SpaceState, ctx: &mut Ctx<'_>, query: StateQuery
         }
         StateQuery::GiveFloor(target) => {
             can_moderate(state, ctx)?;
-            let Some(user) = ctx.members.iter().find(|m| m.space_user_id == target) else {
+            let Some(user) = ctx.members.get(&target) else {
                 return Err(format!("User {target} is not in the space"));
             };
             state.raised_hands.retain(|e| *e.space_user_id != target);
