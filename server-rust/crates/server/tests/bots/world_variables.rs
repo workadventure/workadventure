@@ -98,6 +98,41 @@ async fn scope(actor: &RoomHandle) -> PlayerVariableScope {
 }
 
 #[tokio::test]
+async fn an_external_wam_allows_entry_but_requires_verified_room_variable_rules() {
+    let admin = Router::new()
+        .route("/api/room/access", get(|| async { Json(access_for("account")) }))
+        .route("/api/map", get(|| async { Json(json!({"group":"office","wamUrl":"https://external.test/a.wam"})) }));
+    let config = Config::load(Env::new(HashMap::from([
+        ("SECRET_KEY".into(), "test".into()),
+        ("PUBLIC_MAP_STORAGE_URL".into(), "https://maps.test/storage".into()),
+    ])))
+    .unwrap();
+    let mut state = AppState::new(config);
+    state.admin =
+        Some(wa_server::admin_api::AdminApi::with(&serve(admin).await, "test", json!({}), reqwest::Client::new()));
+    let room = "http://play.test/@/org/world/lobby";
+    let server = serve(router(state.clone())).await;
+    let (mut alice, mut inbox) = bot(&server, room, "Alice", 50, 50).await;
+    let actor = state.rooms.get(room).unwrap();
+    let (reply, response) = tokio::sync::oneshot::channel();
+    let save = room_actor::RoomApiCmd::Save { room: actor.clone(), name: "door".into(), value: "true".into(), reply };
+    assert!(actor.send(RoomCmd::Api(save)).await.is_ok());
+    let reason = response.await.unwrap().unwrap_err();
+    assert!(reason.contains("read-only"));
+    alice
+        .send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
+            name: "door".into(),
+            value: "true".into(),
+        }))
+        .await
+        .unwrap();
+    inbox
+        .expect(WAIT, |m| matches!(m, Incoming::Top(Top::ErrorMessage(error)) if error.message == reason).then_some(()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn failed_admin_lookup_refuses_connection_until_the_room_recovers() {
     let ready = Arc::new(AtomicBool::new(false));
     let available = ready.clone();

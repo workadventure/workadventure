@@ -134,7 +134,7 @@ async fn an_external_tiled_map_supplies_variables_only_when_the_network_policy_a
                 ("STORE_VARIABLES_FOR_LOCAL_MAPS", if allowed { "true" } else { "false" }),
             ])
             .await;
-            let (client, _) = bot(&server, "https://play.test/~/maps/main.wam", "Alice", 100, 100).await;
+            let (mut client, mut inbox) = bot(&server, "https://play.test/~/maps/main.wam", "Alice", 100, 100).await;
             if allowed {
                 let [variable] = client.joined.variable.as_slice() else { panic!("expected the external map default") };
                 assert_eq!((variable.name.as_str(), variable.value.as_str()), ("door", "false"));
@@ -142,6 +142,20 @@ async fn an_external_tiled_map_supplies_variables_only_when_the_network_policy_a
             } else {
                 assert!(client.joined.variable.is_empty());
                 assert!(received.try_recv().is_err());
+                client
+                    .send(pb::client_to_server_message::Message::VariableMessage(pb::VariableMessage {
+                        name: "door".into(),
+                        value: "true".into(),
+                    }))
+                    .await
+                    .unwrap();
+                inbox
+                    .expect(WAIT, |m| {
+                        matches!(m, Incoming::Top(Top::ErrorMessage(error)) if error.message.contains("read-only"))
+                            .then_some(())
+                    })
+                    .await
+                    .unwrap();
             }
         }
     }

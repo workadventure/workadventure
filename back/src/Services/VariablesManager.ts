@@ -9,6 +9,9 @@ import { getVariablesRepository } from "./Repository/VariablesRepository";
 import { VariableError } from "./VariableError";
 import type { VariablesRepositoryInterface } from "./Repository/VariablesRepositoryInterface";
 
+// Only a plain map without a WAM may use the legacy unchecked fallback (null).
+type VariableMap = ITiledMap | "unavailable-wam" | null;
+
 interface Variable {
     defaultValue?: string;
     persist?: boolean;
@@ -52,17 +55,14 @@ export class VariablesManager {
      */
     private variableObjects: Map<string, Variable> | undefined;
 
-    /**
-     * @param map The map can be "null" if it is hosted on a private network. In this case, we assume this is a test setup and bypass any server-side checks.
-     */
     private constructor(
         private roomUrl: string,
-        private map: ITiledMap | null,
+        private map: VariableMap,
         private variablesRepository: VariablesRepositoryInterface,
     ) {
         // We initialize the list of variable object at room start. The objects cannot be edited later
         // (otherwise, this would cause a security issue if the scripting API can edit this list of objects)
-        if (map) {
+        if (map && map !== "unavailable-wam") {
             this.variableObjects = VariablesManager.findVariablesInMap(map);
 
             // Let's initialize default values
@@ -74,10 +74,7 @@ export class VariablesManager {
         }
     }
 
-    /**
-     * @param map The map can be "null" if it is hosted on a private network. In this case, we assume this is a test setup and bypass any server-side checks.
-     */
-    public static async create(roomUrl: string, map: ITiledMap | null): Promise<VariablesManager> {
+    public static async create(roomUrl: string, map: VariableMap): Promise<VariablesManager> {
         const variablesRepository = await getVariablesRepository();
         return new VariablesManager(roomUrl, map, variablesRepository);
     }
@@ -86,7 +83,7 @@ export class VariablesManager {
      * Let's load data from the Redis backend.
      */
     public async init(): Promise<VariablesManager> {
-        if (!this.shouldPersist()) {
+        if (this.map === "unavailable-wam" || !this.shouldPersist()) {
             return this;
         }
         const variables = await this.variablesRepository.loadVariables(this.roomUrl);
@@ -204,6 +201,10 @@ export class VariablesManager {
      * @param user
      */
     setVariable(name: string, value: string, user: User | "RoomApi"): string | undefined | false {
+        if (this.map === "unavailable-wam") {
+            throw new VariableError("Room variables are read-only because the map rules could not be loaded.");
+        }
+
         let readableBy: string | undefined;
         let variableObject: Variable | undefined;
         if (this.variableObjects) {

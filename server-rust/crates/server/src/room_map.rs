@@ -31,7 +31,14 @@ pub async fn details(app: &AppState, room_url: &str) -> serde_json::Value {
 /// The room's physical WAM path and the independent key for its room-lifetime lock.
 pub fn map_ref(app: &AppState, room_url: &str, details: &serde_json::Value) -> Option<crate::map_storage::MapRef> {
     let path = match details["wamUrl"].as_str() {
-        Some(url) if app.admin.is_some() => crate::map_storage::wam_key_of_url(&app.config, url)?,
+        Some(url) if app.admin.is_some() => {
+            // Tenant storage keys include their host. A single-origin store has no
+            // such namespace, so an external WAM cannot select a local file.
+            if !app.config.use_domain_name_in_path && app.config.public_map_storage_url.is_some() {
+                crate::map_storage::public_mount(&app.config, &reqwest::Url::parse(url).ok()?)?;
+            }
+            crate::map_storage::wam_key_of_url(&app.config, url)?
+        }
         Some(url) if app.config.use_domain_name_in_path => {
             // Validate the original room path before URL parsing can erase encoded dot segments.
             let key = local_admin::wam_path(room_url)?;
