@@ -70,7 +70,7 @@ describe("BigBlueButton meeting lifecycle", () => {
         const pending = bbbFactory.join("first", query, previous.signal);
         await Promise.resolve();
         expect(query).toHaveBeenCalledWith("hashed");
-        await bbbFactory.join("second", async () => answer, area.signal);
+        await bbbFactory.join("second", () => Promise.resolve(answer), area.signal);
         previous.abort();
         finish();
         await pending;

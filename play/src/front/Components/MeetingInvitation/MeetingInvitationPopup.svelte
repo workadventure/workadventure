@@ -1,7 +1,7 @@
 <script lang="ts">
+    import type { MeetingInvitationRequestReceivedMessage } from "@workadventure/messages";
     import { LL } from "../../../i18n/i18n-svelte";
     import { gameManager } from "../../Phaser/Game/GameManager";
-    import type { MeetingInvitationRequestReceivedMessage } from "@workadventure/messages";
     import Button from "../UI/Button.svelte";
     import WokaFromUserId from "../Woka/WokaFromUserId.svelte";
     import { IconUsersGroup } from "@wa-icons";

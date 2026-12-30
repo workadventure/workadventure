@@ -10,10 +10,7 @@ vi.mock("@workadventure/messages", () => ({ FilterType: { ALL_USERS: 0 } }));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: {} }));
 vi.mock("../Space", () => ({
     Space: {
-        create: async (name: string) => ({
-            getName: () => name,
-            destroy,
-        }),
+        create: (name: string) => Promise.resolve({ getName: () => name, destroy }),
     },
 }));
 
