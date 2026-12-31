@@ -119,9 +119,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       # Matrix authentication is delegated to MAS (docker-compose.mas.yaml), as in production after the migration.
-      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      COMPOSE_FILES: -f docker-compose.yaml -f docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml
       # Read by tests/utils/containers.ts (restarting a container, mas-cli, MAS's database).
-      OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml -f docker-compose.e2e.mas.yml
+      OVERRIDE_DOCKER_COMPOSE: docker-compose.e2e.yml -f docker-compose.livekit.yaml -f docker-compose.mas.yaml
     steps:
       - uses: actions/checkout@v2
       - uses: actions/setup-node@v3
@@ -223,9 +223,9 @@ jobs:
         run: sleep 5 && npm run upload-test-map
         working-directory: map-storage
       - name: Read the Matrix admin token
-        # MAS refuses the admin's password login: the tests use the token mas-init issued to the pusher.
+        # MAS refuses the admin's password login: the tests use the token issued by mas-init.
         run: |
-          token=$(docker compose $COMPOSE_FILES exec -T play cat /mas-token/token)
+          token=$(docker compose $COMPOSE_FILES run --rm --no-deps -T --entrypoint /busybox/cat mas-init /mas-token/token)
           test -n "$token"
           echo "::add-mask::$token"
           echo "MATRIX_ADMIN_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"

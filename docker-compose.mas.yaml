@@ -50,7 +50,7 @@ services:
       - "traefik.http.routers.mas-compat.service=mas"
       - "traefik.http.services.mas.loadbalancer.server.port=8080"
 
-  # Creates the admin account and issues the pusher its admin token (MAS has no password login).
+  # Creates the admin account the pusher acts as, and issues it an admin token for the end-to-end tests.
   mas-init:
     image: ghcr.io/element-hq/matrix-authentication-service:1.30.0-debug
     entrypoint: ["/busybox/sh", "/mas/init.sh"]
@@ -74,15 +74,16 @@ services:
       - mas
 
   play:
-    # Started once mas-init has issued the token: its healthcheck window must not run while Synapse is still starting
-    # (mas-init waits for it), which made play unhealthy on slow CI runners.
+    # Started once mas-init has created the admin account: its healthcheck window must not run while Synapse is still
+    # starting (mas-init waits for it), which made play unhealthy on slow CI runners.
     depends_on:
       mas-init:
         condition: service_completed_successfully
-    # The pusher uses the token issued by mas-init instead of logging in with MATRIX_ADMIN_PASSWORD.
-    command: ["sh", "-c", "until [ -s /mas-token/token ]; do sleep 1; done; MATRIX_ADMIN_ACCESS_TOKEN=$$(cat /mas-token/token) exec npm run dev"]
-    volumes:
-      - mas-token:/mas-token:ro
+    environment:
+      # The pusher issues its own Matrix token instead of logging in with MATRIX_ADMIN_PASSWORD.
+      MAS_ADMIN_API_URI: http://mas:8081
+      MAS_ADMIN_CLIENT_ID: 01KDM4SPVSHER0ADM1NAP10001
+      MAS_ADMIN_CLIENT_SECRET: LocalDevMasAdminClientSecretChangeMe
 
   reverse-proxy:
     networks:

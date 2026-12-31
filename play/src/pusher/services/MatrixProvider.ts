@@ -5,17 +5,28 @@ import type { ICreateRoomOpts } from "matrix-js-sdk";
 import { EventType, Visibility } from "matrix-js-sdk";
 import { slugify } from "@workadventure/shared-utils/src/Jitsi/slugify";
 import {
+    MAS_ADMIN_API_URI,
+    MAS_ADMIN_CLIENT_ID,
+    MAS_ADMIN_CLIENT_SECRET,
     MATRIX_ADMIN_ACCESS_TOKEN,
     MATRIX_ADMIN_PASSWORD,
     MATRIX_ADMIN_USER,
     MATRIX_API_URI,
     MATRIX_DOMAIN,
 } from "../enums/EnvironmentVariable";
+import { MasAdminApi, MasAdminApiError } from "./MasAdminApi";
 import type { RedisClient } from "./RedisClient";
 import { getRedisClient } from "./RedisClient";
 
+const masAdminApi =
+    MAS_ADMIN_API_URI && MAS_ADMIN_CLIENT_ID && MAS_ADMIN_CLIENT_SECRET
+        ? new MasAdminApi(MAS_ADMIN_API_URI, MAS_ADMIN_CLIENT_ID, MAS_ADMIN_CLIENT_SECRET)
+        : undefined;
+const CONFIGURED_ACCESS_TOKEN = masAdminApi ? undefined : MATRIX_ADMIN_ACCESS_TOKEN;
+
 const ADMIN_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
-const ACCESS_TOKEN_REDIS_KEY = `matrix-admin-access-token:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
+// The token of a password login never expires: it must not be mistaken for one issued by MAS.
+const ACCESS_TOKEN_REDIS_KEY = `matrix-admin-access-token:${masAdminApi ? "mas:" : ""}${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
 const ACCESS_TOKEN_LOCK_REDIS_KEY = `matrix-admin-access-token-lock:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
 const ACCESS_TOKEN_LOCK_TTL_SECONDS = 30;
 const ACCESS_TOKEN_LOCK_WAIT_MS = 500;
@@ -72,7 +83,7 @@ class MatrixProvider {
                     throw error;
                 }
 
-                if (MATRIX_ADMIN_ACCESS_TOKEN) {
+                if (CONFIGURED_ACCESS_TOKEN) {
                     // A configured token cannot be renewed by logging in again: someone has to issue a new one.
                     console.error(
                         "The Matrix admin access token (MATRIX_ADMIN_ACCESS_TOKEN) was rejected: it was revoked or is invalid. Issue a new one and redeploy.",
@@ -124,8 +135,8 @@ class MatrixProvider {
     }
 
     private async loadAccessToken(): Promise<string> {
-        if (MATRIX_ADMIN_ACCESS_TOKEN) {
-            return MATRIX_ADMIN_ACCESS_TOKEN;
+        if (CONFIGURED_ACCESS_TOKEN) {
+            return CONFIGURED_ACCESS_TOKEN;
         }
 
         const redisClient = await getRedisClient();
@@ -208,6 +219,10 @@ class MatrixProvider {
     }
 
     private async loginToMatrix(): Promise<string> {
+        if (masAdminApi && MATRIX_ADMIN_USER) {
+            return masAdminApi.issueSynapseAdminToken(MATRIX_ADMIN_USER);
+        }
+
         const response = await axios.post(`${MATRIX_API_URI}_matrix/client/r0/login`, {
             type: "m.login.password",
             user: MATRIX_ADMIN_USER,
@@ -396,11 +411,15 @@ class MatrixProvider {
     }
 
     private isRetryableMatrixAdminSetupError(error: unknown): boolean {
-        if (!axios.isAxiosError<MatrixErrorResponse>(error)) {
+        let status: number | undefined;
+        if (error instanceof MasAdminApiError) {
+            status = error.status;
+        } else if (axios.isAxiosError<MatrixErrorResponse>(error)) {
+            status = error.response?.status;
+        } else {
             return false;
         }
 
-        const status = error.response?.status;
         return status === undefined || status === 429 || status >= 500;
     }
 

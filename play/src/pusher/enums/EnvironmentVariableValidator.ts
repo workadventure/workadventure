@@ -574,7 +574,25 @@ export const EnvironmentVariables = z.object({
         .string()
         .optional()
         .describe(
-            "Access token of the Matrix administrator. Takes precedence over MATRIX_ADMIN_PASSWORD: WorkAdventure uses it as is, without logging in. Required once Synapse delegates its authentication (MAS), where password login is not available.",
+            "Access token of the Matrix administrator. Takes precedence over MATRIX_ADMIN_PASSWORD: WorkAdventure uses it as is, without logging in. Once Synapse delegates its authentication (MAS), password login is not available: set this token or MAS_ADMIN_API_URI.",
+        ),
+    MAS_ADMIN_API_URI: z
+        .string()
+        .url()
+        .or(z.literal(""))
+        .optional()
+        .describe(
+            "URL of the Matrix Authentication Service (MAS) listener that serves the 'adminapi' and 'oauth' resources (internal). When set, WorkAdventure issues itself short-lived access tokens for MATRIX_ADMIN_USER, and uses neither MATRIX_ADMIN_ACCESS_TOKEN nor MATRIX_ADMIN_PASSWORD.",
+        ),
+    MAS_ADMIN_CLIENT_ID: z
+        .string()
+        .optional()
+        .describe("OAuth client of the MAS Admin API. Required when MAS_ADMIN_API_URI is set."),
+    MAS_ADMIN_CLIENT_SECRET: z
+        .string()
+        .optional()
+        .describe(
+            "Secret of the OAuth client of the MAS Admin API. It allows acting as any Matrix account. Required when MAS_ADMIN_API_URI is set.",
         ),
     MATRIX_DOMAIN: z.string().optional().describe("Matrix server domain"),
     EMBEDLY_KEY: z.string().optional().describe("Embedly API key for rich link previews"),
@@ -636,6 +654,17 @@ export const ValidatedEnvironmentVariables = EnvironmentVariables.superRefine((e
             path: ["DESKTOP_APP_RECOMMENDED_VERSION"],
             message: "Recommended desktop version must be at least the minimum supported version",
         });
+    }
+    if (env.MAS_ADMIN_API_URI) {
+        for (const name of ["MAS_ADMIN_CLIENT_ID", "MAS_ADMIN_CLIENT_SECRET", "MATRIX_ADMIN_USER"] as const) {
+            if (!env[name]) {
+                context.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [name],
+                    message: `Provide ${name} when MAS_ADMIN_API_URI is set`,
+                });
+            }
+        }
     }
 });
 

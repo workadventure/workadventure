@@ -16,9 +16,11 @@ http:
   - name: internal
     resources:
     - name: health
+    # The pusher gets its Matrix token here. Traefik only routes to the web listener.
+    - name: adminapi
+    - name: oauth
     binds:
-    - host: localhost
-      port: 8081
+    - address: '[::]:8081'
     proxy_protocol: false
   trusted_proxies:
   - 192.168.0.0/16
@@ -102,6 +104,15 @@ matrix:
   homeserver: matrix.workadventure.localhost
   secret: LocalDevMasSharedSecretChangeMe0123456789
   endpoint: http://synapse:8008/
+clients:
+# Lets the pusher use the Admin API (MAS_ADMIN_* in docker-compose.mas.yaml).
+- client_id: 01KDM4SPVSHER0ADM1NAP10001
+  client_auth_method: client_secret_basic
+  client_secret: LocalDevMasAdminClientSecretChangeMe
+policy:
+  data:
+    admin_clients:
+    - 01KDM4SPVSHER0ADM1NAP10001
 upstream_oauth2:
   providers:
   # The OIDC mock of docker-compose.yaml, mapped like Synapse's former oidc_providers entry.
