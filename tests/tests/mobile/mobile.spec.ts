@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import Menu from "../utils/menu";
 import Map from "../utils/map";
 import { play_url, publicTestMapUrl } from "../utils/urls";
@@ -91,22 +91,43 @@ test.describe("Mobile @nowebkit @nodesktop", () => {
             publicTestMapUrl("tests/CoWebsite/cowebsite_jitsiroom.json", "mobile"),
         );
 
-        // Move to open a cowebsite
-        await page.locator("#body").press("ArrowDown", { delay: 200 });
-        await page.locator("#body").press("ArrowRight", { delay: 3000 });
-        // Now, let's move player 2 to the speaker zone
-
-        // Click on the button to close the cowebsite
-        await page.getByTestId("tab1").getByRole("button", { name: "Close" }).click();
-
-        // Click on the button to close the Jitsi
-        await page.getByTestId("tab1").getByRole("button", { name: "Close" }).click();
-
-        // Check that the cowebsite is hidden
-        await expect(page.getByTestId("tab1").getByRole("button", { name: "Close" })).toBeHidden({
-            timeout: 10000,
-        });
+        await enterMeetingArea(page);
+        await closeMeetingTabs(page);
     });
 
-    // TODO: create test to interact with another object
+    test("Closing the Jitsi tab before its script loads cancels the meeting", async ({ browser }) => {
+        await using page = await getPage(
+            browser,
+            "Bob",
+            publicTestMapUrl("tests/CoWebsite/cowebsite_jitsiroom.json", "mobile"),
+        );
+        const script = Promise.withResolvers<Route>();
+        await page.route("**/external_api.js", (route) => script.resolve(route));
+
+        await enterMeetingArea(page);
+        const route = await script.promise;
+        await closeMeetingTabs(page);
+
+        await route.fulfill({
+            contentType: "application/javascript",
+            body: `window.JitsiMeetExternalAPI = class {
+                constructor() { document.body.dataset.jitsi = "started"; }
+            };
+            document.body.dataset.jitsi = "loaded";`,
+        });
+        await page.waitForFunction(() => document.body.dataset.jitsi !== undefined);
+        expect(await page.evaluate(() => document.body.dataset.jitsi)).toBe("loaded");
+    });
 });
+
+async function enterMeetingArea(page: Page) {
+    await page.locator("#body").press("ArrowDown", { delay: 200 });
+    await page.locator("#body").press("ArrowRight", { delay: 3000 });
+}
+
+async function closeMeetingTabs(page: Page) {
+    const close = page.getByTestId("tab1").getByRole("button", { name: "Close" });
+    await close.click();
+    await close.click();
+    await expect(close).toBeHidden({ timeout: 10000 });
+}

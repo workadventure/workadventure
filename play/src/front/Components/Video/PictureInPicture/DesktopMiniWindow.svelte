@@ -477,28 +477,31 @@
     {/if}
 
     {#if $meetingInvitationRequestStore}
-        <div class="flex items-center gap-2.5 border-b border-white/10 bg-secondary/20 px-3 py-2">
-            <div>
-                {invitationParts[0]}<strong
-                    >{$meetingInvitationRequestStore.senderName || $LL.desktop.miniWindow.someone()}</strong
-                >{invitationParts.slice(1).join("")}
+        {#key $meetingInvitationRequestStore}
+            {@const invitation = $meetingInvitationRequestStore}
+            <div class="flex items-center gap-2.5 border-b border-white/10 bg-secondary/20 px-3 py-2">
+                <div>
+                    {invitationParts[0]}<strong>{invitation.senderName || $LL.desktop.miniWindow.someone()}</strong
+                    >{invitationParts.slice(1).join("")}
+                </div>
+                <div class="ms-auto flex gap-1.5">
+                    <button
+                        class="{textButton} {activeButton}"
+                        type="button"
+                        onclick={() => {
+                            windows.focusMain();
+                            respondToInvitation(invitation, true);
+                        }}>{$LL.desktop.miniWindow.accept()}</button
+                    >
+                    <button
+                        class="{textButton} bg-white/10 hover:bg-white/20"
+                        type="button"
+                        onclick={() => respondToInvitation(invitation, false)}
+                        >{$LL.desktop.miniWindow.decline()}</button
+                    >
+                </div>
             </div>
-            <div class="ms-auto flex gap-1.5">
-                <button
-                    class="{textButton} {activeButton}"
-                    type="button"
-                    onclick={() => {
-                        windows.focusMain();
-                        respondToInvitation(true);
-                    }}>{$LL.desktop.miniWindow.accept()}</button
-                >
-                <button
-                    class="{textButton} bg-white/10 hover:bg-white/20"
-                    type="button"
-                    onclick={() => respondToInvitation(false)}>{$LL.desktop.miniWindow.decline()}</button
-                >
-            </div>
-        </div>
+        {/key}
     {/if}
 
     <div class="relative min-h-0 flex-1 overflow-hidden">

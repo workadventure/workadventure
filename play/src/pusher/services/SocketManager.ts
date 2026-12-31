@@ -53,18 +53,25 @@ import type {
     WorldUsersAnswer,
 } from "@workadventure/messages";
 import { AvailabilityStatus, noUndefined } from "@workadventure/messages";
-import { Metadata } from "@grpc/grpc-js";
+import { Metadata, status } from "@grpc/grpc-js";
 import * as Sentry from "@sentry/node";
 import type { AxiosResponse } from "axios";
 import axios, { isAxiosError } from "axios";
 import type { WebSocket } from "uWebSockets.js";
 import { AbortError } from "@workadventure/shared-utils/src/Abort/AbortError";
+import { roomInWorld } from "@workadventure/shared-utils/src/WorldRooms";
 import { PusherRoom } from "../models/PusherRoom";
-import type { BackConnection } from "../models/Websocket/SocketData";
+import type { BackConnection, SocketData } from "../models/Websocket/SocketData";
 
 import type { GroupDescriptor, UserDescriptor, ZoneEventListener } from "../models/Zone";
 import type { AdminConnection, AdminSocketData } from "../models/Websocket/AdminSocketData";
-import { EMBEDDED_DOMAINS_WHITELIST, FRONT_URL, GRPC_MAX_MESSAGE_SIZE, SECRET_KEY } from "../enums/EnvironmentVariable";
+import {
+    ADMIN_API_URL,
+    EMBEDDED_DOMAINS_WHITELIST,
+    FRONT_URL,
+    GRPC_MAX_MESSAGE_SIZE,
+    SECRET_KEY,
+} from "../enums/EnvironmentVariable";
 import type { SpaceInterface } from "../models/Space";
 import { Space } from "../models/Space";
 import { SpaceConnection } from "../models/SpaceConnection";
@@ -75,13 +82,14 @@ import { WS_CLOSE_CODE_SESSION_DESTROYED } from "../../common/WebSocketCloseCode
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 import { gaugeManager } from "./GaugeManager";
 import { apiClientRepository } from "./ApiClientRepository";
+import { localWorldTargets } from "./LiveRooms";
 import { adminService } from "./AdminService";
 import type { ShortMapDescription } from "./ShortMapDescription";
-import { matrixProvider } from "./MatrixProvider";
+import { ChatRoomAreas } from "./ChatRoomAreas";
 import RecordingService from "./RecordingService";
 import type { PusherWebSocket } from "./PusherWebSocket";
 import { analyticsTimedEventTracker, CONNECTION_SESSION_HANDLE } from "./AnalyticsTimedEventTracker";
-import { isFrameable } from "./EmbeddableHeaders";
+import { frontOrigin, isFrameable } from "./EmbeddableHeaders";
 
 const debug = Debug("socket");
 
@@ -100,6 +108,19 @@ export function sameOriginJoinUrl(joinUrl: string, senderRoomUrl: string): strin
     } catch {
         return "";
     }
+}
+
+// A ban targets an account, not one tab. Back response order must not select a network.
+function uniqueUserIp(users: WorldUser[], uuid: string): string | undefined {
+    let address: string | undefined;
+    for (const user of users) {
+        if (user.uuid !== uuid) continue;
+        if (!user.ipAddress || (address !== undefined && address !== user.ipAddress)) {
+            throw new Error("Cannot confirm a single address for this account");
+        }
+        address = user.ipAddress;
+    }
+    return address;
 }
 
 export class SocketManager implements ZoneEventListener {
@@ -620,8 +641,6 @@ export class SocketManager implements ZoneEventListener {
             return;
         }
 
-        const socketData = client.getUserData();
-
         try {
             this.leaveRoom(client);
         } catch (e) {
@@ -637,16 +656,10 @@ export class SocketManager implements ZoneEventListener {
             Sentry.captureException(e);
             console.error(e);
         }
-        try {
-            this.leaveChatRoomArea(client).catch((error) => {
-                console.error("Error while leaving chat room area", error);
-                Sentry.captureException(error);
-            });
-        } catch (e) {
-            Sentry.captureException(e);
-            console.error(e);
-        }
-        socketData.currentChatRoomArea = [];
+        this.leaveChatRoomArea(client).catch((error) => {
+            console.error("Error while leaving chat room area", error);
+            Sentry.captureException(error);
+        });
     }
 
     handleViewport(client: PusherWebSocket, viewport: ViewportMessage): void {
@@ -722,13 +735,18 @@ export class SocketManager implements ZoneEventListener {
         });
     }
 
-    // Useless now, will be useful again if we allow editing details in game
     async handleSetPlayerDetails(
         client: PusherWebSocket,
         playerDetailsMessage: SetPlayerDetailsMessage,
     ): Promise<void> {
         const socketData = client.getUserData();
-        // A space joined later (a bubble, for instance) takes its first status from here.
+        // The client sends transitions only. Later spaces need the current state on join.
+        if (playerDetailsMessage.chatID !== undefined) {
+            socketData.displayChatID = playerDetailsMessage.chatID;
+        }
+        if (playerDetailsMessage.showVoiceIndicator !== undefined) {
+            socketData.showVoiceIndicator = playerDetailsMessage.showVoiceIndicator;
+        }
         if (playerDetailsMessage.availabilityStatus !== AvailabilityStatus.UNCHANGED) {
             socketData.availabilityStatus = playerDetailsMessage.availabilityStatus;
         }
@@ -798,12 +816,9 @@ export class SocketManager implements ZoneEventListener {
             let ipAddress: string | undefined;
             if (banPlayerMessage.byIp) {
                 try {
-                    const bannedUser = (await this.getWorldUsers(socketData.world)).find(
-                        (user) => user.uuid === banPlayerMessage.banUserUuid,
-                    );
-                    if (bannedUser?.ipAddress && bannedUser.ipAddress !== socketData.ipAddress) {
-                        ipAddress = bannedUser.ipAddress;
-                    }
+                    const users = await this.getWorldUsers(socketData.world);
+                    const address = uniqueUserIp(users, banPlayerMessage.banUserUuid);
+                    if (address !== socketData.ipAddress) ipAddress = address;
                 } catch (e) {
                     console.warn(`Could not find the IP of the banned user, banning their account only: ${e}`);
                 }
@@ -969,9 +984,8 @@ export class SocketManager implements ZoneEventListener {
     }
 
     /**
-     * Every user connected to a room of the world, whatever the back serving the room. The world is the URL the
-     * admin returns for the user: a room belongs to it when its URL starts with it. Rejects when a back does not
-     * answer: a partial list would hide users.
+     * Collect users from every back. Reject incomplete replies and filter older backs
+     * that match room URLs by a raw text prefix.
      */
     public async getWorldUsers(world: string): Promise<WorldUser[]> {
         const backs = await apiClientRepository.getAllClients(GRPC_MAX_MESSAGE_SIZE);
@@ -988,7 +1002,8 @@ export class SocketManager implements ZoneEventListener {
                     }),
             ),
         );
-        return answers.flatMap((answer) => answer.users);
+        const belongs = roomInWorld(world);
+        return answers.flatMap((answer) => answer.users.filter((user) => belongs(user.roomUrl)));
     }
 
     /**
@@ -1004,7 +1019,7 @@ export class SocketManager implements ZoneEventListener {
             throw new Error("Only an admin of the world can preview a ban");
         }
         const worldUsers = await this.getWorldUsers(world);
-        const bannedIp = worldUsers.find((user) => user.uuid === banIpPreviewQuery.banUserUuid)?.ipAddress;
+        const bannedIp = uniqueUserIp(worldUsers, banIpPreviewQuery.banUserUuid);
         if (!bannedIp) {
             return { ipKnown: false, includesModerator: false, users: [] };
         }
@@ -1172,12 +1187,10 @@ export class SocketManager implements ZoneEventListener {
 
         if (playGlobalMessageEvent.broadcastToWorld) {
             const shortDescriptions = await adminService.getUrlRoomsFromSameWorld(clientRoomUrl, "en", [], true);
-            // The back identifies rooms by their absolute URL, but LocalAdmin lists map-storage rooms
-            // as relative paths ("/~/office.wam"). Resolve them against the sender's room, or the back
-            // finds no room and the message is silently dropped. Absolute URLs are left unchanged.
-            tabUrlRooms = shortDescriptions.map((shortDescription) =>
-                new URL(shortDescription.roomUrl, clientRoomUrl).toString(),
-            );
+            const listedRooms = shortDescriptions.map(({ roomUrl }) => new URL(roomUrl, clientRoomUrl).href);
+            tabUrlRooms = ADMIN_API_URL
+                ? [...new Set(listedRooms)]
+                : await localWorldTargets(clientRoomUrl, listedRooms, GRPC_MAX_MESSAGE_SIZE);
         } else {
             tabUrlRooms = [clientRoomUrl];
         }
@@ -1458,7 +1471,12 @@ export class SocketManager implements ZoneEventListener {
             }
         };
 
-        const isAllowed = (response: AxiosResponse) => isFrameable(response.headers ?? {}, FRONT_URL);
+        const origin = frontOrigin(FRONT_URL, client.getUserData().roomId);
+        const isAllowed = (response: AxiosResponse) => {
+            // Axios exposes the final URL after redirects on the Node response.
+            const request: { res?: { responseUrl?: string } } | undefined = response.request;
+            return isFrameable(response.headers ?? {}, origin, request?.res?.responseUrl ?? url);
+        };
 
         await axios
             .head(url, { timeout: 5_000 })
@@ -1545,6 +1563,7 @@ export class SocketManager implements ZoneEventListener {
     handleUpdateChatId(client: PusherWebSocket, email: string, chatId: string): Promise<void> {
         const userData = client.getUserData();
         userData.chatID = chatId;
+        userData.displayChatID = undefined;
         return adminService.updateChatId(email, chatId, client.getUserData().roomId);
     }
 
@@ -1694,60 +1713,43 @@ export class SocketManager implements ZoneEventListener {
     }
 
     async leaveChatRoomArea(socket: PusherWebSocket): Promise<void> {
-        const { chatID, currentChatRoomArea } = socket.getUserData();
-
-        if (!currentChatRoomArea) {
-            return Promise.reject(new Error("currentChatRoomArea is undefined"));
-        }
-
-        try {
-            if (chatID) {
-                await Promise.all(
-                    currentChatRoomArea.map((chatRoomAreaID) =>
-                        matrixProvider.kickUserFromRoom(chatID, chatRoomAreaID),
-                    ),
-                );
-            }
-        } catch (error) {
-            console.error(error);
-        }
-
-        return;
+        await socket.getUserData().chatRoomAreas?.close();
     }
 
-    async handleLeaveChatRoomArea(socket: PusherWebSocket, chatRoomAreaToLeave: string) {
-        const socketData = socket.getUserData();
-        socketData.currentChatRoomArea = socketData.currentChatRoomArea.filter(
-            (ChatRoomArea) => ChatRoomArea !== chatRoomAreaToLeave,
-        );
-
-        const chatID = socketData.chatID;
-
-        try {
-            if (chatID) {
-                await matrixProvider.kickUserFromRoom(chatID, chatRoomAreaToLeave).catch((e) => console.error(e));
-            }
-            return;
-        } catch (error) {
-            console.error(error);
-            return;
-        }
+    async handleLeaveChatRoomArea(socket: PusherWebSocket, roomID: string): Promise<void> {
+        await socket.getUserData().chatRoomAreas?.leave(roomID);
     }
 
     async handleEnterChatRoomAreaQuery(socket: PusherWebSocket, roomID: string): Promise<void> {
-        const socketData = socket.getUserData();
-        if (!socketData.chatID) {
-            return Promise.reject(new Error("Error: Chat ID not found"));
+        const data = socket.getUserData();
+        if (!data.chatID) {
+            throw new Error("Error: Chat ID not found");
         }
+        data.chatRoomAreas ??= new ChatRoomAreas((chatRoomId) => this.opensChatRoom(data, chatRoomId));
+        await data.chatRoomAreas.enter(roomID, data.chatID, data.tags.includes("admin"));
+    }
 
-        socketData.currentChatRoomArea.push(roomID);
-        const isAdmin = socketData.tags.includes("admin");
-
-        await matrixProvider.inviteUserToRoom(socketData.chatID, roomID).catch((e) => console.error(e));
-
-        if (isAdmin) {
-            await matrixProvider.promoteUserToModerator(socketData.chatID, roomID).catch((e) => console.error(e));
-        }
+    /** Asks the back, which holds the map of the user's room. */
+    private async opensChatRoom({ roomId, tags, canEdit }: SocketData, chatRoomId: string): Promise<boolean> {
+        const back = await apiClientRepository.getClient(roomId, GRPC_MAX_MESSAGE_SIZE);
+        return new Promise((resolve, reject) => {
+            back.opensChatRoom(
+                { roomUrl: roomId, chatRoomId, tags, canEdit },
+                new Metadata(),
+                { deadline: Date.now() + 10_000 },
+                (error, answer) => {
+                    if (!error) {
+                        resolve(answer.opens);
+                    } else if (error.code === status.UNIMPLEMENTED) {
+                        // Rolling upgrade: this back cannot tell yet. Keep chat areas working until it is replaced.
+                        console.warn("The back does not check chat areas yet, entering without the check");
+                        resolve(true);
+                    } else {
+                        reject(error);
+                    }
+                },
+            );
+        });
     }
 
     async handleMapStorageJwtQuery(socket: PusherWebSocket): Promise<string> {

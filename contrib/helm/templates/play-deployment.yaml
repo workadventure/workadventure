@@ -1,5 +1,23 @@
+{{- if .Values.server.enabled -}}
+{{- include "workadventure.requireFrontSource" . -}}
+{{- end -}}
+{{- $extraVolumes := include "workadventure.playPodEntries" (dict "context" . "field" "extraVolumes" "key" "name") | fromYamlArray -}}
+{{- $extraVolumeMounts := include "workadventure.playPodEntries" (dict "context" . "field" "extraVolumeMounts" "key" "mountPath") | fromYamlArray -}}
+{{- $mountMaps := and .Values.server.enabled .Values.mapstorage.persistence.enabled -}}
+{{- range $extraVolumeMounts -}}
+{{- if eq .mountPath "/maps" -}}
+{{- $mountMaps = false -}}
+{{- end -}}
+{{- end -}}
+{{- /* Like the map-storage Deployment, never run two pods on its claim. */ -}}
+{{- $recreate := or $mountMaps .Values.server.moderation.enabled -}}
+{{- if .Values.server.enabled -}}
+{{- range include "common.tplvalues.render" (dict "value" .Values.mapstorage.extraVolumes "context" $) | fromYamlArray -}}
+{{- $recreate = or $recreate (hasKey . "persistentVolumeClaim") -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
-kind: Deployment
+kind: {{ ternary "StatefulSet" "Deployment" .Values.server.moderation.routeRooms }}
 metadata:
   name: {{ include "workadventure.fullname" . }}-play
   labels:
@@ -8,6 +26,13 @@ metadata:
 spec:
   {{- if not .Values.play.autoscaling.enabled }}
   replicas: {{ .Values.play.replicaCount }}
+  {{- end }}
+  {{- if .Values.server.moderation.routeRooms }}
+  serviceName: {{ include "workadventure.fullname" . }}-moderation
+  podManagementPolicy: Parallel
+  {{- else if $recreate }}
+  strategy:
+    type: Recreate
   {{- end }}
   selector:
     matchLabels:
@@ -19,6 +44,11 @@ spec:
         checksum/config: {{ (include (print $.Template.BasePath "/play-env.yaml") .) | sha256sum }}
         checksum/secret: {{ (include (print $.Template.BasePath "/play-secret-env.yaml") .) | sha256sum }}
         checksum/shared-secret: {{ (include (print $.Template.BasePath "/shared-secret-env.yaml") .) | sha256sum }}
+        {{- if .Values.server.enabled }}
+        {{- range $file := list "back-env" "back-secret-env" "mapstorage-env" "mapstorage-secret-env" "livekit-credentials-secret" }}
+        checksum/{{ $file }}: {{ include (print $.Template.BasePath "/" $file ".yaml") $ | sha256sum }}
+        {{- end }}
+        {{- end }}
         {{- if .Values.forceRedeploy }}
         forceRedeploy: {{ randAlphaNum 10 | quote }}
         {{- end }}
@@ -41,6 +71,9 @@ spec:
       serviceAccountName: {{ include "workadventure.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.play.podSecurityContext | nindent 8 }}
+      {{- if $mountMaps }}
+      {{- include "workadventure.mapStorageInit" . | nindent 6 }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}-play
           securityContext:
@@ -48,6 +81,31 @@ spec:
           image: "{{ .Values.play.image.repository }}:{{ .Values.play.image.tag | default .Values.appVersion }}"
           imagePullPolicy: {{ .Values.play.image.pullPolicy }}
           envFrom:
+            {{- if .Values.server.enabled }}
+            - configMapRef:
+                name: {{ include "workadventure.fullname" . }}-env-back
+            - secretRef:
+                name: {{ include "workadventure.fullname" . }}-secret-env-back
+            - configMapRef:
+                name: {{ include "workadventure.fullname" . }}-env-mapstorage
+            - secretRef:
+                name: {{ include "workadventure.fullname" . }}-secret-env-mapstorage
+            {{- range $component := list .Values.back .Values.mapstorage }}
+            {{- with $component.externalConfigMapName }}
+            - configMapRef:
+                name: {{ . }}
+            {{- end }}
+            {{- with $component.externalSecretName }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- end }}
+            # The uploader's (REDIS_DB_NUMBER: its files stay in the same Redis database as with the TypeScript one).
+            # Optional: master removed the uploader service and its ConfigMap (#7002).
+            - configMapRef:
+                name: {{ include "workadventure.fullname" . }}-env-uploader
+                optional: true
+            {{- end }}
             - configMapRef:
                 name: {{ include "workadventure.fullname" . }}-env-play
             - secretRef:
@@ -61,6 +119,64 @@ spec:
                 name: {{ .Values.play.externalSecretName }}
             {{- end }}
           env:
+            {{- if .Values.server.enabled }}
+            {{- include "workadventure.livekitEnv" . | nindent 12 }}
+            {{- range $component := list .Values.back .Values.mapstorage }}
+            {{- with $component.extraEnvVars }}
+            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.server.moderation.enabled }}
+            - name: SERVER_MODERATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "server.moderation.existingSecret is required" .Values.server.moderation.existingSecret | quote }}
+                  key: SERVER_MODERATION_TOKEN
+            {{- $permissions := dict
+                 "SERVER_MODERATION_BAN_TOKEN" .Values.server.moderation.relayBans
+                 "SERVER_ANNOUNCEMENT_TOKEN" .Values.server.moderation.relayAnnouncements
+                 "SERVER_ADMIN_EVENT_TOKEN" .Values.server.moderation.relayAdminEvents
+                 "SERVER_ROOM_ROUTING_TOKEN" .Values.server.moderation.routeRooms
+                 "SERVER_MAP_CHANGE_TOKEN" .Values.server.moderation.relayMapChanges }}
+            {{- range $key, $enabled := $permissions }}
+            - name: {{ $key }}
+              {{- if $enabled }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.server.moderation.existingSecret | quote }}
+                  key: {{ $key }}
+              {{- else }}
+              # Override any credentials inherited through envFrom.
+              value: ""
+              {{- end }}
+            {{- end }}
+            - name: SERVER_ROOM_ROUTING_POD
+              {{- if .Values.server.moderation.routeRooms }}
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+              {{- else }}
+              value: ""
+              {{- end }}
+            - name: SERVER_MODERATION_SERVICE
+              value: {{ include "workadventure.fullname" . }}-moderation
+            - name: SERVER_MODERATION_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: SERVER_MODERATION_REPLICAS
+              value: {{ .Values.play.replicaCount | quote }}
+            - name: SERVER_MODERATION_PORT
+              value: "50053"
+            {{- end }}
+            # Match the Service targets even when an inherited ConfigMap sets a different port.
+            - name: SERVER_HTTP_PORT
+              value: {{ .Values.play.service.port | quote }}
+            - name: PUSHER_WS_PORT
+              value: {{ .Values.play.service.wsPort | quote }}
+            - name: SERVER_MAP_STORAGE_PORT
+              value: {{ .Values.server.mapStoragePort | quote }}
+            {{- end }}
             - name: SECRET_KEY
               valueFrom:
                 secretKeyRef:
@@ -81,6 +197,11 @@ spec:
             - name: grpc
               containerPort: 50051
               protocol: TCP
+            {{- if .Values.server.moderation.enabled }}
+            - name: moderation
+              containerPort: 50053
+              protocol: TCP
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /ping
@@ -88,17 +209,30 @@ spec:
           readinessProbe:
             httpGet:
               # /ready waits for the index.html template of the front container
-              path: {{ if .Values.front.enabled }}/ready{{ else }}/ping{{ end }}
+              path: {{ if or .Values.front.enabled .Values.server.enabled }}/ready{{ else }}/ping{{ end }}
               port: http
           resources:
             {{- toYaml .Values.play.resources | nindent 12 }}
-          {{- with .Values.play.extraVolumeMounts }}
+          {{- if or $mountMaps $extraVolumeMounts }}
           volumeMounts:
-            {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 12 }}
+            {{- if $mountMaps }}
+            - name: mapstorage
+              mountPath: /maps
+            {{- end }}
+            {{- with $extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
-      {{- with .Values.play.extraVolumes }}
+      {{- if or $mountMaps $extraVolumes }}
       volumes:
-        {{- include "common.tplvalues.render" (dict "value" . "context" $) | nindent 8 }}
+        {{- if $mountMaps }}
+        - name: mapstorage
+          persistentVolumeClaim:
+            claimName: {{ include "workadventure.fullname" . }}-mapstorage
+        {{- end }}
+        {{- with $extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.play.nodeSelector }}
       nodeSelector:

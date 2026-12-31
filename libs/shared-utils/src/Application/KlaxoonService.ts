@@ -61,13 +61,14 @@ export const openKlaxoonActivityPicker = (clientId: string, successCallback: (ar
     });
 };
 
-export const getKlaxoonEmbedUrl = (url: URL, klaxoonId = "embedded"): string => {
+export const getKlaxoonEmbedUrl = (url: URL, klaxoonId?: string): string => {
     validateKlaxoonBasicUrl(url);
 
     if (url.searchParams.has("from")) {
         return url.toString();
     }
-    url.searchParams.set("from", klaxoonId);
+    const source = klaxoonId !== undefined && klaxoonId !== "" ? klaxoonId : "embedded";
+    url.searchParams.set("from", source);
     return url.toString();
 };
 

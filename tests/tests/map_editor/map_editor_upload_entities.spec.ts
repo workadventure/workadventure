@@ -5,6 +5,7 @@ import Map from "../utils/map";
 import EntityEditor from "../utils/map-editor/entityEditor";
 import { resetWamMaps } from "../utils/map-editor/uploader";
 import MapEditor from "../utils/mapeditor";
+import { expectWebsiteOpen } from "../utils/map-editor/website";
 import Menu from "../utils/menu";
 import { map_storage_url } from "../utils/urls";
 import { getPage } from "../utils/auth";
@@ -63,6 +64,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Select uploaded entity and move it to the map
         await EntityEditor.selectEntity(page, 0, EntityEditor.getTestAssetName());
+        await page.getByTestId("cameras-container").waitFor({ state: "detached" });
         await EntityEditor.moveAndClick(page, 5 * 32, 2.5 * 32);
 
         // Add open link interaction on uploaded asset
@@ -80,14 +82,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await EntityEditor.moveAndClick(page, 5 * 32, 2.5 * 32 - 11);
         await EntityEditor.moveAndClick(page2, 5 * 32, 2.5 * 32 - 11);
 
-        // Check if the cowebsite is opened
-        await expect(page.locator("#cowebsites-container")).toBeVisible();
-        await expect(page2.locator("#cowebsites-container")).toBeVisible();
-        // Check if the url of website is visible
-        await expect(page.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        await expect(page2.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        // Check if the iframe is visible with src https://workadventu.re/
-        expect(page.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
+        await expectWebsiteOpen(page, "https://workadventu.re");
+        await expectWebsiteOpen(page2, "https://workadventu.re");
         expect(page2.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
     });
 
@@ -114,6 +110,7 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // Select uploaded entity and move it to the map
         await EntityEditor.selectEntity(page, 0, EntityEditor.getTestAssetName() + "OddSize");
+        await page.getByTestId("cameras-container").waitFor({ state: "detached" });
         await EntityEditor.moveAndClick(page, 4 * 32, 3.5 * 32);
 
         // Add open link interaction on uploaded asset
@@ -132,14 +129,8 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         await EntityEditor.moveAndClick(page2, 4 * 32, 3.5 * 32);
 
-        // Check if the cowebsite is opened
-        await expect(page.locator("#cowebsites-container")).toBeVisible();
-        await expect(page2.locator("#cowebsites-container")).toBeVisible();
-        // Check that the url of website is visible
-        await expect(page.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        await expect(page2.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        // Check that the iframe is visible with src https://workadventu.re/
-        expect(page.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
+        await expectWebsiteOpen(page, "https://workadventu.re");
+        await expectWebsiteOpen(page2, "https://workadventu.re");
         expect(page2.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
     });
 

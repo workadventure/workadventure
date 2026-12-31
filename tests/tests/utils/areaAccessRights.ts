@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
-import { expect } from "@playwright/test";
 import AreaEditor from "./map-editor/areaEditor";
 import EntityEditor from "./map-editor/entityEditor";
 import MapEditor from "./mapeditor";
+import { expectWebsiteOpen } from "./map-editor/website";
 import Menu from "./menu";
 
 interface Coordinates {
@@ -37,39 +37,26 @@ class AreaAccessRights {
     }
 
     async openEntityEditorAndAddEntityWithOpenLinkPropertyOutsideArea(page: Page) {
-        await MapEditor.openEntityEditor(page);
-        await EntityEditor.selectEntity(page, 0, "coffee");
-        await EntityEditor.moveAndClick(page, this.entityPositionOutsideArea.x, this.entityPositionOutsideArea.y);
-        await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, this.entityPositionOutsideArea.x, this.entityPositionOutsideArea.y);
-        await EntityEditor.addProperty(page, "openWebsite");
-        await page.getByPlaceholder("https://workadventu.re").first().fill("https://workadventu.re");
-        await Menu.closeMapEditor(page);
-        await EntityEditor.moveAndClick(page, this.entityPositionOutsideArea.x, this.entityPositionOutsideArea.y);
-        // Check that the cowebsite is opened
-        await expect(page.locator("#cowebsites-container")).toBeVisible();
-        // Check that the url of website is visible
-        await expect(page.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        // Check that the iframe is visible with src https://workadventu.re/
-        expect(page.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
+        await this.addWebsiteEntity(page, this.entityPositionOutsideArea);
     }
 
     async openEntityEditorAndAddEntityWithOpenLinkPropertyInsideArea(page: Page) {
+        await this.addWebsiteEntity(page, this.entityPositionInArea);
+    }
+
+    private async addWebsiteEntity(page: Page, { x, y }: Coordinates) {
         await MapEditor.openEntityEditor(page);
         await EntityEditor.selectEntity(page, 0, "coffee");
-        await EntityEditor.moveAndClick(page, this.entityPositionInArea.x, this.entityPositionInArea.y);
+        // The initial camera preview shifts the map when it disappears. Let it close before placing the object.
+        await page.getByTestId("cameras-container").waitFor({ state: "detached" });
+        await EntityEditor.moveAndClick(page, x, y);
         await EntityEditor.clearEntitySelection(page);
-        await EntityEditor.moveAndClick(page, this.entityPositionInArea.x, this.entityPositionInArea.y);
+        await EntityEditor.moveAndClick(page, x, y);
         await EntityEditor.addProperty(page, "openWebsite");
         await page.getByPlaceholder("https://workadventu.re").first().fill("https://workadventu.re");
         await Menu.closeMapEditor(page);
-        await EntityEditor.moveAndClick(page, this.entityPositionInArea.x, this.entityPositionInArea.y);
-        // Check that the cowebsite is opened
-        await expect(page.locator("#cowebsites-container")).toBeVisible();
-        // Check that the url of website is visible
-        await expect(page.locator("#cowebsites-container")).toContainText("https://workadventu.re");
-        // Check that the iframe is visible with src https://workadventu.re/
-        expect(page.locator('iframe[src="https://workadventu.re/"]').contentFrame()).toBeTruthy();
+        await EntityEditor.moveAndClick(page, x, y);
+        await expectWebsiteOpen(page, "https://workadventu.re");
     }
 }
 

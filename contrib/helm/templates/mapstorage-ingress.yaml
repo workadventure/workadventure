@@ -1,4 +1,45 @@
-{{- if and (or .Values.ingress.enabled .Values.mapstorage.ingress.enabled) (not .Values.singleDomain) -}}
+{{- if and .Values.singleDomain .Values.server.enabled .Values.ingress.enabled -}}
+{{- $matches := list (dict "path" "/map-storage" "type" "Prefix") -}}
+{{- if .Values.ingress.traefikStripPrefix -}}
+{{- $matches = list (dict "path" "/map-storage" "type" "Exact") (dict "path" "/map-storage/" "type" "Prefix") -}}
+{{- else if include "workadventure.nginxRegex" . -}}
+{{- $matches = list (dict "path" "/map-storage(/|$)" "type" "ImplementationSpecific") -}}
+{{- end -}}
+{{- /* Rust removes PATH_PREFIX itself. Keep a nested map-storage directory intact. */ -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "workadventure.fullname" $ }}-mapstorage
+  labels:
+    {{- include "workadventure.labels" . | nindent 4 }}
+  {{- with (include "workadventure.preservedPathAnnotations" . | fromYaml) }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    - hosts:
+        - {{ .Values.domainName | quote }}
+      secretName: {{ .Values.ingress.secretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.domainName | quote }}
+      http:
+        paths:
+          {{- range $match := $matches }}
+          - path: {{ $match.path | quote }}
+            pathType: {{ $match.type }}
+            backend:
+              service:
+                name: {{ include "workadventure.fullname" $ }}-mapstorage
+                port:
+                  number: {{ $.Values.mapstorage.service.port }}
+          {{- end }}
+{{- else if and (or .Values.ingress.enabled .Values.mapstorage.ingress.enabled) (not .Values.singleDomain) -}}
 {{- $fullName := include "workadventure.fullname" . -}}
 {{- $annotations := dict -}}
 {{- with .Values.mapstorage.ingress.annotations -}}

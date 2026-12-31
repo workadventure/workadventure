@@ -1,0 +1,892 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "WorkAdventure Pusher",
+    "version": "1.0.0"
+  },
+  "components": {
+    "schemas": {
+      "MatrixRoomPropertyData": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "buttonLabel": {
+            "type": "string"
+          },
+          "hideButtonLabel": {
+            "type": "boolean"
+          },
+          "resourceUrl": {
+            "type": "string"
+          },
+          "serverData": {
+            "type": "object",
+            "properties": {
+              "matrixRoomId": {
+                "type": "string"
+              }
+            }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "matrixRoomPropertyData"
+            ]
+          },
+          "shouldOpenAutomatically": {
+            "type": "boolean"
+          },
+          "displayName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "shouldOpenAutomatically",
+          "displayName"
+        ]
+      },
+      "SaveName": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "roomUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "roomUrl"
+        ]
+      },
+      "SaveTextures": {
+        "type": "object",
+        "properties": {
+          "textures": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roomUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "textures",
+          "roomUrl"
+        ]
+      },
+      "SaveCompanionTexture": {
+        "type": "object",
+        "properties": {
+          "texture": {
+            "type": "string",
+            "nullable": true
+          },
+          "roomUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "texture",
+          "roomUrl"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/save-name": {
+      "post": {
+        "description": "Save the user's display name.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Request accepted."
+          },
+          "400": {
+            "description": "Invalid request body."
+          },
+          "401": {
+            "description": "Missing user identity."
+          }
+        }
+      }
+    },
+    "/save-textures": {
+      "post": {
+        "description": "Save the user's character textures.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTextures"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Request accepted."
+          },
+          "400": {
+            "description": "Invalid request body."
+          },
+          "401": {
+            "description": "Missing user identity."
+          }
+        }
+      }
+    },
+    "/save-companion-texture": {
+      "post": {
+        "description": "Save the user's companion texture or clear it with null.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCompanionTexture"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Request accepted."
+          },
+          "400": {
+            "description": "Invalid request body."
+          },
+          "401": {
+            "description": "Missing user identity."
+          }
+        }
+      }
+    },
+    "/ping": {
+      "get": {
+        "description": "Returns a \"pong\" message. This endpoint can be useful to check if the application is alive.",
+        "produces": [
+          "text/plain;charset=UTF-8"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "example": "pong"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "description": "Returns \"ready\" once the pusher can serve pages. When ASSETS_URL is set, this waits for the index.html template of the front container. Use it as a readiness probe (and /ping as a liveness probe).",
+        "produces": [
+          "text/plain;charset=UTF-8"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "503": {
+            "description": "The front template is not loaded yet"
+          }
+        }
+      }
+    },
+    "/ping-back": {
+      "get": {
+        "description": "Returns a \"pong\" message if all back servers could be reached.",
+        "produces": [
+          "text/plain;charset=UTF-8"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "example": "pong"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "One or more back servers are unreachable",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "example": "ko"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/roomArea": {
+      "post": {
+        "summary": "Create a Matrix room for an area",
+        "tags": [
+          "MatrixRoomArea"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatrixRoomPropertyData"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Area property with the new Matrix room ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatrixRoomPropertyData"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid room property."
+          },
+          "500": {
+            "description": "Matrix room creation failed."
+          }
+        }
+      },
+      "patch": {
+        "summary": "Rename the Matrix room if provisioned",
+        "tags": [
+          "MatrixRoomArea"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatrixRoomPropertyData"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Room name updated successfully."
+          },
+          "400": {
+            "description": "Invalid room property."
+          },
+          "500": {
+            "description": "Matrix room rename failed."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove the Matrix room if provisioned",
+        "tags": [
+          "MatrixRoomArea"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatrixRoomPropertyData"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Room removed or already unprovisioned."
+          },
+          "400": {
+            "description": "Invalid room property."
+          },
+          "500": {
+            "description": "Matrix room removal failed."
+          }
+        }
+      }
+    },
+    "/map": {
+      "get": {
+        "description": "Returns a map mapping map name to file name of the map",
+        "produces": [
+          "application/json"
+        ],
+        "parameters": [
+          {
+            "name": "playUri",
+            "in": "query",
+            "description": "The full URL of WorkAdventure to load this map",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "authToken",
+            "in": "query",
+            "description": "The authentication token",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The details of the map",
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/MapDetailsData"
+                },
+                {
+                  "$ref": "#/definitions/RoomRedirect"
+                }
+              ]
+            }
+          },
+          "401": {
+            "description": "Error while retrieving the data because you are not authorized",
+            "schema": {
+              "$ref": "#/definitions/ErrorApiRedirectData"
+            }
+          },
+          "403": {
+            "description": "Error while retrieving the data because you are not authorized",
+            "schema": {
+              "$ref": "#/definitions/ErrorApiUnauthorizedData"
+            }
+          },
+          "404": {
+            "description": "Error while retrieving the data",
+            "schema": {
+              "$ref": "#/definitions/ErrorApiErrorData"
+            }
+          }
+        }
+      }
+    },
+    "/login-screen": {
+      "get": {
+        "description": "Redirects the user to the OpenID login screen",
+        "parameters": [
+          {
+            "name": "nonce",
+            "in": "query",
+            "description": "todo",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "todo",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "playUri",
+            "in": "query",
+            "description": "todo",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirects the user to the OpenID login screen"
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "description": "TODO",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "todo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "description": "todo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "description": "todo",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "playUri",
+            "in": "query",
+            "description": "todo",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response to the /me endpoint",
+            "schema": {
+              "$ref": "#/definitions/MeResponse"
+            }
+          },
+          "401": {
+            "description": "Thrown when the token is invalid"
+          }
+        }
+      }
+    },
+    "/openid-callback": {
+      "get": {
+        "description": "This endpoint is meant to be called by the OpenID provider after the OpenID provider handles a login attempt. The OpenID provider redirects the browser to this endpoint.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "A unique code to be exchanged for an authentication token",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "description": "todo",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirects to play once authentication is done, unless we use an AdminAPI (in this case, we redirect to the AdminAPI with same parameters)"
+          }
+        }
+      }
+    },
+    "/matrix-callback": {
+      "get": {
+        "description": "This endpoint is meant to be called by the Matrix server (Synapse) after the OpenID provider connected to Synapse handles a login attempt. Synapse redirects the browser to this endpoint.",
+        "parameters": [
+          {
+            "name": "loginToken",
+            "in": "query",
+            "description": "A unique token that can be exchanged for a Matrix authentication token",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirects to play once authentication is done."
+          }
+        }
+      }
+    },
+    "/anonymLogin": {
+      "post": {
+        "description": "Generates an \"anonymous\" JWT token allowing to connect to WorkAdventure anonymously.",
+        "responses": {
+          "200": {
+            "description": "The details of the logged user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "authToken": {
+                      "type": "string",
+                      "description": "A unique identification JWT token"
+                    },
+                    "userUuid": {
+                      "type": "string",
+                      "description": "Unique user ID"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Anonymous login is disabled at the configuration level (environment variable DISABLE_ANONYMOUS = true)"
+          }
+        }
+      }
+    },
+    "/profile-callback": {
+      "get": {
+        "description": "???",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "description": "A JWT authentication token ???",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "playUri",
+            "in": "query",
+            "description": "Room URL of the current virtual place",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirects the user to the profile screen of the admin"
+          }
+        }
+      }
+    },
+    "/logout-callback": {
+      "get": {
+        "description": "TODO",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "description": "todo",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "TODO"
+          }
+        }
+      }
+    },
+    "/logout": {
+      "get": {
+        "description": "TODO",
+        "responses": {
+          "302": {
+            "description": "Redirects the user to the OpenID logout screen"
+          }
+        }
+      }
+    },
+    "/room/refresh": {
+      "post": {
+        "description": "Requests a refresh of the specified room.",
+        "tags": [
+          "Admin endpoint"
+        ],
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roomId"
+                ],
+                "properties": {
+                  "roomId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Refresh accepted."
+          },
+          "400": {
+            "description": "Missing or invalid room ID."
+          },
+          "503": {
+            "description": "Refresh delivery failed or timed out."
+          }
+        }
+      }
+    },
+    "/message": {
+      "post": {
+        "description": "Sends an announcement or capacity warning once per distinct room ID in this request.",
+        "tags": [
+          "Admin endpoint"
+        ],
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text",
+                  "type",
+                  "targets"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "message",
+                      "capacity"
+                    ]
+                  },
+                  "targets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "example": "https://play.workadventu.re/@/foo/bar/baz"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns \"ok\" after dispatch."
+          },
+          "400": {
+            "description": "Invalid message body. No rooms have been notified."
+          }
+        }
+      }
+    },
+    "/rooms": {
+      "get": {
+        "description": "Returns the list of all rooms, along the number of users in each room.",
+        "tags": [
+          "Admin endpoint"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": true,
+            "type": "string",
+            "description": "The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Will always return \"ok\".",
+            "example": "{\"https://workadventu.re/@/company/world/room\": 24}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/global/event": {
+      "post": {
+        "description": "Sends a scripting API event to ALL rooms.",
+        "tags": [
+          "Admin endpoint"
+        ],
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "type": "string",
+            "description": "The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)"
+          },
+          {
+            "name": "name",
+            "in": "body",
+            "description": "The name of the event",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "data",
+            "in": "body",
+            "description": "The payload of the event",
+            "required": false,
+            "type": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "array"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Will always return \"ok\".",
+            "example": "ok"
+          }
+        }
+      }
+    },
+    "/external-module/event": {
+      "post": {
+        "description": "Sends a module event to all tabs of one recipient in one room.",
+        "tags": [
+          "Admin endpoint"
+        ],
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "required": [
+                      "roomId",
+                      "moduleId",
+                      "recipientUuid",
+                      "message"
+                    ],
+                    "properties": {
+                      "roomId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "moduleId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "recipientUuid": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "nullable": true
+                          },
+                          {
+                            "type": "array",
+                            "items": {}
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Event accepted."
+          },
+          "400": {
+            "description": "Missing or invalid parameters."
+          },
+          "500": {
+            "description": "External module delivery incomplete."
+          },
+          "503": {
+            "description": "Delivery timed out."
+          }
+        }
+      }
+    }
+  },
+  "tags": []
+}

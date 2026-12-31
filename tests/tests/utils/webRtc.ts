@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, WebSocket } from "@playwright/test";
 import { expect } from "@playwright/test";
 
 type WebRtcUnilateralDestroyResult = {
@@ -166,67 +166,37 @@ export function triggerWebRtcUnilateralDestroyRetry(page: Page): Promise<WebRtcU
 }
 
 /**
- * [E2E TEST] Forces a LiveKit WebSocket close to test the reconnection mechanism.
- * @returns Information about the triggered close, or null if no LiveKit connection found
+ * Install before the meeting starts. LiveKit can resume signaling without losing any remote
+ * participants, so observe the socket that actually carried server frames across the retry.
  */
-export function triggerLivekitRetry(page: Page): Promise<{ spaceName: string; closed: boolean } | null> {
-    return page.evaluate(() => window.e2eHooks.testLivekitRetry());
-}
-
-/**
- * Waits for LiveKit connection count to drop below the initial count, confirming disconnection occurred.
- * Polls the connection count until it drops or times out.
- * @param initialCount - The initial connection count before triggering failure
- * @param timeout - Maximum time to wait for disconnection (default: 10s)
- * @returns true if disconnection was observed, rejects if timeout
- */
-export async function waitForLivekitDisconnection(
-    page: Page,
-    initialCount: number,
-    timeout = 10_000,
-): Promise<boolean> {
-    const startTime = Date.now();
-    while (Date.now() - startTime < timeout) {
-        const count = await getLivekitConnectionsCount(page);
-        if (count < initialCount) {
-            return true;
+export function watchLivekitSignaling(page: Page) {
+    let active: WebSocket | undefined;
+    const observe = (socket: WebSocket) => {
+        if (/\/rtc(\/v\d+)?$/.test(new URL(socket.url()).pathname)) {
+            socket.once("framereceived", () => {
+                active = socket;
+            });
         }
-        await new Promise<void>((resolve) => {
-            setTimeout(resolve, 50);
-        });
-    }
-    throw new Error(`LiveKit disconnection not observed within ${timeout}ms (initial: ${initialCount})`);
-}
+    };
+    page.on("websocket", observe);
 
-/**
- * Triggers a LiveKit failure and verifies the full disconnect/reconnect cycle.
- * @param page - The page to trigger the failure on
- * @param expectedCount - The expected connection count after reconnection
- * @param disconnectionTimeout - Time to wait for disconnection (default: 10s)
- * @param reconnectionTimeout - Time to wait for reconnection (default: 60s)
- * @returns Object with disconnectionObserved flag and the trigger result
- */
-export async function triggerLivekitRetryAndVerifyReconnection(
-    page: Page,
-    expectedCount: number,
-    disconnectionTimeout = 10_000,
-    reconnectionTimeout = 60_000,
-): Promise<{ disconnectionObserved: boolean; result: { spaceName: string; closed: boolean } | null }> {
-    // Get initial count before triggering failure
-    const initialCount = await getLivekitConnectionsCount(page);
-
-    // Trigger the failure
-    const result = await triggerLivekitRetry(page);
-
-    if (!result || !result.closed) {
-        return { disconnectionObserved: false, result };
-    }
-
-    // Wait for disconnection (count drops below initial)
-    const disconnectionObserved = await waitForLivekitDisconnection(page, initialCount, disconnectionTimeout);
-
-    // Wait for reconnection (count goes back to expected value)
-    await expectLivekitConnectionsCountToBe(page, expectedCount, reconnectionTimeout);
-
-    return { disconnectionObserved, result };
+    return async function reconnect() {
+        try {
+            const original = active;
+            if (!original || original.isClosed()) {
+                throw new Error("No active LiveKit signaling socket before retry");
+            }
+            const result = await page.evaluate(() => window.e2eHooks.testLivekitRetry());
+            expect(result?.closed).toBe(true);
+            await expect.poll(() => original.isClosed(), { timeout: 10_000 }).toBe(true);
+            await expect
+                .poll(() => active !== original && active?.isClosed() === false, {
+                    message: "A replacement LiveKit socket receives server frames",
+                    timeout: 60_000,
+                })
+                .toBe(true);
+        } finally {
+            page.off("websocket", observe);
+        }
+    };
 }

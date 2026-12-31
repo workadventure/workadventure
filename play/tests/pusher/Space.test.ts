@@ -71,6 +71,7 @@ describe("Space", () => {
             const mockSpaceToFrontDispatcherFactory = (space: Space, eventProcessor: EventProcessor) =>
                 ({
                     notifyMeAddUser: mockNotifyMeAddUser,
+                    waitForInit: vi.fn().mockResolvedValue(undefined),
                     notifyMeInit: mockNotifyMeInit,
                 }) as unknown as SpaceToFrontDispatcher;
 
@@ -205,7 +206,39 @@ describe("Space", () => {
             expect(mockNotifyMeAddUser).not.toHaveBeenCalled();
         });
 
-        // notifyMeInit waits for the back's init message. If the user leaves or unwatches during that wait,
+        it.each([false, true])("only initializes the current watch after unwatch (rewatch: %s)", async (rewatch) => {
+            const addUserToNotify = vi.fn();
+            const space = new Space(
+                "world.hall",
+                "hall",
+                new EventProcessor(),
+                FilterType.ALL_USERS,
+                vi.fn(),
+                mock<SpaceConnectionInterface>(),
+                "world",
+                [],
+                () => mock<SpaceToBackForwarder>({ addUserToNotify }),
+            );
+            const emitInBatch = vi.fn();
+            const socket = mock<PusherWebSocket>({ emitInBatch, getUserData: vi.fn().mockReturnValue({ userId: 1 }) });
+            const user = { ...SpaceUser.fromPartial({ spaceUserId: "alice" }), lowercaseName: "alice" };
+            space._localConnectedUserWithSpaceUser.set(socket, user);
+            space._localConnectedUser.set("alice", socket);
+            const first = space.handleWatch(socket);
+            space.handleUnwatch(socket);
+            const second = rewatch ? space.handleWatch(socket) : undefined;
+            space.dispatcher.handleMessage({
+                message: {
+                    $case: "initSpaceUsersMessage",
+                    initSpaceUsersMessage: { spaceName: space.name, users: [], metadata: "{}", state: "" },
+                },
+            });
+            await Promise.all([first, second]);
+            expect(emitInBatch).toHaveBeenCalledTimes(rewatch ? 1 : 0);
+            expect(addUserToNotify).toHaveBeenCalledTimes(rewatch ? 1 : 0);
+        });
+
+        // The first watch waits for the back's init message. If the user leaves or unwatches during that wait,
         // the back has already dropped them: forwarding the addUserToNotify would resurrect them in the
         // back's "users to notify" list until this pusher disconnects.
         describe("when the init is still pending", () => {
@@ -233,7 +266,8 @@ describe("Space", () => {
                     () => ({ addUserToNotify: mockAddUserToNotify }) as unknown as SpaceToBackForwarder,
                     () =>
                         ({
-                            notifyMeInit: vi.fn().mockReturnValue(initPromise),
+                            waitForInit: vi.fn().mockReturnValue(initPromise),
+                            notifyMeInit: vi.fn(),
                         }) as unknown as SpaceToFrontDispatcher,
                 );
 

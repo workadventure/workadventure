@@ -1,5 +1,5 @@
-import type { SubMessage, PusherToBackSpaceMessage } from "@workadventure/messages";
-import { SpaceUser } from "@workadventure/messages";
+import type { BackToPusherSpaceMessage, SubMessage, PusherToBackSpaceMessage } from "@workadventure/messages";
+import { FilterType, SpaceUser } from "@workadventure/messages";
 import { describe, it, vi, expect } from "vitest";
 import { mock } from "vitest-mock-extended";
 import { emptySpaceState } from "@workadventure/shared-utils";
@@ -7,57 +7,263 @@ import { EventProcessor } from "../../src/pusher/models/EventProcessor";
 import type { SpaceToBackForwarder } from "../../src/pusher/models/SpaceToBackForwarder";
 import { SpaceToFrontDispatcher } from "../../src/pusher/models/SpaceToFrontDispatcher";
 import type { BackSpaceConnection } from "../../src/pusher/models/Websocket/SocketData";
-import type { Space } from "../../src/pusher/models/Space";
+import { Space } from "../../src/pusher/models/Space";
+import type { SpaceConnectionInterface } from "../../src/pusher/models/SpaceConnection";
 import type { PusherWebSocket } from "../../src/pusher/services/PusherWebSocket";
+
+vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
+
+function connectedSpace(filterType = FilterType.ALL_USERS) {
+    const emitInBatch = vi.fn<(message: SubMessage) => void>();
+    const socket = mock<PusherWebSocket>({ emitInBatch });
+    const member = { ...SpaceUser.fromPartial({ spaceUserId: "local", name: "Alice" }), lowercaseName: "alice" };
+    const space = new Space(
+        "world.hall",
+        "hall",
+        new EventProcessor(),
+        filterType,
+        vi.fn(),
+        mock<SpaceConnectionInterface>(),
+        "world",
+    );
+    space.users.set("local", member);
+    space._localConnectedUser.set("local", socket);
+    space._localConnectedUserWithSpaceUser.set(socket, member);
+    space._localWatchers.add("local");
+    return { dispatcher: space.dispatcher, space, socket, emitInBatch };
+}
+
+describe("avatar updates", () => {
+    it.each(["init", "add"] as const)("replaces local layers during %s and subsequent updates", (action) => {
+        const { dispatcher, space, socket } = connectedSpace();
+        const local = space._localConnectedUserWithSpaceUser.get(socket);
+        if (!local) throw new Error("missing local member");
+        local.characterTextures = [{ id: "old", url: "old.png" }];
+        space.users.clear();
+        const spaceName = space.name;
+        const user = SpaceUser.fromPartial({
+            spaceUserId: "local",
+            characterTextures: [
+                { id: "body", url: "body.png" },
+                { id: "hat", url: "hat.png" },
+            ],
+        });
+        if (action === "init") {
+            dispatcher.handleMessage({
+                message: {
+                    $case: "initSpaceUsersMessage",
+                    initSpaceUsersMessage: { spaceName, users: [user], metadata: "{}", state: "" },
+                },
+            });
+        } else {
+            dispatcher.handleMessage({
+                message: { $case: "addSpaceUserMessage", addSpaceUserMessage: { spaceName, user } },
+            });
+        }
+        expect(space.users.get("local")).toBe(local);
+        expect(local.characterTextures).toEqual(user.characterTextures);
+
+        for (const characterTextures of [[{ id: "robot", url: "robot.png" }], []]) {
+            dispatcher.handleMessage({
+                message: {
+                    $case: "updateSpaceUserMessage",
+                    updateSpaceUserMessage: {
+                        spaceName,
+                        user: SpaceUser.fromPartial({ spaceUserId: "local", characterTextures }),
+                        updateMask: ["characterTextures"],
+                    },
+                },
+            });
+            expect(local.characterTextures).toEqual(characterTextures);
+        }
+    });
+});
+
+describe("live streaming with audience feedback", () => {
+    it("keeps role changes consistent with a fresh participant list", () => {
+        const { space, dispatcher, emitInBatch, socket } = connectedSpace(
+            FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK,
+        );
+        const local = space.users.get("local");
+        if (!local) throw new Error("missing observer");
+        local.attendeesState = true;
+        const listener = SpaceUser.fromPartial({ spaceUserId: "listener", attendeesState: true });
+        const host = SpaceUser.fromPartial({ spaceUserId: "host", megaphoneState: true });
+        space.users.set("listener", { ...listener, lowercaseName: "listener" });
+        space.users.set("host", { ...host, lowercaseName: "host" });
+
+        const expectList = (ids: string[]) => {
+            dispatcher.notifyMeInit(socket);
+            expect(emitInBatch.mock.lastCall?.[0]).toMatchObject({
+                message: {
+                    initSpaceUsersMessage: { users: ids.map((spaceUserId) => ({ spaceUserId })) },
+                },
+            });
+            emitInBatch.mockClear();
+        };
+        const expectChange = (action: "add" | "remove") => {
+            const emitted = emitInBatch.mock.calls.map(([entry]) => {
+                const message = entry.message;
+                if (message?.$case === "addSpaceUserMessage")
+                    return ["add", message.addSpaceUserMessage.user?.spaceUserId];
+                if (message?.$case === "removeSpaceUserMessage")
+                    return ["remove", message.removeSpaceUserMessage.spaceUserId];
+                return [message?.$case];
+            });
+            expect(emitted).toEqual([
+                [action, "local"],
+                [action, "listener"],
+            ]);
+            emitInBatch.mockClear();
+        };
+        const setSpeaker = (megaphoneState: boolean) => {
+            dispatcher.handleMessage({
+                message: {
+                    $case: "updateSpaceUserMessage",
+                    updateSpaceUserMessage: {
+                        spaceName: space.name,
+                        user: SpaceUser.fromPartial({ spaceUserId: "local", megaphoneState }),
+                        updateMask: ["megaphoneState"],
+                    },
+                },
+            });
+        };
+
+        expectList(["host"]);
+        setSpeaker(true);
+        expectChange("add");
+        expectList(["local", "listener", "host"]);
+        setSpeaker(false);
+        expectChange("remove");
+        expectList(["host"]);
+        setSpeaker(true);
+        expectChange("add");
+        dispatcher.handleMessage({
+            message: {
+                $case: "removeSpaceUserMessage",
+                removeSpaceUserMessage: { spaceName: space.name, spaceUserId: "local" },
+            },
+        });
+        expectChange("remove");
+        expectList(["host"]);
+
+        dispatcher.handleMessage({
+            message: {
+                $case: "addSpaceUserMessage",
+                addSpaceUserMessage: {
+                    spaceName: space.name,
+                    user: SpaceUser.fromPartial({ spaceUserId: "local", megaphoneState: true }),
+                },
+            },
+        });
+        expectChange("add");
+        expectList(["listener", "host", "local"]);
+    });
+});
+
+describe("late and invalid space events", () => {
+    const remote = SpaceUser.fromPartial({ spaceUserId: "remote", name: "Bob" });
+    const spaceName = "world.hall";
+    const mute = { event: { $case: "muteVideo", muteVideo: { force: false } } } as const;
+
+    it.each<NonNullable<BackToPusherSpaceMessage["message"]>>([
+        {
+            $case: "addSpaceUserMessage",
+            addSpaceUserMessage: {
+                spaceName,
+                user: SpaceUser.fromPartial({ spaceUserId: "local", name: "Duplicate" }),
+            },
+        },
+        {
+            $case: "updateSpaceUserMessage",
+            updateSpaceUserMessage: { spaceName, user: remote, updateMask: ["name"] },
+        },
+        { $case: "removeSpaceUserMessage", removeSpaceUserMessage: { spaceName, spaceUserId: "remote" } },
+        {
+            $case: "privateEvent",
+            privateEvent: { spaceName, sender: remote, receiverUserId: "gone", spaceEvent: mute },
+        },
+    ])("ignores a stale $case without changing membership or notifying the client", (message) => {
+        const { dispatcher, space, emitInBatch } = connectedSpace();
+        const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            dispatcher.handleMessage({ message });
+            expect(warning).toHaveBeenCalledOnce();
+            expect(Array.from(space.users.keys())).toEqual(["local"]);
+            expect(space.users.get("local")?.name).toBe("Alice");
+            expect(emitInBatch).not.toHaveBeenCalled();
+        } finally {
+            warning.mockRestore();
+        }
+    });
+
+    it.each<NonNullable<BackToPusherSpaceMessage["message"]>>([
+        { $case: "pingMessage", pingMessage: {} },
+        { $case: "publicEvent", publicEvent: { spaceName, senderUserId: "remote", spaceEvent: { event: undefined } } },
+        {
+            $case: "privateEvent",
+            privateEvent: { spaceName, sender: remote, receiverUserId: "local", spaceEvent: { event: undefined } },
+        },
+    ])("reports an invalid $case on the server without emitting a client error", (message) => {
+        const { dispatcher, emitInBatch } = connectedSpace();
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            dispatcher.handleMessage({ message });
+            expect(error).toHaveBeenCalledWith(expect.any(Error));
+            expect(emitInBatch).not.toHaveBeenCalled();
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    it("does not send a pending state snapshot to a replacement membership", async () => {
+        const { dispatcher, space, socket, emitInBatch } = connectedSpace();
+        const pending = dispatcher.notifyMeState(socket);
+        space._localConnectedUserWithSpaceUser.set(socket, { ...remote, lowercaseName: "bob" });
+        dispatcher.handleMessage({
+            message: {
+                $case: "initSpaceUsersMessage",
+                initSpaceUsersMessage: { spaceName, users: [], metadata: "{}", state: "" },
+            },
+        });
+        await pending;
+        expect(emitInBatch).not.toHaveBeenCalled();
+    });
+
+    it("delivers a public event from a sender outside the local user list", () => {
+        const { dispatcher, emitInBatch } = connectedSpace();
+        const spaceEvent = {
+            event: { $case: "spaceIsTyping" as const, spaceIsTyping: { isTyping: true, characterTextures: [] } },
+        };
+        dispatcher.handleMessage({
+            message: { $case: "publicEvent", publicEvent: { spaceName, senderUserId: "remote", spaceEvent } },
+        });
+        expect(emitInBatch).toHaveBeenCalledExactlyOnceWith({
+            message: { $case: "publicEvent", publicEvent: { spaceName: "hall", senderUserId: "remote", spaceEvent } },
+        });
+    });
+
+    it("delivers the private sender snapshot even if the sender has since left", () => {
+        const { dispatcher, emitInBatch } = connectedSpace();
+        dispatcher.handleMessage({
+            message: {
+                $case: "privateEvent",
+                privateEvent: { spaceName, sender: remote, receiverUserId: "local", spaceEvent: mute },
+            },
+        });
+        expect(emitInBatch).toHaveBeenCalledOnce();
+        expect(emitInBatch.mock.calls[0][0]).toMatchObject({
+            message: {
+                $case: "privateEvent",
+                privateEvent: { spaceName: "hall", sender: remote, receiverUserId: "local", spaceEvent: mute },
+            },
+        });
+    });
+});
 
 describe("SpaceToFrontDispatcher", () => {
     describe("handleMessage", () => {
         describe("addSpaceUserMessage", () => {
-            it.skip("should throw when the space user already exists", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn();
-
-                const mockSocket = mock<PusherWebSocket>({
-                    emitInBatch: mockEmitInBatch,
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                    }),
-                });
-
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>([["foo_1", spaceUser]]),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "addSpaceUserMessage",
-                        addSpaceUserMessage: {
-                            spaceName: "test",
-                            user: spaceUser,
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: User foo_1 already exists in space test",
-                        },
-                    },
-                });
-            });
-
             it("should notify all users", () => {
                 const callbackMap = new Map<string, (...args: unknown[]) => void>();
 
@@ -114,52 +320,6 @@ describe("SpaceToFrontDispatcher", () => {
             });
         });
         describe("updateSpaceUserMessage", () => {
-            it.skip("should throw error when user not found in space", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn();
-
-                const mockSocket = mock<PusherWebSocket>({
-                    emitInBatch: mockEmitInBatch,
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                    }),
-                });
-
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>(),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "updateSpaceUserMessage",
-                        updateSpaceUserMessage: {
-                            spaceName: "test",
-                            user: spaceUser,
-                            updateMask: [],
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: User not found in this space foo_1",
-                        },
-                    },
-                });
-            });
-
             it("should notify all users", () => {
                 const callbackMap = new Map<string, (...args: unknown[]) => void>();
 
@@ -228,51 +388,6 @@ describe("SpaceToFrontDispatcher", () => {
             });
         });
         describe("removeSpaceUserMessage", () => {
-            it.skip("should throw error when user not found in space", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn();
-
-                const mockSocket = mock<PusherWebSocket>({
-                    emitInBatch: mockEmitInBatch,
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                    }),
-                });
-
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>(),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "removeSpaceUserMessage",
-                        removeSpaceUserMessage: {
-                            spaceName: "test",
-                            spaceUserId: "foo_1",
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: User not found in this space foo_1",
-                        },
-                    },
-                });
-            });
-
             it("should notify all users", () => {
                 const callbackMap = new Map<string, (...args: unknown[]) => void>();
 
@@ -437,7 +552,12 @@ describe("SpaceToFrontDispatcher", () => {
                 });
 
                 const newcomerEmitInBatch = vi.fn();
-                await spaceDispatcher.notifyMeState(mock<PusherWebSocket>({ emitInBatch: newcomerEmitInBatch }));
+                const newcomer = mock<PusherWebSocket>({ emitInBatch: newcomerEmitInBatch });
+                mockSpace._localConnectedUserWithSpaceUser.set(newcomer, {
+                    ...SpaceUser.fromPartial({ spaceUserId: "new" }),
+                    lowercaseName: "new",
+                });
+                await spaceDispatcher.notifyMeState(newcomer);
                 expect(newcomerEmitInBatch).toHaveBeenCalledWith({
                     message: {
                         $case: "spaceStatePatchMessage",
@@ -451,51 +571,6 @@ describe("SpaceToFrontDispatcher", () => {
             });
         });
 
-        describe("pingMessage", () => {
-            it.skip("should throw error because it should not be received by the dispatcher - pingMessage should be handle by the space class", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn().mockImplementation((message: SubMessage) => {});
-
-                const mockSocket = mock<PusherWebSocket>({
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                        emitInBatch: mockEmitInBatch,
-                    }),
-                });
-
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>(),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "pingMessage",
-                        pingMessage: {
-                            spaceName: "test",
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: pingMessage should not be received by the dispatcher",
-                        },
-                    },
-                });
-            });
-        });
         describe("kickOffMessage", () => {
             it("should forward the message to the space back", () => {
                 const spaceUser = SpaceUser.fromPartial({
@@ -546,113 +621,6 @@ describe("SpaceToFrontDispatcher", () => {
             });
         });
         describe("publicEvent", () => {
-            it.skip("should throw error if the event is not defined", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn().mockImplementation((message: SubMessage) => {});
-
-                const mockSocket = mock<PusherWebSocket>({
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                        emitInBatch: mockEmitInBatch,
-                    }),
-                });
-
-                const mockForwardToBackFunction = vi.fn().mockImplementation((message: PusherToBackSpaceMessage) => {});
-                const mockForwarder = mock<SpaceToBackForwarder>({
-                    forwardMessageToSpaceBack: mockForwardToBackFunction,
-                });
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>([["foo_1", spaceUser]]),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                    forwarder: mockForwarder,
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "publicEvent",
-                        publicEvent: {
-                            spaceName: "test",
-                            senderUserId: "foo_1",
-                            spaceEvent: {
-                                event: undefined,
-                            },
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: { message: "An error occurred in pusher connection to back: event is required" },
-                    },
-                });
-            });
-            it.skip("should throw error if the sender is not found in the space", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn().mockImplementation((message: SubMessage) => {});
-
-                const mockSocket = mock<PusherWebSocket>({
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                        emitInBatch: mockEmitInBatch,
-                    }),
-                });
-
-                const mockForwardToBackFunction = vi.fn().mockImplementation((message: PusherToBackSpaceMessage) => {});
-                const mockForwarder = mock<SpaceToBackForwarder>({
-                    forwardMessageToSpaceBack: mockForwardToBackFunction,
-                });
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>([["foo_1", spaceUser]]),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                    forwarder: mockForwarder,
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "publicEvent",
-                        publicEvent: {
-                            spaceName: "test",
-                            senderUserId: "foo_2",
-                            spaceEvent: {
-                                event: {
-                                    $case: "spaceMessage",
-                                    spaceMessage: {
-                                        message: "test",
-                                        characterTextures: [],
-                                    },
-                                },
-                            },
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: Public message sender foo_2 not found in space test",
-                        },
-                    },
-                });
-            });
             it("should forward the event to the space back", () => {
                 const spaceUser = SpaceUser.fromPartial({
                     spaceUserId: "foo_1",
@@ -746,188 +714,6 @@ describe("SpaceToFrontDispatcher", () => {
             });
         });
         describe("privateEvent", () => {
-            it.skip("should throw error if the event is not defined", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn();
-
-                const mockSocket = mock<PusherWebSocket>({
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                        emitInBatch: mockEmitInBatch,
-                    }),
-                });
-
-                const mockForwardToBackFunction = vi.fn();
-                const mockForwarder = mock<SpaceToBackForwarder>({
-                    forwardMessageToSpaceBack: mockForwardToBackFunction,
-                });
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>([["foo_1", spaceUser]]),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                    forwarder: mockForwarder,
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "privateEvent",
-                        privateEvent: {
-                            spaceName: "test",
-                            sender: SpaceUser.fromPartial({
-                                spaceUserId: "foo_1",
-                                uuid: "uuid-foo-1",
-                            }),
-                            receiverUserId: "foo_2",
-                            spaceEvent: {
-                                event: undefined,
-                            },
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: { message: "An error occurred in pusher connection to back: event is required" },
-                    },
-                });
-            });
-            it.skip("should throw error if the receiver is not found in the space", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const mockEmitInBatch = vi.fn();
-
-                const mockSocket = mock<PusherWebSocket>({
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                        emitInBatch: mockEmitInBatch,
-                    }),
-                });
-
-                const mockForwardToBackFunction = vi.fn();
-                const mockForwarder = mock<SpaceToBackForwarder>({
-                    forwardMessageToSpaceBack: mockForwardToBackFunction,
-                });
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>([["foo_1", spaceUser]]),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                    forwarder: mockForwarder,
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "privateEvent",
-                        privateEvent: {
-                            spaceName: "test",
-                            sender: SpaceUser.fromPartial({
-                                spaceUserId: "foo_1",
-                                uuid: "uuid-foo-1",
-                            }),
-                            receiverUserId: "falseReceiverId",
-                            spaceEvent: {
-                                event: {
-                                    $case: "muteVideo",
-                                    muteVideo: {
-                                        force: true,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: Private message receiver falseReceiverId not found in space test",
-                        },
-                    },
-                });
-            });
-            it.skip("should throw error if the sender is not found in the space", () => {
-                const spaceUser = SpaceUser.fromPartial({
-                    spaceUserId: "foo_1",
-                });
-
-                const spaceUser2 = SpaceUser.fromPartial({
-                    spaceUserId: "foo_2",
-                });
-
-                const mockEmitInBatch = vi.fn();
-
-                const mockSocket = mock<PusherWebSocket>({
-                    getUserData: vi.fn().mockReturnValue({
-                        spaceUser: spaceUser,
-                        emitInBatch: mockEmitInBatch,
-                    }),
-                });
-
-                const mockForwardToBackFunction = vi.fn();
-                const mockForwarder = mock<SpaceToBackForwarder>({
-                    forwardMessageToSpaceBack: mockForwardToBackFunction,
-                });
-                const mockSpace = {
-                    name: "test",
-                    users: new Map<string, SpaceUser>([
-                        ["foo_1", spaceUser],
-                        ["foo_2", spaceUser2],
-                    ]),
-                    _localConnectedUser: new Map<string, PusherWebSocket>([["foo_1", mockSocket]]),
-                    _localConnectedUserWithSpaceUser: new Map<PusherWebSocket, SpaceUser>([[mockSocket, spaceUser]]),
-                    _localWatchers: new Set<string>(),
-                    localName: "test",
-                    forwarder: mockForwarder,
-                } as unknown as Space;
-
-                const spaceDispatcher = new SpaceToFrontDispatcher(mockSpace, new EventProcessor());
-                spaceDispatcher.handleMessage({
-                    message: {
-                        $case: "privateEvent",
-                        privateEvent: {
-                            spaceName: "test",
-                            sender: SpaceUser.fromPartial({
-                                spaceUserId: "foo_1",
-                                uuid: "uuid-foo-1",
-                            }),
-                            receiverUserId: "foo_2",
-                            spaceEvent: {
-                                event: {
-                                    $case: "muteVideo",
-                                    muteVideo: {
-                                        force: true,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                });
-
-                expect(mockEmitInBatch).toHaveBeenCalledWith({
-                    message: {
-                        $case: "errorMessage",
-                        errorMessage: {
-                            message:
-                                "An error occurred in pusher connection to back: Private message sender falseSenderId not found in space test",
-                        },
-                    },
-                });
-            });
             it("should forward the event to the space back", () => {
                 const spaceUser = SpaceUser.fromPartial({
                     spaceUserId: "foo_1",

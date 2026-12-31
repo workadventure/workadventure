@@ -17,7 +17,7 @@ export class CreateEntityCommand extends Command {
     }
 
     public execute(): Promise<void> {
-        this.wamFile.getGameMapEntities().addEntity(this.entityId, this.entityData);
+        this.wamFile.getGameMapEntities().addEntity(this.entityId, structuredClone(this.entityData));
         return Promise.resolve();
     }
 }

@@ -28,22 +28,8 @@ function createFollowUsersStore() {
                 return followers;
             });
         },
-        /**
-         * Removes the follower from the store.
-         * Will update followStateStore and followRoleStore if nobody is following anymore.
-         * @param user
-         */
         removeFollower(user: number): void {
-            update((followers) => {
-                followers = followers.filter((id) => id !== user);
-
-                if (followers.length === 0) {
-                    followStateStore.set("off");
-                    followRoleStore.set("leader");
-                }
-
-                return followers;
-            });
+            update((followers) => followers.filter((id) => id !== user));
         },
         stopFollowing(): void {
             set([]);

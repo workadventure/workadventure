@@ -7,5 +7,5 @@ import type { RoomConnection } from "../../../../Connection/RoomConnection";
 export interface FrontCommandInterface {
     getUndoCommand(): Command & FrontCommandInterface;
 
-    emitEvent(roomConnection: RoomConnection): void;
+    emitEvent(roomConnection: RoomConnection, commandId?: string): void;
 }

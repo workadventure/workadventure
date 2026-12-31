@@ -1,0 +1,59 @@
+# Only the Rust integration tests use these disposable services.
+services:
+  redis:
+    image: redis:7
+    init: true
+    ports:
+      - "127.0.0.1::6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    init: true
+    command: ["--dev", "--bind", "0.0.0.0"]
+    ports:
+      - "127.0.0.1::7880"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+  synapse:
+    image: matrixdotorg/synapse:v1.140.0
+    init: true
+    environment:
+      SYNAPSE_SERVER_NAME: matrix.test
+      SYNAPSE_REPORT_STATS: "no"
+    tmpfs:
+      - /data
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        /start.py generate
+        exec /start.py
+    ports:
+      - "127.0.0.1::8008"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8008/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 40
+  rustfs:
+    image: ghcr.io/rustfs/rustfs:1.1.0
+    init: true
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: storage-fixture
+      RUSTFS_SECRET_KEY: storage-test-only
+    tmpfs:
+      - /data:uid=10001,gid=10001
+    ports:
+      - "127.0.0.1::9000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

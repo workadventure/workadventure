@@ -1,0 +1,38 @@
+{{- range $option := list "relayBans" "relayAnnouncements" "relayAdminEvents" "relayMapChanges" "routeRooms" }}
+{{- if and (index $.Values.server.moderation $option) (not $.Values.server.moderation.enabled) }}
+{{- fail (printf "server.moderation.%s requires server.moderation.enabled" $option) }}
+{{- end }}
+{{- end }}
+{{- if .Values.server.moderation.enabled }}
+{{- if not .Values.server.enabled }}
+{{- fail "server.moderation.enabled requires server.enabled" }}
+{{- end }}
+{{- if or .Values.play.autoscaling.enabled (lt (int .Values.play.replicaCount) 1) }}
+{{- fail "Moderation discovery requires a fixed positive play.replicaCount and disabled play.autoscaling" }}
+{{- end }}
+{{- range $component := list .Values.back .Values.mapstorage .Values.play }}
+{{- range $entry := (include "common.tplvalues.render" (dict "value" $component.extraEnvVars "context" $) | fromYamlArray) }}
+{{- if or (hasPrefix "SERVER_MODERATION_" $entry.name) (eq $entry.name "SERVER_ANNOUNCEMENT_TOKEN" "SERVER_ADMIN_EVENT_TOKEN" "SERVER_MAP_CHANGE_TOKEN" "SERVER_ROOM_ROUTING_TOKEN" "SERVER_ROOM_ROUTING_POD") }}
+{{- fail "Remove peer credential and discovery overrides from extraEnvVars when moderation discovery is enabled" }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "workadventure.fullname" . }}-moderation
+  labels:
+    {{- include "workadventure.labels" . | nindent 4 }}
+    role: moderation
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "workadventure.selectorLabels" . | nindent 4 }}
+    role: play
+  ports:
+    - name: moderation
+      port: 50053
+      targetPort: moderation
+      protocol: TCP
+{{- end }}

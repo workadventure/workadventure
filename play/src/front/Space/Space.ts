@@ -8,7 +8,6 @@ import * as Sentry from "@sentry/svelte";
 import { applyFieldMask } from "protobuf-fieldmask";
 import type { Subscription } from "rxjs";
 import { Observable, Subject } from "rxjs";
-import { deepmergeInto } from "deepmerge-ts";
 import { Deferred } from "@workadventure/shared-utils";
 import { MapStore } from "@workadventure/store-utils";
 import type {
@@ -25,6 +24,7 @@ import type {
 } from "@workadventure/messages";
 import { FilterType } from "@workadventure/messages";
 import { raceAbort } from "@workadventure/shared-utils/src/Abort/raceAbort";
+import { mergeSpaceUser } from "../../common/mergeSpaceUser";
 import { CharacterLayerManager } from "../Phaser/Entity/CharacterLayerManager";
 
 import type { BlackListManager } from "../WebRtc/BlackListManager";
@@ -667,40 +667,45 @@ export class Space implements SpaceInterface {
             this._metadataSubject.next(this._metadata);
         }
     }
+
+    private attachRemoteMedia(user: SpaceUserExtended): void {
+        const id = user.spaceUserId;
+        if (!this.isVideoSpace() || id === this._mySpaceUserId) {
+            return;
+        }
+
+        const videoBox = this.getEmptyVideoBox(user);
+        const peer = this.spacePeerManager.getVideoForUser(id);
+        if (peer) {
+            this.applyMuteAudioToStreamable(peer, user);
+            videoBox.setNewStreamable(peer);
+        }
+        this.allVideoStreamStore.set(id, videoBox);
+
+        if (this._blackListManager.isBlackListed(id)) {
+            this.emitPrivateMessage({ $case: "blockUserMessage", blockUserMessage: {} }, id);
+        }
+        if (user.screenSharingState) {
+            this.attachScreenShare(user);
+        }
+    }
+
+    private attachScreenShare(user: SpaceUserExtended): VideoBox {
+        const box = this.getEmptyVideoBox(user, true);
+        const peer = this.spacePeerManager.getScreenSharingForUser(user.spaceUserId);
+        if (peer) {
+            this.applyMuteAudioToStreamable(peer, user);
+            box.setNewStreamable(peer);
+        }
+        this.allScreenShareStreamStore.set(user.spaceUserId, box);
+        return box;
+    }
+
     initUsers(users: SpaceUser[]): void {
         for (const user of users) {
             const extendSpaceUser = this.extendSpaceUser(user);
             if (!this._users.has(user.spaceUserId)) {
-                if (this.isVideoSpace() && user.spaceUserId !== this._mySpaceUserId) {
-                    const videoBox = this.getEmptyVideoBox(extendSpaceUser);
-                    const streamable = this.spacePeerManager.getVideoForUser(user.spaceUserId);
-                    if (streamable) {
-                        this.applyMuteAudioToStreamable(streamable, user);
-                        videoBox.setNewStreamable(streamable);
-                    }
-                    this.allVideoStreamStore.set(user.spaceUserId, videoBox);
-
-                    if (this._blackListManager.isBlackListed(user.spaceUserId)) {
-                        this.emitPrivateMessage(
-                            {
-                                $case: "blockUserMessage",
-                                blockUserMessage: {},
-                            },
-                            user.spaceUserId,
-                        );
-                    }
-
-                    if (user.screenSharingState) {
-                        const screenShareVideoBox = this.getEmptyVideoBox(extendSpaceUser, true);
-                        const screenShareStreamable = this.spacePeerManager.getScreenSharingForUser(user.spaceUserId);
-                        if (screenShareStreamable) {
-                            this.applyMuteAudioToStreamable(screenShareStreamable, user);
-                            screenShareVideoBox.setNewStreamable(screenShareStreamable);
-                        }
-                        this.allScreenShareStreamStore.set(user.spaceUserId, screenShareVideoBox);
-                    }
-                }
-
+                this.attachRemoteMedia(extendSpaceUser);
                 this._users.set(user.spaceUserId, extendSpaceUser);
                 if (this._addUserSubject) {
                     this._addUserSubject.next(extendSpaceUser);
@@ -739,26 +744,7 @@ export class Space implements SpaceInterface {
         const extendSpaceUser = this.extendSpaceUser(user);
 
         if (!this._users.has(user.spaceUserId)) {
-            if (this.isVideoSpace() && user.spaceUserId !== this._mySpaceUserId) {
-                const streamable = this.spacePeerManager.getVideoForUser(user.spaceUserId);
-                const videoBox = this.getEmptyVideoBox(extendSpaceUser);
-
-                if (streamable) {
-                    this.applyMuteAudioToStreamable(streamable, user);
-                    videoBox.setNewStreamable(streamable);
-                }
-                this.allVideoStreamStore.set(user.spaceUserId, videoBox);
-
-                if (this._blackListManager.isBlackListed(user.spaceUserId)) {
-                    this.emitPrivateMessage(
-                        {
-                            $case: "blockUserMessage",
-                            blockUserMessage: {},
-                        },
-                        user.spaceUserId,
-                    );
-                }
-            }
+            this.attachRemoteMedia(extendSpaceUser);
             this._users.set(user.spaceUserId, extendSpaceUser);
             if (this._setUsers) {
                 this._setUsers(this._users);
@@ -802,7 +788,7 @@ export class Space implements SpaceInterface {
         // For some reason, the WithFieldMask type seems to apply recursively on array. I think it is a bug in our context.
         const maskedNewData = applyFieldMask(newData, updateMask) as unknown as Partial<SpaceUser>;
 
-        deepmergeInto(userToUpdate, maskedNewData);
+        mergeSpaceUser(userToUpdate, maskedNewData);
 
         // Guarded because this one runs on every position and state update of every user,
         // unlike the add/remove paths.
@@ -858,15 +844,7 @@ export class Space implements SpaceInterface {
 
         if (maskedNewData.screenSharingState !== undefined && userToUpdate.spaceUserId !== this._mySpaceUserId) {
             if (maskedNewData.screenSharingState) {
-                const videoBox = this.getEmptyVideoBox(userToUpdate, true);
-                const streamable = this._peerManager.getScreenSharingForUser(userToUpdate.spaceUserId);
-                if (streamable) {
-                    this.applyMuteAudioToStreamable(streamable, userToUpdate);
-                    videoBox.setNewStreamable(streamable);
-                }
-
-                this.allScreenShareStreamStore.set(userToUpdate.spaceUserId, videoBox);
-                this._highlightedEmbedScreenStore.highlight(videoBox);
+                this._highlightedEmbedScreenStore.highlight(this.attachScreenShare(userToUpdate));
             } else {
                 this.allScreenShareStreamStore.get(userToUpdate.spaceUserId)?.destroy();
                 this.allScreenShareStreamStore.delete(userToUpdate.spaceUserId);
@@ -875,20 +853,28 @@ export class Space implements SpaceInterface {
     }
 
     private extendSpaceUser(user: SpaceUser): SpaceUserExtended {
-        const extendedUser = {
-            ...user,
-            pictureStore: readable<string | undefined>(undefined, (set) => {
-                CharacterLayerManager.wokaBase64(user.characterTextures)
-                    .then((wokaBase64) => {
-                        set(wokaBase64);
+        const characterTextures = writable(user.characterTextures);
+        const pictureStore = derived<typeof characterTextures, string | undefined>(
+            characterTextures,
+            (textures, set) => {
+                let current = true;
+                set(undefined);
+                CharacterLayerManager.wokaBase64(textures)
+                    .then((picture) => {
+                        if (current) set(picture);
                     })
                     .catch((e) => {
                         Sentry.captureException(e);
                         console.warn("Error while getting woka base64", e);
                     });
-            }),
-
-            //emitter,
+                return () => {
+                    current = false;
+                };
+            },
+        );
+        const extendedUser = {
+            ...user,
+            pictureStore,
             emitPrivateEvent: (message: NonNullable<PrivateSpaceEvent["event"]>) => {
                 if (this._isDestroyed) {
                     console.warn("Space is destroyed, skipping emitPrivateEvent");
@@ -904,6 +890,7 @@ export class Space implements SpaceInterface {
         extendedUser.reactiveUser = new Proxy(
             {
                 spaceUserId: extendedUser.spaceUserId,
+                characterTextures,
                 roomName: extendedUser.roomName,
                 playUri: extendedUser.playUri,
             },
@@ -997,12 +984,7 @@ export class Space implements SpaceInterface {
         return this.allScreenShareStreamStore.get(id);
     }
     public getVideoPeerVideoBox(id: SpaceUser["spaceUserId"]): VideoBox | undefined {
-        const videoBox = this.allVideoStreamStore.get(id);
-        if (!videoBox) {
-            console.error(">>>>> getVideoPeerVideoBox => Video box not found for user", id);
-            return undefined;
-        }
-        return videoBox;
+        return this.allVideoStreamStore.get(id);
     }
 
     public setActiveSpeakers(spaceUserIds: SpaceUser["spaceUserId"][]): void {
@@ -1327,6 +1309,15 @@ export class Space implements SpaceInterface {
                 );
             }
 
+            if (signal.aborted || this._isDestroyed) {
+                return;
+            }
+            const megaphoneState = get(this._isSpeakerStreamingStore);
+            const attendeesState = get(this._isListenerStreamingStore);
+            if (megaphoneState || attendeesState) {
+                this.emitUpdateUser({ megaphoneState, attendeesState });
+            }
+
             if (this._registerRefCount !== 0) {
                 // If we were previously listening to the space, let's reregister
                 this._connection.emitAddSpaceFilter({
@@ -1360,8 +1351,10 @@ export class Space implements SpaceInterface {
             const videoBox = this.getVideoPeerVideoBox(spaceUserId);
 
             if (!videoBox) {
-                // Should not happen , we should have a videoBox for all users
-                console.error("observeVideoPeerAdded : videoBox not found for user", spaceUserId);
+                // A listener can receive our stream before becoming visible. addUser attaches the peer later.
+                if (this._users.has(spaceUserId) && spaceUserId !== this._mySpaceUserId) {
+                    console.error("observeVideoPeerAdded : videoBox not found for user", spaceUserId);
+                }
                 return;
             }
 
@@ -1416,8 +1409,8 @@ export class Space implements SpaceInterface {
             const videoBox = this.getScreenSharingPeerVideoBox(spaceUserId);
 
             if (!videoBox) {
-                // Should not happen , we should have a videoBox for all users
-                console.error("observeScreenSharingPeerAdded : videoBox not found for user", spaceUserId);
+                // The share can arrive before the user or the screenSharingState update.
+                // attachScreenShare will pick up the cached peer.
                 return;
             }
 

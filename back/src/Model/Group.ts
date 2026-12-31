@@ -1,5 +1,5 @@
 import { Subject } from "rxjs";
-import type { Movable } from "@workadventure/shared-utils";
+import type { Movable, SpatialMap } from "@workadventure/shared-utils";
 import { MAX_PER_GROUP } from "../Enum/EnvironmentVariable";
 import type { PositionInterface } from "./PositionInterface";
 import type { PositionNotifier } from "./PositionNotifier";
@@ -127,35 +127,48 @@ export class Group implements Movable, CustomJsonReplacerInterface {
         const oldY = this.y;
 
         // Let's compute the barycenter of all users.
-        const { x, y } = this.previewGroupPosition();
+        const center = this.previewGroupPosition();
+        const leader = this.leader;
+        const hidden =
+            leader !== undefined &&
+            this.users.size > 1 &&
+            this.getUsers().every((member) => member === leader || member.following === leader) &&
+            this.getUsers().some(
+                (member) => GameRoom.computeDistanceBetweenPositions(member.getPosition(), center) > this.groupRadius,
+            );
 
+        // Leave the previous zone before moving. Re-enter at the new center when the follow ends.
+        if (hidden) this.setOutOfBounds(true);
+        const { x, y } = center;
         this.x = x;
         this.y = y;
-        this.movedSubject.next({ x, y });
+        this.movedSubject.next(center);
 
         if (this.outOfBounds) {
+            if (!hidden && this.users.size > 1) this.setOutOfBounds(false);
             return;
         }
 
         this.currentZone = this.positionNotifier.updatePosition(this, { x, y }, { x: oldX, y: oldY });
     }
 
-    searchForNearbyUsers(): void {
-        // A locked group lets nobody in, not even the users its members walk up to.
-        if (!this.currentZone || this.isLocked()) return;
+    searchForNearbyUsers(players: SpatialMap<number, User>): void {
+        if (this.isLocked()) return;
 
-        for (const user of this.positionNotifier.getAllUsersInSquareAroundZone(this.currentZone)) {
-            if (this.isFull()) return;
-            //  Todo: Merge two groups with a leader
-            // We ignore users that are already in a group or silent, and users still walking: like in
-            // GameRoom.updateUserGroup, a user joins a group when they stop.
-            if (user.silent || user.group || user.getPosition().moving) continue;
-            const distance = GameRoom.computeDistanceBetweenPositions(user.getPosition(), this.getPosition());
-            if (distance < this.groupRadius) {
+        while (!this.isFull()) {
+            const { x, y } = this.getPosition();
+            const initialSize = this.users.size;
+            for (const user of players.queryCircle(x, y, this.groupRadius)) {
+                if (user.silent || user.group || user.getPosition().moving) continue;
+                // Earlier joins may have shifted the center since the spatial query.
+                const distance = GameRoom.computeDistanceBetweenPositions(user.getPosition(), this.getPosition());
+                if (distance >= this.groupRadius) continue;
                 this.join(user);
-                this.setOutOfBounds(false);
                 this.updatePosition();
+                if (this.isFull()) return;
             }
+            // Only a new member can bring more stationary players into range.
+            if (initialSize === this.users.size || (x === this.x && y === this.y)) return;
         }
     }
 
@@ -236,7 +249,7 @@ export class Group implements Movable, CustomJsonReplacerInterface {
 
     setOutOfBounds(outOfBounds: boolean): void {
         if (this.outOfBounds && !outOfBounds) {
-            this.positionNotifier.enter(this);
+            this.currentZone = this.positionNotifier.enter(this);
             this.outOfBounds = false;
         } else if (!this.outOfBounds && outOfBounds) {
             this.positionNotifier.leave(this);

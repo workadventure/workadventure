@@ -919,6 +919,7 @@ describe("CommunicationManager", () => {
                 "session-1",
                 "egress-1",
                 "test-space",
+                "",
             );
             expect(orchestrator.mocks.scheduleDelayedTransition).toHaveBeenCalledWith(
                 CommunicationType.WEBRTC,
@@ -1108,6 +1109,7 @@ describe("CommunicationManager", () => {
                 "session-1",
                 "egress-1",
                 "test-space",
+                "",
             );
         });
 
@@ -1236,38 +1238,66 @@ describe("CommunicationManager", () => {
             expect(oldOrchestrator.mocks.scheduleDelayedTransition).not.toHaveBeenCalled();
         });
 
-        it("should notify only the recorder on unexpected end webhooks", () => {
-            const space = createSpace();
-            const orchestrator = createOrchestrator();
-            const state = createState(CommunicationType.LIVEKIT);
-            const lifecycleManager = createLifecycleManager(state);
-            const recordingManager = createRecordingManager();
-            const policy = createPolicy(false);
+        it.each([
+            { status: "EGRESS_FAILED", stopRequested: true, warn: true },
+            { status: "EGRESS_ABORTED", stopRequested: true, warn: true },
+            { status: "EGRESS_FAILED", stopRequested: false, warn: true },
+            { status: "EGRESS_COMPLETE", stopRequested: false, warn: true },
+            { status: "EGRESS_COMPLETE", stopRequested: true, warn: false },
+        ])("handles $status once (stop: $stopRequested)", async ({ status, stopRequested, warn }) => {
             const recorder = createSpaceUser("recorder_1");
-
-            recordingManager.mocks.finishRecordingByWebhook.mockReturnValue({
-                processed: true,
-                recorder,
-                unexpected: true,
-                hasActiveSessions: false,
-            });
-
+            const space = createSpace([recorder]);
+            const state = {
+                ...createState(CommunicationType.LIVEKIT),
+                handleStartRecording: vi.fn().mockResolvedValue({ egressId: "egress-1", roomName: "test-space" }),
+                handleStopRecording: vi.fn().mockResolvedValue(undefined),
+            };
+            const recordingEventNotifier = vi.fn().mockResolvedValue(undefined);
             const manager = new CommunicationManager(space, {
-                orchestrator,
-                lifecycleManager,
-                recordingManager,
-                policy,
+                orchestrator: createOrchestrator(),
+                lifecycleManager: createLifecycleManager(state),
+                policy: createPolicy(false),
+                recordingEventNotifier,
             });
 
+            await manager.handleStartRecording(recorder);
+            const recordingSessionId = state.handleStartRecording.mock.calls[0][1] as string;
+            const session = { recordingSessionId, egressId: "egress-1", roomName: "test-space" };
             manager.handleNormalizedRecordingWebhook(
                 HandleRecordingWebhookRequest.fromPartial({
-                    recordingSessionId: "session-1",
-                    egressId: "egress-1",
-                    roomName: "test-space",
-                    phase: RecordingWebhookPhase.RECORDING_WEBHOOK_PHASE_ENDED,
+                    ...session,
+                    phase: RecordingWebhookPhase.RECORDING_WEBHOOK_PHASE_STARTED,
                 }),
             );
+            if (stopRequested) {
+                await manager.handleStopRecording(recorder);
+                expect(manager.getRecordingState().status).toBe("stopping");
+            }
+            vi.mocked(space.updateState).mockClear();
+            const ended = HandleRecordingWebhookRequest.fromPartial({
+                ...session,
+                phase: RecordingWebhookPhase.RECORDING_WEBHOOK_PHASE_ENDED,
+                status,
+            });
+            manager.handleNormalizedRecordingWebhook(ended);
+            manager.handleNormalizedRecordingWebhook(ended);
 
+            expect(recordingEventNotifier).toHaveBeenCalledTimes(1);
+            expect(space.updateState).toHaveBeenCalledTimes(1);
+            const published = emptySpaceState();
+            published.recording.status = "recording";
+            vi.mocked(space.updateState).mock.calls[0][0](published);
+            expect(published.recording.status).toBe("idle");
+            if (!warn) {
+                expect(space.dispatchPrivateEvent).not.toHaveBeenCalled();
+                return;
+            }
+            expect(space.dispatchPrivateEvent).toHaveBeenCalledTimes(1);
+            if (status === "EGRESS_COMPLETE") {
+                expect(space.updateState).toHaveBeenCalledBefore(vi.mocked(space.dispatchPrivateEvent));
+            } else {
+                expect(space.dispatchPrivateEvent).toHaveBeenCalledBefore(vi.mocked(space.updateState));
+            }
             expect(space.dispatchPrivateEvent).toHaveBeenCalledWith({
                 spaceName: "test-space",
                 receiverUserId: recorder.spaceUserId,

@@ -23,6 +23,7 @@ import type {
     FollowAbortMessage,
     FollowConfirmationMessage,
     FollowRequestMessage,
+    FollowRequestSentMessage,
     GroupDeleteMessage as GroupDeleteMessageTsProto,
     GroupUpdateMessage as GroupUpdateMessageTsProto,
     JitsiJwtAnswer,
@@ -195,6 +196,9 @@ export class RoomConnection implements RoomConnection {
 
     private readonly _followRequestMessageStream = new Subject<FollowRequestMessage>();
     public readonly followRequestMessageStream = this._followRequestMessageStream.asObservable();
+
+    private readonly _followRequestSentMessageStream = new Subject<FollowRequestSentMessage>();
+    public readonly followRequestSentMessageStream = this._followRequestSentMessageStream.asObservable();
 
     private readonly _followConfirmationMessageStream = new Subject<FollowConfirmationMessage>();
     public readonly followConfirmationMessageStream = this._followConfirmationMessageStream.asObservable();
@@ -695,6 +699,10 @@ export class RoomConnection implements RoomConnection {
                 }
                 case "followRequestMessage": {
                     this._followRequestMessageStream.next(message.followRequestMessage);
+                    break;
+                }
+                case "followRequestSentMessage": {
+                    this._followRequestSentMessageStream.next(message.followRequestSentMessage);
                     break;
                 }
                 case "followConfirmationMessage": {
@@ -1618,13 +1626,14 @@ export class RoomConnection implements RoomConnection {
         });
     }
 
-    public emitMeetingInvitationResponse(accept: boolean, requestSenderUserUuid: string): void {
+    public emitMeetingInvitationResponse(accept: boolean, requestSenderUserUuid: string, invitationId?: string): void {
         this.send({
             message: {
                 $case: "meetingInvitationResponseMessage",
                 meetingInvitationResponseMessage: {
                     accept,
                     requestSenderUserUuid,
+                    invitationId,
                 },
             },
         });
@@ -1648,13 +1657,14 @@ export class RoomConnection implements RoomConnection {
         });
     }
 
-    public async queryJitsiJwtToken(jitsiRoom: string): Promise<JitsiJwtAnswer> {
-        const answer = await this.query({
-            $case: "jitsiJwtQuery",
-            jitsiJwtQuery: {
-                jitsiRoom,
+    public async queryJitsiJwtToken(jitsiRoom: string, signal?: AbortSignal): Promise<JitsiJwtAnswer> {
+        const answer = await this.query(
+            {
+                $case: "jitsiJwtQuery",
+                jitsiJwtQuery: { jitsiRoom },
             },
-        });
+            { signal },
+        );
         if (answer.$case !== "jitsiJwtAnswer") {
             throw new Error("Unexpected answer");
         }
@@ -2256,6 +2266,7 @@ export class RoomConnection implements RoomConnection {
         this._refreshRoomMessageStream.complete();
         this._deleteMapMessageStream.complete();
         this._followRequestMessageStream.complete();
+        this._followRequestSentMessageStream.complete();
         this._followConfirmationMessageStream.complete();
         this._followAbortMessageStream.complete();
         this._itemEventMessageStream.complete();

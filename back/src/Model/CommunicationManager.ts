@@ -177,6 +177,22 @@ export class CommunicationManager implements ICommunicationManager {
             recordingsBySession.set(recordingSessionId, this);
         this._recordingManager.onSessionRemoved = (recordingSessionId) =>
             recordingsBySession.delete(recordingSessionId);
+        this._recordingManager.onUnexpectedStop = (recorder) => {
+            if (this.destroyed) {
+                return;
+            }
+            this.space.dispatchPrivateEvent({
+                spaceName: this.space.getSpaceName(),
+                receiverUserId: recorder.spaceUserId,
+                senderUserId: recorder.spaceUserId,
+                spaceEvent: {
+                    event: {
+                        $case: "recordingUnexpectedlyStoppedMessage",
+                        recordingUnexpectedlyStoppedMessage: {},
+                    },
+                },
+            });
+        };
         this.recordingEventNotifier =
             dependencies.recordingEventNotifier ?? ((payload) => adminApi.notifyRecordingEvent(payload));
 
@@ -544,6 +560,7 @@ export class CommunicationManager implements ICommunicationManager {
                     request.recordingSessionId,
                     request.egressId,
                     request.roomName,
+                    request.status,
                 );
                 if (!result.processed || !result.recorder) {
                     return;
@@ -553,20 +570,6 @@ export class CommunicationManager implements ICommunicationManager {
                 if (this.destroyed) {
                     // The space is gone: nobody left to tell, no state to transition.
                     return;
-                }
-
-                if (result.unexpected) {
-                    this.space.dispatchPrivateEvent({
-                        spaceName: this.space.getSpaceName(),
-                        receiverUserId: result.recorder.spaceUserId,
-                        senderUserId: result.recorder.spaceUserId,
-                        spaceEvent: {
-                            event: {
-                                $case: "recordingUnexpectedlyStoppedMessage",
-                                recordingUnexpectedlyStoppedMessage: {},
-                            },
-                        },
-                    });
                 }
 
                 if (!result.hasActiveSessions) {

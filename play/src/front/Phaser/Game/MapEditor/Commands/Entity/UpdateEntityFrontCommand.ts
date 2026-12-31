@@ -1,5 +1,6 @@
-import type { WamFile, WAMEntityData, WAMFileFormat } from "@workadventure/map-editor";
+import type { EntityDataProperties, WamFile, WAMEntityData, WAMFileFormat } from "@workadventure/map-editor";
 import { UpdateEntityCommand } from "@workadventure/map-editor";
+import { mergeServerProperties } from "../mergeServerProperties";
 import type { EntitiesManager } from "../../../GameMap/EntitiesManager";
 import type { Entity } from "../../../../ECS/Entity";
 import type { GameScene } from "../../../GameScene";
@@ -27,6 +28,18 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
         return returnVal;
     }
 
+    public applyCopiedLinks(received: EntityDataProperties): void {
+        const entities = this.wamFile.getGameMapEntities();
+        const current = entities.getEntity(this.entityId)?.properties;
+        const sent = this.newConfig.properties;
+
+        const properties = mergeServerProperties(current, sent, received);
+        if (properties) {
+            entities.updateEntity(this.entityId, { properties });
+            this.handleEntityUpdate({ properties });
+        }
+    }
+
     public getUndoCommand(): UpdateEntityFrontCommand {
         return new UpdateEntityFrontCommand(
             this.wamFile,
@@ -39,7 +52,7 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
         );
     }
 
-    public emitEvent(roomConnection: RoomConnection): void {
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
         const entity = this.entitiesManager.getEntities().get(this.entityId);
         if (!entity) {
             console.error("Entity not found");
@@ -47,7 +60,7 @@ export class UpdateEntityFrontCommand extends UpdateEntityCommand implements Fro
             return;
         }
         roomConnection.emitMapEditorModifyEntity(
-            this.commandId,
+            commandId,
             this.entityId,
             {
                 x: entity.x,

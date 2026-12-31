@@ -19,6 +19,7 @@ vi.mock("../../fileSystem", () => ({
     },
 }));
 
+import type { WAMFileFormat } from "@workadventure/map-editor";
 import express from "express";
 import { SignJWT } from "jose";
 import { fileSystem } from "../../fileSystem";
@@ -47,6 +48,24 @@ function wamLinking(link: string): string {
             },
         ],
     });
+}
+
+/** The same map, whose area only lets a tag read its file, with an entity opening another link. */
+function wamRestricting(areaLink: string, entityLink: string): string {
+    const wam = JSON.parse(wamLinking(areaLink)) as WAMFileFormat;
+    wam.areas[0].properties.push({
+        id: "rights",
+        type: "restrictedRightsPropertyData",
+        readTags: ["board"],
+        writeTags: [],
+    });
+    wam.entities.desk = {
+        x: 0,
+        y: 0,
+        prefabRef: { id: "desk", collectionName: "basic" },
+        properties: [{ id: "own", type: "openFile", link: entityLink, name: "own.pdf", newTab: false, hideUrl: false }],
+    };
+    return JSON.stringify(wam);
 }
 
 /** The token the pusher hands to a user of the world whose map is wamUrl. */
@@ -84,6 +103,7 @@ describe("serving files", () => {
     beforeAll(async () => {
         // Wired like index.ts.
         const app = express();
+        app.set("trust proxy", true);
         app.get(
             "/private/files/{*splat}",
             (req, res, next) => {
@@ -139,6 +159,19 @@ describe("serving files", () => {
         });
     });
 
+    it("serves a linked file behind two proxies on a public HTTPS port", async () => {
+        const origin = "https://victim.test:8443";
+        const file = new URL(VICTIM_FILE).pathname;
+        vi.mocked(fileSystem.readFileAsString).mockResolvedValue(wamLinking(origin + file));
+        const token = await tokenFor(origin + "/office.wam");
+        const response = await request("GET", file + "?token=" + token, {
+            host: "internal.test",
+            "x-forwarded-proto": "https, http",
+            "x-forwarded-host": "victim.test:8443, ingress.test",
+        });
+        expect(response).toEqual({ status: 200, body: "victim.test" + file });
+    });
+
     it("refuses a token of another world, even when that world's map links the file", async () => {
         vi.mocked(fileSystem.readFileAsString).mockResolvedValue(wamLinking(VICTIM_FILE));
         const token = await tokenFor("http://attacker.test/office.wam");
@@ -149,6 +182,44 @@ describe("serving files", () => {
 
         expect(response.status).toBe(403);
         expect(fileSystem.serveStaticFile).not.toHaveBeenCalled();
+    });
+
+    describe("a link and a request spelling a file differently", () => {
+        const url = (file: string) => `http://victim.test/private/files/${file}`;
+        const get = async (file: string) =>
+            request("GET", `/private/files/${file}?token=${await tokenFor("http://victim.test/office.wam")}`, {
+                host: "victim.test",
+            });
+
+        it.each([
+            ["a space as a plus", "board%20minutes.pdf", "board+minutes.pdf", "board+minutes.pdf"],
+            ["an escape in lower case", "a%2Bb.pdf", "a%252bb.pdf", "a%2bb.pdf"],
+        ])("applies the read tags of the area with %s", async (_name, areaFile, entityFile, requested) => {
+            vi.mocked(fileSystem.readFileAsString).mockResolvedValue(wamRestricting(url(areaFile), url(entityFile)));
+
+            expect((await get(requested)).status).toBe(403);
+            expect(fileSystem.serveStaticFile).not.toHaveBeenCalled();
+        });
+
+        it("does not take the link of one file for that of another", async () => {
+            // The check polls the map until the link shows up: end it at the second read.
+            vi.mocked(fileSystem.readFileAsString)
+                .mockResolvedValueOnce(wamLinking(url("R%2526D.pdf")))
+                .mockRejectedValueOnce(new Error("No more reads"));
+
+            expect((await get("R%26D.pdf")).status).toBe(403);
+            expect(fileSystem.serveStaticFile).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ["R%26D%20%231%2B.pdf", "R%26D%20%231%2B.pdf", "R&D #1+.pdf"],
+            ["board%20minutes.pdf", "board+minutes.pdf", "board minutes.pdf"],
+            ["a%2Bb.pdf", "a%2bb.pdf", "a+b.pdf"],
+        ])("serves the file linked as %s and requested as %s", async (linked, requested, file) => {
+            vi.mocked(fileSystem.readFileAsString).mockResolvedValue(wamLinking(url(linked)));
+
+            expect(await get(requested)).toEqual({ status: 200, body: `victim.test/private/files/${file}` });
+        });
     });
 
     it("serves no private file without a token, however the request is made", async () => {

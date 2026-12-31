@@ -126,6 +126,12 @@ export async function logIn(page: Page, name: UserName): Promise<void> {
 
     // selectMedia
     await expect(page.locator("h2", { hasText: "Turn on your camera and microphone" })).toBeVisible();
+    // Save stores the selected devices only once both are chosen (same fix as PR #6776): clicking earlier leaves the
+    // user with camera and microphone off.
+    if (page.context().browser()?.browserType().name() !== "webkit") {
+        await expect(page.getByText("Turn off your camera")).toBeHidden();
+        await expect(page.getByText("Turn off your microphone")).toBeHidden();
+    }
     await page.click("text=Save");
 
     await dismissDuplicateUserConnectedModalIfShown(page);
@@ -222,6 +228,10 @@ export async function getPage(
     // Noise suppression is on by default: turn it off so that each page does not load the noise suppression models.
     // Only when unset, so a test that turns it on keeps its choice across reloads.
     await newBrowser.addInitScript(() => {
+        // Initial blank pages and sandboxed frames can have opaque origins without localStorage.
+        if (window.origin === "null") {
+            return;
+        }
         if (localStorage.getItem("noiseSuppressionEnabled") === null) {
             localStorage.setItem("noiseSuppressionEnabled", "false");
         }

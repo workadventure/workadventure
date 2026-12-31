@@ -11,6 +11,183 @@ This Helm chart deploys Workadventure on Kubernetes.
     helm repo add workadventure https://charts.workadventu.re/
     helm install workadventure workadventure/workadventure
 
+The chart reserves 11 characters for Service suffixes such as `-mapstorage`
+and `-moderation`. Base names up to 52 characters stay unchanged. Longer
+names use a shortened prefix and eight hexadecimal characters from the
+original name's SHA-256 digest. Use a short, stable `fullnameOverride` if
+external clients depend on predictable Service names.
+
+## Rust moderation discovery
+
+For a fixed group of Rust play pods, enable discovery so IP ban previews and
+submissions include sessions from every replica. The default is off. Supply
+a Kubernetes Secret in the release namespace with a dedicated, nonempty
+`SERVER_MODERATION_TOKEN` key. Use printable ASCII without spaces. Keep TCP
+50053 private to the play pods and encrypt pod traffic at the network layer.
+The private listener carries credentials and IP addresses in plaintext.
+
+```yaml
+server:
+  enabled: true
+  moderation:
+    enabled: true
+    existingSecret: play-moderation
+front:
+  enabled: true
+play:
+  replicaCount: 2
+  autoscaling:
+    enabled: false
+```
+
+This example assumes a Rust image and storage accessible to all replicas.
+The chart creates a headless Service for discovery. The Room API Ingress
+continues to use a separate listener. Do not set a manual peer list alongside
+discovery. A missing replica, an extra address or a failed RPC disables IP
+selection and limits bans to the account.
+
+The default peer credential only permits lookups. To relay kicks and bans to
+sessions on other pods, add a distinct `SERVER_MODERATION_BAN_TOKEN` key to the
+same Secret and set `server.moderation.relayBans: true`. Each pod needs the same
+two values. Only the originating pod contacts Admin to store the ban. A peer
+delivery failure does not roll back a recorded ban. A disconnected peer can
+still have active sessions until a new access check or a separate eviction.
+
+For cross-pod announcements, add a separate `SERVER_ANNOUNCEMENT_TOKEN` to
+the same Secret and set `server.moderation.relayAnnouncements: true`. The
+setting covers in-game announcements, HTTP messages and capacity warnings.
+To relay room refreshes, global script events and external module messages,
+add `SERVER_ADMIN_EVENT_TOKEN` and set `server.moderation.relayAdminEvents: true`.
+The read credential alone allows `GET /rooms` to aggregate counts across pods.
+Counts and global events can still reach available pods during a partial DNS
+response if the caller is present and the expected pod count is not exceeded.
+
+For shared map storage, add `SERVER_MAP_CHANGE_TOKEN` and set
+`server.moderation.relayMapChanges: true` to invalidate remote caches and
+notify players after HTTP map changes and successful editor saves. Use the
+same storage root or bucket and the same domain layout on every pod.
+
+Shared disk writers need read and write access to the persistent
+`.wa-upload-lock` file in the storage root. The filesystem must honor
+exclusive file locks across pods and make replacements visible to the next
+writer. Keep this file in place during cleanup. Drain all writers before
+upgrading from or rolling back to a release that locks the directory.
+The two lock types cannot coordinate a rolling upgrade.
+
+S3 storage must return ETags
+and enforce If-Match and If-None-Match on writes. Route editor sessions and multi-file
+operations for a physical map to one writer. A failed notification leaves
+the committed file in place and logs a warning. Reload affected replicas before serving stale cached maps.
+
+All relay options and room routing are independent and default to false. With
+`routeRooms: true` but without `relayAdminEvents` or `relayAnnouncements`, the
+matching Admin requests fail for rooms on other pods. With discovery
+enabled, disabled write credentials override inherited environment values
+with empty strings. Use distinct keys and values for each permission.
+
+**Upgrades interrupt active sessions.** With room routing disabled, discovery uses `Recreate` to prevent
+old and new replica groups from serving at once. DNS can lag pod replacements.
+The expected count detects incomplete responses but cannot prove freshness
+when one address replaces another. To return to local moderation, disable
+`server.moderation.enabled` and run a single replica.
+
+### Route Rust room sockets by room ID
+
+With the fixed group above, set `server.moderation.routeRooms: true` and
+add a distinct `SERVER_ROOM_ROUTING_TOKEN` to the same Secret. Use a random
+high-entropy value. Restrict port 50053 to the play pods and use encrypted
+pod networking. The private listener must support both HTTP/1.1 WebSocket
+upgrades and HTTP/2 gRPC. The socket carries the browser token and room data.
+
+This option replaces the play Deployment with a StatefulSet. Each room URL
+selects a stable ordinal. Every public pod can accept the browser connection.
+When necessary, it tunnels the socket to that ordinal through the headless
+Service. The receiving pod verifies ownership and performs normal admission.
+The ingress needs no special hashing or cookie affinity for these sockets.
+
+Drain the old group before enabling or disabling routing, changing the
+replica count or rotating the routing token. Avoid serving two groups at
+once. For rollback, drain the StatefulSet, disable `routeRooms` and restore
+one play replica. A restart of an owner loses its in-memory sessions.
+Connections for an unavailable owner receive HTTP 503 until it returns.
+A new address for the same ordinal does not reassign other rooms.
+Ensure cluster DNS can resolve each pod through the headless Service before
+admitting traffic. A successful play readiness probe checks the local
+instance. It does not establish that remote owners are reachable.
+
+When Room API is enabled, the same setting routes its five gRPC methods.
+Use a routing token distinct from `ROOM_API_SECRET_KEY`. Keep authorization
+and Room API settings consistent across pods. The entry pod checks the API
+key and the room before forwarding. The owner checks the routing token and
+the room assignment. An unavailable owner returns gRPC `UNAVAILABLE`.
+Clients must subscribe again after losing a stream.
+
+The same switch also assigns each space by its full world and space name.
+A participant whose room runs on a different pod uses one private HTTP/2
+connection per space. Allow for these connections in pod file descriptor
+limits. A failed stream requires a fresh space join. It does not move the
+room or replay space commands. Space membership, LiveKit coordination and
+recording callbacks stay on the space owner. Losing that pod loses pending
+in-memory callbacks. Upgrade all pods together before enabling this mode.
+
+Set `play.externalSecretName` to a Secret containing `ADMIN_SOCKETS_TOKEN`.
+The moderation Secret supplies the peer credentials separately.
+With the same admin signing secret on every pod,
+`/ws/admin/rooms` can watch rooms on multiple owners through one socket.
+The gateway validates each command before forwarding any room IDs. The
+routing credential grants access to private membership events, including
+IP addresses. Keep it separate from public and moderation credentials.
+Enable `server.moderation.relayBans` and configure the distinct
+`SERVER_MODERATION_BAN_TOKEN` to deliver bans to other owners. Without
+that credential, remote bans fail and the admin socket reports an error.
+Some rooms can already have applied a ban when another delivery fails.
+
+Storage still needs separate coordination. Different URLs for one physical
+map can select different owners. Use one replica when operations require
+process-local state.
+
+## Room API Ingress
+
+Set `play.ingress.roomApiEnabled: false` to keep the Room API Service
+internal. With ingress enabled, the chart creates a separate gRPC Ingress
+for either server. Multi-domain deployments use `play.ingress.roomApiDomainName`
+or the generated Room API hostname. Include this hostname in the certificate
+when providing a shared TLS secret.
+
+For single-domain deployments, point the Room API client at the shared
+hostname on port 443. Native gRPC requests keep their method path, such as
+`/roomApi.RoomApi/listenVariable`. The separate `/room-api` route supports
+clients that add this prefix. Both routes require the same API key.
+
+With ingress-nginx, Room API event and variable subscriptions can be idle
+for up to one hour between upstream reads. To change this interval, set
+`nginx.ingress.kubernetes.io/proxy-read-timeout` to a quoted number of
+seconds in `ingress.annotationsPath` for single-domain deployments or
+`ingress.annotationsRoot` for multi-domain deployments. Those shared
+annotation maps also affect other routes. Clients should resubscribe
+after a timeout or disconnection.
+
+NGINX uses the chart's default rewrite annotations. For Traefik, enable
+the Kubernetes Ingress and CRD providers and install the `traefik.io`
+Middleware CRD before deploying these values.
+
+```yaml
+singleDomain: true
+ingress:
+  enabled: true
+  className: traefik
+  traefikStripPrefix: true
+  tls: true
+  secretName: play-tls
+```
+
+The generated middleware strips the public prefix from `/api`, `/icon`,
+`/room-api` and TypeScript map storage. The Room API Service uses h2c.
+Rust map storage removes its own prefix, so a file stored under
+`map-storage/a.wam` stays distinct from `a.wam`. Keep shared access policies
+in `ingress.annotationsPath` and remove custom prefix-stripping middleware
+before enabling this option.
+
 ## Version numbering and upgrading
 
 Versions of the Helm chart are aligned with the versions of the WorkAdventure Docker image. 
@@ -277,7 +454,7 @@ commonSecretEnv:
 
 ### Serving the assets from a separate "front" container
 
-By default, the `play` container serves the web page, the WebSocket API and all the JS/CSS assets. With `front.enabled=true`,
+By default, the TypeScript `play` container serves the web page, the WebSocket API and all the JS/CSS assets. With `front.enabled=true`,
 the assets are served by a dedicated nginx container on `assets.<domainName>` (or `front.ingress.domainName`). You can then
 upgrade the front alone by changing `front.image.tag`: the `play` pods are not restarted, so nobody is disconnected.
 
@@ -291,4 +468,7 @@ front:
     domainName: "assets.example.com"
 ```
 
-`front.enabled` is not supported in `singleDomain` mode.
+With the TypeScript `play` container, `front.enabled` is not supported in `singleDomain` mode.
+
+The Rust server (`server.enabled=true`) works in both modes and always needs a front, because its image contains none.
+The chart refuses to render without `front.enabled` or an `ASSETS_INTERNAL_URL` in `play.env`.

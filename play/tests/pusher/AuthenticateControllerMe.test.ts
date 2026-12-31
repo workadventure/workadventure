@@ -36,13 +36,13 @@ describe("/me", () => {
             "encrypted-refresh-1",
         );
         checkTokenAuthWithRefresh.mockResolvedValue({
-            userInfo: { sub: "1" },
+            userInfo: { sub: "1", tags: '["member"]' },
             claims: { username: "John", locale: "en-US", tags: ["member"] },
             accessToken: "renewed-access",
             encryptedRefreshToken: "encrypted-refresh-2",
             refreshed: true,
         });
-        fetchMemberDataByUuid.mockResolvedValue({ status: "ok" });
+        fetchMemberDataByUuid.mockResolvedValue({ status: "ok", tags: ["room-member"] });
 
         const json = vi.fn();
         await routes.get("/me")?.(
@@ -58,6 +58,7 @@ describe("/me", () => {
         expect(adminArgs[1]).toBe("renewed-access");
         expect(adminArgs[7]).toEqual(["member"]);
 
+        expect(json.mock.calls[0][0].tags).toEqual(["room-member"]);
         const authToken = json.mock.calls[0][0].authToken as string;
         const renewed = await jwtTokenManager.verifyJWTToken(authToken, false);
         expect(renewed.accessToken).toBe("renewed-access");

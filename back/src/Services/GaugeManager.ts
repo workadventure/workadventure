@@ -2,7 +2,8 @@ import { Gauge } from "prom-client";
 import type { Space } from "../Model/Space";
 import { clientEventsEmitter } from "./ClientEventsEmitter";
 
-//this class should manage all the custom metrics used by prometheus
+type MediaCounts = { publishers: number; watchers: number };
+
 class GaugeManager {
     private nbClientsGauge: Gauge<string>;
     private nbClientsPerRoomGauge: Gauge<string>;
@@ -11,7 +12,8 @@ class GaugeManager {
     private nbPublishersPerWorldGauge: Gauge<string>;
     private nbWatchersPerWorldGauge: Gauge<string>;
 
-    private worldStats: Map<string, { publishers: number; watchers: number }> = new Map();
+    private readonly spaceStats = new WeakMap<Space, MediaCounts>();
+    private readonly worldStats = new Map<string, MediaCounts>();
     private clientsPerRoom: Map<string, number> = new Map();
 
     constructor() {
@@ -43,7 +45,7 @@ class GaugeManager {
 
         this.nbWatchersPerWorldGauge = new Gauge({
             name: "workadventure_nb_watchers_per_world",
-            help: "Number of watchers per space",
+            help: "Number of watchers per world",
             labelNames: ["world"] as const,
         });
 
@@ -51,38 +53,16 @@ class GaugeManager {
         /* eslint rxjs/no-ignored-subscription: "off", svelte/no-ignored-unsubscribe: "off" */
 
         clientEventsEmitter.spaceUpdatedSubject.subscribe((space: Space) => {
-            let spaceStats = this.worldStats.get(space.world);
-            if (!spaceStats) {
-                spaceStats = { publishers: 0, watchers: 0 };
-                this.worldStats.set(space.name, spaceStats);
-            }
-            spaceStats.publishers = space.nbPublishers;
-            spaceStats.watchers = space.nbWatchers;
-            this.nbPublishersPerWorldGauge.set({ world: space.world }, spaceStats.publishers);
-            this.nbWatchersPerWorldGauge.set({ world: space.world }, spaceStats.watchers);
-            if (space.nbPublishers === 0 && space.nbWatchers === 0) {
-                this.worldStats.delete(space.world);
-                // Remove the gauge labels when both reach 0
-                this.nbPublishersPerWorldGauge.remove({ world: space.world });
-                this.nbWatchersPerWorldGauge.remove({ world: space.world });
-            }
+            this.updateWorldMetrics(space, space.nbPublishers, space.nbWatchers);
         });
 
-        clientEventsEmitter.newSpaceSubject.subscribe((space: Space) => {
+        clientEventsEmitter.newSpaceSubject.subscribe(() => {
             this.nbSpacesGauge.inc();
         });
 
         clientEventsEmitter.deleteSpaceSubject.subscribe((space: Space) => {
             this.nbSpacesGauge.dec();
-            const spaceStats = this.worldStats.get(space.world);
-            if (spaceStats) {
-                this.nbPublishersPerWorldGauge.dec({ world: space.world }, spaceStats.publishers);
-                this.nbWatchersPerWorldGauge.dec({ world: space.world }, spaceStats.watchers);
-                this.worldStats.delete(space.world);
-                // Remove the gauge labels when space is deleted
-                this.nbPublishersPerWorldGauge.remove({ world: space.world });
-                this.nbWatchersPerWorldGauge.remove({ world: space.world });
-            }
+            this.updateWorldMetrics(space, 0, 0);
         });
 
         clientEventsEmitter.clientJoinSubject.subscribe(({ clientUUid, roomId }) => {
@@ -110,6 +90,34 @@ class GaugeManager {
                 this.nbClientsPerRoomGauge.dec({ room: roomId });
             }
         });
+    }
+
+    private updateWorldMetrics(space: Space, publishers: number, watchers: number): void {
+        const previous = this.spaceStats.get(space);
+        const publisherDelta = publishers - (previous?.publishers ?? 0);
+        const watcherDelta = watchers - (previous?.watchers ?? 0);
+        if (!publisherDelta && !watcherDelta) return;
+
+        if (publishers || watchers) {
+            this.spaceStats.set(space, { publishers, watchers });
+        } else {
+            this.spaceStats.delete(space);
+        }
+
+        const { world } = space;
+        const totals = this.worldStats.get(world) ?? { publishers: 0, watchers: 0 };
+        totals.publishers += publisherDelta;
+        totals.watchers += watcherDelta;
+        if (totals.publishers === 0 && totals.watchers === 0) {
+            this.worldStats.delete(world);
+            this.nbPublishersPerWorldGauge.remove({ world });
+            this.nbWatchersPerWorldGauge.remove({ world });
+            return;
+        }
+
+        this.worldStats.set(world, totals);
+        this.nbPublishersPerWorldGauge.set({ world }, totals.publishers);
+        this.nbWatchersPerWorldGauge.set({ world }, totals.watchers);
     }
 
     incNbRoomGauge(): void {

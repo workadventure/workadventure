@@ -74,6 +74,33 @@ test.describe("Say bubbles @nomobile @nowebkit", () => {
         // Close both pages
     });
 
+    test("walking does not erase speech that replaced a thought", async ({ browser }) => {
+        const url = publicTestMapUrl("tests/E2E/empty.json", "replace_thought");
+        await using alice = await getPage(browser, "Alice", url);
+        await using bob = await getPage(browser, "Bob", url);
+        await Map.teleportToPosition(alice, 160, 160);
+        await Map.teleportToPosition(bob, 160, 160);
+        await expect(alice.getByText("Bob", { exact: true }).first()).toBeVisible();
+
+        await alice.keyboard.press("Control+Enter");
+        await alice.keyboard.type("Thinking");
+        await alice.keyboard.press("Enter");
+        await expect(bob.locator(".thinking-cloud")).toHaveText("Thinking");
+
+        await menu.openEmoji(alice);
+        await menu.clickOnSayBubble(alice);
+        await alice.keyboard.type("Still speaking");
+        await alice.keyboard.press("Enter");
+        await expect(bob.locator(".say-bubble")).toHaveText("Still speaking");
+        await Map.walkToPosition(alice, 224, 160);
+        for (const page of [alice, bob]) {
+            await expect(page.locator(".thinking-cloud")).toHaveCount(0);
+            await expect(page.locator(".say-bubble")).toHaveText("Still speaking");
+        }
+        await expect(alice.locator(".say-bubble")).toHaveCount(0);
+        await expect(bob.locator(".say-bubble")).toHaveCount(0);
+    });
+
     test("should display a Say and Think bubble via action menu", async ({ browser }) => {
         // Create two browser contexts for Alice and Bob
         await using alicePage = await getPage(

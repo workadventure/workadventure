@@ -1,24 +1,10 @@
 import path from "path";
 import type { AreaDataProperty, EntityDataProperty } from "@workadventure/map-editor";
-import { getUploadedFileFormat } from "@workadventure/map-editor";
-import type { UploadFileMessage } from "@workadventure/messages";
-import { UploadedFileKind } from "@workadventure/messages";
+import type { UploadFileMessage, UploadedFileKind } from "@workadventure/messages";
 import { fileSystem } from "../fileSystem";
-import { mapPathUsingDomainWithPrefix } from "./PathMapper";
-
-/** The file the property uploaded to the map-storage, if any. Its kind follows from the property type. */
-export function uploadedFile(
-    property: AreaDataProperty | EntityDataProperty,
-): { name: string | null | undefined; kind: UploadedFileKind } | undefined {
-    switch (property.type) {
-        case "openFile":
-            return { name: property.name, kind: UploadedFileKind.Document };
-        case "playAudio":
-            return { name: property.audioName, kind: UploadedFileKind.Sound };
-        default:
-            return undefined;
-    }
-}
+import { pendingAttachmentRemovals, uploadedFile, uploadPath } from "../Upload/AttachmentReferences";
+import { deletionLocks } from "../Upload/MatrixRoomReferences";
+import { mapPathUsingDomain } from "./PathMapper";
 
 export class CustomFileService {
     private readonly hostname: string;
@@ -31,7 +17,7 @@ export class CustomFileService {
         const { name, propertyId, kind, file } = uploadFileMessage;
         const mapPath = this.getFilePath(name, propertyId, kind);
         console.info("Uploading file to: ", mapPath);
-        await fileSystem.writeByteArrayAsFile(mapPath, file);
+        await this.write(mapPath, () => fileSystem.writeByteArrayAsFile(mapPath, file));
     }
 
     public async deleteFile(property: AreaDataProperty | EntityDataProperty) {
@@ -48,9 +34,20 @@ export class CustomFileService {
      * leaves the other alone. Returns the link to the copy, or undefined if the property already owns its file.
      */
     public async copySharedFile(property: AreaDataProperty | EntityDataProperty): Promise<string | undefined> {
+        const copy = this.sharedCopy(property);
+        if (!copy) {
+            return undefined;
+        }
+        await this.write(copy.to, () => fileSystem.copy(copy.from, copy.to));
+        return copy.link;
+    }
+
+    /** The copy that copySharedFile makes for this property, if any. */
+    public sharedCopy(
+        property: AreaDataProperty | EntityDataProperty,
+    ): { from: string; to: string; link: string } | undefined {
         const file = uploadedFile(property);
-        const link =
-            property.type === "openFile" ? property.link : property.type === "playAudio" ? property.audioLink : null;
+        const link = file?.link;
         if (!file?.name || !link) {
             return undefined;
         }
@@ -64,25 +61,22 @@ export class CustomFileService {
         if (linkedPropertyId === property.id) {
             return undefined;
         }
-        await fileSystem.copy(
-            this.getFilePath(file.name, linkedPropertyId, file.kind),
-            this.getFilePath(file.name, property.id, file.kind),
-        );
-        url.pathname = path.posix.join(path.posix.dirname(url.pathname), `${name}-${property.id}${ext}`);
-        return url.toString();
+        const from = this.getFilePath(file.name, linkedPropertyId, file.kind);
+        const to = this.getFilePath(file.name, property.id, file.kind);
+        url.pathname =
+            url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1) +
+            encodeURIComponent(`${name}-${property.id}${ext}`);
+        return { from, to, link: url.toString() };
     }
 
     private getFilePath(fileName: string, propertyId: string, kind: UploadedFileKind): string {
-        // The property id comes from the client (front-generated UUID). A separator in it would let the
-        // normalized path climb out of this world's folder, into another world's files.
-        if (/[/\\]/.test(propertyId)) {
-            throw new Error(`Invalid property id: ${propertyId}`);
-        }
-        const format = getUploadedFileFormat(kind);
-        const { name, ext } = path.parse(fileName);
-        if (!format?.extensions.test(ext)) {
-            throw new Error(`Unsupported file "${fileName}" for kind ${kind}`);
-        }
-        return mapPathUsingDomainWithPrefix(`/${format.folder}/${name}-${propertyId}${ext}`, this.hostname);
+        return mapPathUsingDomain(uploadPath(fileName, propertyId, kind), this.hostname);
+    }
+
+    private async write(destination: string, write: () => Promise<void>) {
+        await deletionLocks.waitForLock(mapPathUsingDomain("/", this.hostname), async () => {
+            await write();
+            for (const pending of pendingAttachmentRemovals.values()) pending.delete(destination);
+        });
     }
 }

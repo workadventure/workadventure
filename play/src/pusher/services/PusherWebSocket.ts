@@ -7,11 +7,41 @@ import {
 } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import { CLIENT_DISCONNECTION_RETENTION_MS } from "../enums/EnvironmentVariable";
-import { NoncedMessageStore } from "../../common/NoncedMessageStore";
+import { WS_CLOSE_CODE_SESSION_DESTROYED } from "../../common/WebSocketCloseCodes";
+import { NoncedMessageStore, type NoncedMessage } from "../../common/NoncedMessageStore";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { encodeBatchFrame, type BatchEntry } from "./BatchFrame";
 
 export type RawSocket = WebSocket<SocketData>;
+
+// Keep this wire limit aligned with the Rust reader. Uploads retain the full frame allowance.
+const MAX_BROADCAST_BYTES = 4 * 1024 * 1024;
+
+function oversizedBroadcastError(action: ClientToServerMessage["message"]): ServerToClientMessage | undefined {
+    const error = { message: "Broadcast exceeds 4 MiB" };
+    switch (action?.$case) {
+        case "queryMessage": {
+            const { id, query } = action.queryMessage;
+            if (query?.$case !== "sendEventQuery" && query?.$case !== "spaceStateQuery") return undefined;
+            return {
+                message: { $case: "answerMessage", answerMessage: { id, answer: { $case: "error", error } } },
+            };
+        }
+        case "itemEventMessage":
+        case "variableMessage":
+        case "setAreaPropertyVariableMessage":
+        case "entityMessage":
+        case "emotePromptMessage":
+        case "playGlobalMessage":
+        case "setPlayerDetailsMessage":
+        case "publicEvent":
+        case "updateSpaceMetadataMessage":
+        case "updateSpaceUserMessage":
+            return { message: { $case: "errorMessage", errorMessage: error } };
+        default:
+            return undefined;
+    }
+}
 
 export class PusherWebSocket {
     private static readonly KEEP_ALIVE_INTERVAL_MS = 25_000;
@@ -46,11 +76,20 @@ export class PusherWebSocket {
     }
 
     public handleDrain(): void {
-        if (!this.transportAvailable) {
+        if (!this.transportAvailable || this.isDisconnecting()) {
             return;
         }
+        const pending = this.outgoingMessagesStore.replayAfter(this.lastSentNonce, this.nextOutgoingNonce - 1);
+        if (!pending) {
+            this.end(WS_CLOSE_CODE_SESSION_DESTROYED, "Cannot deliver expired messages");
+            return;
+        }
+        this.drain(pending);
+    }
+
+    private drain(pending: NoncedMessage<Uint8Array<ArrayBuffer>>[]): void {
         this.waitingForDrain = false;
-        for (const { nonce, payload } of this.outgoingMessagesStore.getAfter(this.lastSentNonce)) {
+        for (const { nonce, payload } of pending) {
             if (this.sendStoredPayload(nonce, payload) !== 1) {
                 return;
             }
@@ -105,7 +144,18 @@ export class PusherWebSocket {
         if (frame.nonce <= this.lastReceivedNonce) {
             return undefined;
         }
+        if (frame.nonce !== this.lastReceivedNonce + 1) {
+            this.end(WS_CLOSE_CODE_SESSION_DESTROYED, "Missing client message");
+            return undefined;
+        }
         this.lastReceivedNonce = frame.nonce;
+        if (bytes.byteLength > MAX_BROADCAST_BYTES) {
+            const refusal = oversizedBroadcastError(frame.message.message);
+            if (refusal) {
+                this.send(refusal);
+                return undefined;
+            }
+        }
         return frame.message;
     }
 
@@ -178,27 +228,13 @@ export class PusherWebSocket {
             `Replacing WebSocket transport for user ${socketData.userUuid} on tab ${socketData.tabId} (lastReceivedNonce=${clientLastReceivedNonce})`,
         );
 
-        if (!this.outgoingMessagesStore.hasEveryNonceAfter(clientLastReceivedNonce)) {
-            console.warn(
-                `Cannot replace WebSocket transport for user ${socketData.userUuid} on tab ${
-                    socketData.tabId
-                }: server is missing messages to replay (lastReceivedNonce=${clientLastReceivedNonce}, oldestStoredNonce=${
-                    this.outgoingMessagesStore.getAll()[0]?.nonce
-                })`,
-            );
-            Sentry.captureMessage(
-                `Cannot replace WebSocket transport for user ${socketData.userUuid} on tab ${
-                    socketData.tabId
-                }: server is missing messages to replay (lastReceivedNonce=${clientLastReceivedNonce}, oldestStoredNonce=${
-                    this.outgoingMessagesStore.getAll()[0]?.nonce
-                })`,
-                {
-                    tags: {
-                        userUuid: socketData.userUuid,
-                        tabId: socketData.tabId,
-                    },
-                },
-            );
+        const lastGenerated = this.nextOutgoingNonce - 1;
+        const replay = this.outgoingMessagesStore.replayAfter(clientLastReceivedNonce, lastGenerated);
+        if (!replay) {
+            const message = "Cannot replace WebSocket transport: incomplete replay";
+            const extra = { clientLastReceivedNonce, lastGenerated };
+            console.warn(message, extra);
+            Sentry.captureMessage(message, { extra });
             newSocket.end(1008, "Cannot replace socket: server is missing messages to replay");
             return false;
         }
@@ -232,6 +268,11 @@ export class PusherWebSocket {
             return false;
         }
 
+        if (previousSocketData.roomId !== newSocketData.roomId) {
+            newSocket.end(1008, "Cannot replace socket: room mismatch");
+            return false;
+        }
+
         // Keep logical connection state (room/back stream/subscriptions) while swapping only the transport.
         Object.assign(newSocketData, previousSocketData);
 
@@ -240,7 +281,7 @@ export class PusherWebSocket {
         this.lastSentNonce = clientLastReceivedNonce;
 
         this.startKeepAlive();
-        this.handleDrain();
+        this.drain(replay);
 
         // Close the old transport only after rebinding so the logical connection keeps running.
         try {

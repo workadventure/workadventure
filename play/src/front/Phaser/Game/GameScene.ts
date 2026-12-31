@@ -1,7 +1,6 @@
 import * as Sentry from "@sentry/svelte";
 import * as Phaser from "phaser";
 import type { Subscription } from "rxjs";
-import { Queue } from "queue-typescript";
 import type { Readable, Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
 import { throttle } from "throttle-debounce";
@@ -15,7 +14,6 @@ import {
     type BanUserMessage,
     ErrorScreenMessage,
     FilterType,
-    type GroupUsersUpdateMessage,
     PositionMessage_Direction,
     type SendUserMessage,
 } from "@workadventure/messages";
@@ -105,7 +103,6 @@ import {
 } from "../../Stores/MenuStore";
 import type { WasCameraUpdatedEvent } from "../../Api/Events/WasCameraUpdatedEvent";
 import { audioManagerFileStore, bubbleSoundStore } from "../../Stores/AudioManagerStore";
-import { currentPlayerGroupIdStore, currentPlayerGroupLockStateStore } from "../../Stores/CurrentPlayerGroupStore";
 import { errorScreenStore } from "../../Stores/ErrorScreenStore";
 import {
     availabilityStatusStore,
@@ -223,6 +220,7 @@ import { ApplicationManager } from "../../Chat/Applications/ApplicationManager";
 import { audioPlaybackStore, handleSuspendedAudioContext } from "../../Stores/AudioPlaybackStore";
 import { requestedScreenSharingState } from "../../Stores/ScreenSharingStore";
 import { EnterLeaveScriptingService } from "../Helpers/EnterLeaveScriptingService";
+import { ConversationGroupEvents } from "./ConversationGroupEvents";
 import { GameMapFrontWrapper } from "./GameMap/GameMapFrontWrapper";
 import { gameManager } from "./GameManager";
 import { EmoteManager } from "./EmoteManager";
@@ -237,6 +235,7 @@ import { PlayerMovement } from "./PlayerMovement";
 import { PlayersPositionInterpolator } from "./PlayersPositionInterpolator";
 import { DirtyScene } from "./DirtyScene";
 import { computeStartPosition } from "./StartPositionCalculator";
+import { JitsiRoomPropertyHandler } from "./PropertyHandlers/JitsiRoomPropertyHandler";
 import { GameMapPropertiesListener } from "./GameMapPropertiesListener";
 import { ActivatablesManager } from "./ActivatablesManager";
 import type { AddPlayerInterface } from "./AddPlayerInterface";
@@ -282,21 +281,6 @@ export interface GameSceneInitInterface {
     initPosition?: PositionInterface;
 }
 
-interface GroupCreatedUpdatedEventInterface {
-    type: "GroupCreatedUpdatedEvent";
-    event: GroupCreatedUpdatedMessageInterface;
-}
-
-interface DeleteGroupEventInterface {
-    type: "DeleteGroupEvent";
-    groupId: number;
-}
-
-interface GroupUsersUpdatedEventInterface {
-    type: "GroupUsersUpdatedEvent";
-    event: GroupUsersUpdateMessage;
-}
-
 interface PositionCoordinates {
     x: number;
     y: number;
@@ -321,9 +305,9 @@ export class GameScene extends DirtyScene {
     groups: SpatialMap<number, ConversationBubble>;
     circleTexture!: CanvasTexture;
     circleRedTexture!: CanvasTexture;
-    pendingEvents = new Queue<
-        GroupCreatedUpdatedEventInterface | DeleteGroupEventInterface | GroupUsersUpdatedEventInterface
-    >();
+    private readonly groupEvents = new ConversationGroupEvents((members) =>
+        this.followManager?.onGroupMembersChanged(members),
+    );
     public connection: RoomConnection | undefined;
     mapUrlFile!: string;
     wamUrlFile?: string;
@@ -395,6 +379,7 @@ export class GameScene extends DirtyScene {
 
     private proximitySpaceManager: ProximitySpaceManager | undefined;
     private scriptingVideoManager: ScriptingVideoManager | undefined;
+    public readonly jitsiRoomHandler = new JitsiRoomPropertyHandler(this);
     private gameMapPropertiesListener: GameMapPropertiesListener | undefined;
     private objectsByType = new Map<string, ITiledMapObject[]>();
     private embeddedWebsiteManager!: EmbeddedWebsiteManager;
@@ -403,7 +388,6 @@ export class GameScene extends DirtyScene {
     private loader: Loader;
     private lastCameraEvent: WasCameraUpdatedEvent | undefined;
     private firstCameraUpdateSent = false;
-    private currentPlayerGroupId?: number;
     private faceBubbleTimeout: ReturnType<typeof setTimeout> | undefined;
     private faceBubbleOverridesManualDirection = false;
     private showVoiceIndicatorChangeMessageSent = false;
@@ -1242,6 +1226,7 @@ export class GameScene extends DirtyScene {
         audioManagerFileStore.unloadAudio();
 
         this.connection?.closeConnection();
+        this.groupEvents.reset();
         this.outlineManager?.clear();
         this.tileAnimationRefreshEvent?.remove(false);
         this.tileAnimationRefreshEvent = undefined;
@@ -1331,7 +1316,6 @@ export class GameScene extends DirtyScene {
         this.inviteManager?.close();
         this.spaceScriptingBridgeService?.destroy();
         this.enterLeaveScriptingService?.destroy();
-        iceServersManager.finalize();
         if (this.localVolumeStoreUnsubscriber) {
             this.localVolumeStoreUnsubscriber();
             this.localVolumeStoreUnsubscriber = undefined;
@@ -1459,45 +1443,18 @@ export class GameScene extends DirtyScene {
 
         this.remotePlayersRepository.reset();
 
-        // Let's handle all events
-        while (this.pendingEvents.length !== 0) {
+        for (let event = this.groupEvents.next(); event; event = this.groupEvents.next()) {
             this.dirty = true;
-            const event = this.pendingEvents.dequeue();
             switch (event.type) {
-                /*case "AddPlayerEvent":
-                    this.doAddPlayer(event.event);
-                    break;
-                case "RemovePlayerEvent":
-                    this.doRemovePlayer(event.userId);
-                    break;
-                case "UserMovedEvent": {
-                    this.doUpdatePlayerPosition(event.event);
-                    const remotePlayer = this.MapPlayersByKey.get(event.event.userId);
-                    if (remotePlayer) {
-                        this.activatablesManager.updateDistanceForSingleActivatableObject(remotePlayer);
-                        this.activatablesManager.deduceSelectedActivatableObjectByDistance();
-                    }
-                    break;
-                }*/
                 case "GroupCreatedUpdatedEvent":
                     this.doShareGroupPosition(event.event);
                     break;
-                /*case "PlayerDetailsUpdated":
-                    this.doUpdatePlayerDetails(event.details);
-                    break;*/
-                case "DeleteGroupEvent": {
+                case "DeleteGroupEvent":
                     this.doDeleteGroup(event.groupId);
-                    if (this.currentPlayerGroupId === event.groupId) {
-                        this.currentPlayerGroupId = undefined;
-                        currentPlayerGroupIdStore.set(undefined);
-                        currentPlayerGroupLockStateStore.set(undefined);
-                    }
                     break;
-                }
-                case "GroupUsersUpdatedEvent": {
+                case "GroupUsersUpdatedEvent":
                     this.doUpdateGroupUsers(event.event.groupId, event.event.userIds);
                     break;
-                }
                 default: {
                     const _exhaustiveCheck: never = event;
                 }
@@ -1630,21 +1587,6 @@ export class GameScene extends DirtyScene {
         g.strokeRect(viewport.left, viewport.top, viewport.right - viewport.left, viewport.bottom - viewport.top);
     }
 
-    deleteGroup(groupId: number): void {
-        // Leaving the bubble must not wait for a frame: a hidden page (WA minimized) gets none, and
-        // the desktop app's mini window would stay open on a bubble that ended. The queued event still
-        // clears it, after a GroupCreatedUpdatedEvent queued before it set it again.
-        if (this.currentPlayerGroupId === groupId) {
-            this.currentPlayerGroupId = undefined;
-            currentPlayerGroupIdStore.set(undefined);
-            currentPlayerGroupLockStateStore.set(undefined);
-        }
-        this.pendingEvents.enqueue({
-            type: "DeleteGroupEvent",
-            groupId,
-        });
-    }
-
     doDeleteGroup(groupId: number): void {
         const group = this.groups.get(groupId);
         if (!group) {
@@ -1661,7 +1603,7 @@ export class GameScene extends DirtyScene {
             return;
         }
         group.updateUsers(userIds);
-        if (groupId === this.currentPlayerGroupId) this.scheduleFaceBubble(true);
+        if (groupId === this.groupEvents.currentGroupId) this.scheduleFaceBubble(true);
     }
 
     doUpdatePlayerDetails(update: PlayerDetailsUpdate): void {
@@ -2132,14 +2074,30 @@ export class GameScene extends DirtyScene {
                 });
                 hideConnectionIssueMessage();
 
-                const commandsToApply = onConnect.roomConnectedMessage.editMapCommandsArrayMessage?.editMapCommands;
-                if (commandsToApply) {
-                    try {
-                        await this.mapEditorModeManager?.updateMapToNewest(commandsToApply);
-                    } catch (e) {
-                        Sentry.captureException(e);
-                        console.error("Error while updating map to newest", e);
-                    }
+                // The refreshRoomMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
+                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
+                this.connection.refreshRoomMessageStream.subscribe((message) => {
+                    refreshPromptStore.set({
+                        timeToRefresh: message.timeToRefresh,
+                    });
+                });
+
+                // The deleteMapMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
+                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
+                this.connection.deleteMapMessageStream.subscribe(() => {
+                    mapDeletedPromptStore.set(true);
+                });
+
+                const history = onConnect.roomConnectedMessage.editMapCommandsArrayMessage?.editMapCommands ?? [];
+                try {
+                    await this.mapEditorModeManager?.subscribeToRoomConnection(this.connection, history);
+                } catch (e) {
+                    Sentry.captureException(e);
+                    console.error("Error while updating map to newest", e);
+                }
+
+                if (this.cleanupDone || this.connection !== onConnect.connection) {
+                    return;
                 }
 
                 const startPosition = computeStartPosition(
@@ -2154,8 +2112,6 @@ export class GameScene extends DirtyScene {
 
                 this.activatablesManager = new ActivatablesManager(this.CurrentPlayer);
                 this.cameraManager.startFollowPlayer(this.CurrentPlayer, 0);
-
-                this.mapEditorModeManager?.subscribeToRoomConnection(this.connection);
 
                 this.enterLeaveScriptingService = new EnterLeaveScriptingService(this.gameMapFrontWrapper, this);
 
@@ -2222,20 +2178,6 @@ export class GameScene extends DirtyScene {
                     });
                 });
 
-                // The refreshRoomMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
-                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
-                this.connection.refreshRoomMessageStream.subscribe((message) => {
-                    refreshPromptStore.set({
-                        timeToRefresh: message.timeToRefresh,
-                    });
-                });
-
-                // The deleteMapMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
-                //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
-                this.connection.deleteMapMessageStream.subscribe(() => {
-                    mapDeletedPromptStore.set(true);
-                });
-
                 // The playerDetailsUpdatedMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
                 //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
                 this.connection.playerDetailsUpdatedMessageStream.subscribe((message) => {
@@ -2251,17 +2193,15 @@ export class GameScene extends DirtyScene {
 
                 // The groupUpdateMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
                 //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
-                this.connection.groupUpdateMessageStream.subscribe(
-                    (groupPositionMessage: GroupCreatedUpdatedMessageInterface) => {
-                        this.shareGroupPosition(groupPositionMessage);
-                    },
-                );
+                this.connection.groupUpdateMessageStream.subscribe((event) => {
+                    this.groupEvents.receive({ type: "GroupCreatedUpdatedEvent", event }, this.connection?.getUserId());
+                });
 
                 // The groupDeleteMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
                 //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
                 this.connection.groupDeleteMessageStream.subscribe((message) => {
                     try {
-                        this.deleteGroup(message.groupId);
+                        this.groupEvents.receive({ type: "DeleteGroupEvent", groupId: message.groupId });
                     } catch (e) {
                         console.error(e);
                     }
@@ -2284,21 +2224,8 @@ export class GameScene extends DirtyScene {
 
                 // The groupUsersUpdateMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
                 //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
-                this.connection.groupUsersUpdateMessageStream.subscribe((message) => {
-                    const userId = this.connection?.getUserId();
-                    if (userId && message.userIds.includes(userId)) {
-                        this.currentPlayerGroupId = message.groupId;
-                        currentPlayerGroupIdStore.set(message.groupId);
-                    } else if (this.currentPlayerGroupId === message.groupId) {
-                        this.currentPlayerGroupId = undefined;
-                        currentPlayerGroupIdStore.set(undefined);
-                        currentPlayerGroupLockStateStore.set(undefined);
-                    }
-
-                    this.pendingEvents.enqueue({
-                        type: "GroupUsersUpdatedEvent",
-                        event: message,
-                    });
+                this.connection.groupUsersUpdateMessageStream.subscribe((event) => {
+                    this.groupEvents.receive({ type: "GroupUsersUpdatedEvent", event }, this.connection?.getUserId());
                 });
 
                 // The worldFullMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
@@ -2497,44 +2424,9 @@ export class GameScene extends DirtyScene {
         );
         areaPropertyVariablesManagerStore.set(this.areaPropertyVariablesManager);
 
-        const playerVariables: Map<string, unknown> = room.playerVariables;
-
-        // If the user is not logged, we initialize the variables with variables from the local storage
-        if (!localUserStore.isLogged()) {
-            if (this._room.group) {
-                for (const [key, { isPublic, value }] of localUserStore
-                    .getAllUserProperties(this._room.group)
-                    .entries()) {
-                    if (isPublic) {
-                        this.connection?.emitPlayerSetVariable({
-                            key,
-                            value,
-                            persist: false,
-                            public: true,
-                            scope: "world",
-                        });
-                    }
-                    playerVariables.set(key, value);
-                }
-            }
-
-            for (const [key, { isPublic, value }] of localUserStore.getAllUserProperties(this._room.id).entries()) {
-                if (isPublic) {
-                    this.connection?.emitPlayerSetVariable({
-                        key,
-                        value,
-                        persist: false,
-                        public: true,
-                        scope: "room",
-                    });
-                }
-                playerVariables.set(key, value);
-            }
-        }
         this.playerVariablesManager = new PlayerVariablesManager(
             this.connection,
-            this.playersEventDispatcher,
-            playerVariables,
+            room.playerVariables,
             this._room.id,
             this._room.group ?? undefined,
         );
@@ -3534,7 +3426,6 @@ ${escapedMessage}
                 roomId: this.roomUrl,
                 tags: this.connection ? this.connection.getAllTags() : [],
                 variables: this.sharedVariablesManager.variables,
-                //playerVariables: localUserStore.getAllUserProperties(),
                 playerVariables: this.playerVariablesManager.variables,
                 userRoomToken: this.connection ? this.connection.userRoomToken : "",
                 metadata: this._room.metadata,
@@ -4309,7 +4200,7 @@ ${escapedMessage}
         const stoppedWalking = this.lastMoveEventSent.moving && !event.moving;
         //listen event to share position of user
         this.pushPlayerPosition(event);
-        if (stoppedWalking && this.currentPlayerGroupId !== undefined) this.scheduleFaceBubble(true);
+        if (stoppedWalking && this.groupEvents.currentGroupId !== undefined) this.scheduleFaceBubble(true);
         this.gameMapFrontWrapper.setPosition(event.x, event.y);
         this.activatablesManager.updateActivatableObjectsDistances([
             ...Array.from(this.MapPlayersByKey.values()),
@@ -4648,9 +4539,13 @@ ${escapedMessage}
         }
     }
 
+    public sendFollowRequest(): void {
+        if (this.followManager?.inviteGroup()) analyticsClient.trackAdminEvent("user.follow_requested");
+    }
+
     private isInCurrentBubble(userId: number): boolean {
-        if (this.currentPlayerGroupId === undefined) return false;
-        return this.groups.get(this.currentPlayerGroupId)?.containsUserId(userId) ?? false;
+        if (this.groupEvents.currentGroupId === undefined) return false;
+        return this.groups.get(this.groupEvents.currentGroupId)?.containsUserId(userId) ?? false;
     }
 
     /**
@@ -4667,8 +4562,8 @@ ${escapedMessage}
             const override = this.faceBubbleOverridesManualDirection;
             this.faceBubbleOverridesManualDirection = false;
             const userId = this.connection?.getUserId();
-            const group =
-                this.currentPlayerGroupId !== undefined ? this.groups.get(this.currentPlayerGroupId) : undefined;
+            const groupId = this.groupEvents.currentGroupId;
+            const group = groupId !== undefined ? this.groups.get(groupId) : undefined;
             // The scene may have been shut down in the meantime.
             if (!group || !this.CurrentPlayer.scene) return;
             let x = 0;
@@ -4685,27 +4580,13 @@ ${escapedMessage}
         }, POSITION_DELAY + 100);
     }
 
-    private shareGroupPosition(groupPositionMessage: GroupCreatedUpdatedMessageInterface) {
-        this.pendingEvents.enqueue({
-            type: "GroupCreatedUpdatedEvent",
-            event: groupPositionMessage,
-        });
-    }
-
     private doShareGroupPosition(groupPositionMessage: GroupCreatedUpdatedMessageInterface): void {
         // NOTE: interestingly, the exact group position (x / y) is no longer used to draw the bubble.
         // The center of the bubble is recomputed inside the ConversationBubble which allows having the center
         // based on interpolated players position (so updated every frame and not every 200ms).
         // The message is still useful for the bubble status (whether it's locked or not)
 
-        const userId = this.connection?.getUserId();
-        if (userId && groupPositionMessage.userIds.includes(userId)) {
-            this.currentPlayerGroupId = groupPositionMessage.groupId;
-            currentPlayerGroupIdStore.set(groupPositionMessage.groupId);
-        }
-
-        if (this.currentPlayerGroupId === groupPositionMessage.groupId) {
-            currentPlayerGroupLockStateStore.set(groupPositionMessage.locked);
+        if (this.groupEvents.currentGroupId === groupPositionMessage.groupId) {
             this.scheduleFaceBubble(!this.groups.has(groupPositionMessage.groupId));
         }
 

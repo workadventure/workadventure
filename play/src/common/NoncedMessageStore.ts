@@ -29,25 +29,20 @@ export class NoncedMessageStore<TPayload> {
         return this.messages.map(({ nonce, payload }) => ({ nonce, payload }));
     }
 
-    public getAfter(nonce: number): NoncedMessage<TPayload>[] {
+    /** An empty replay means the client is current. An incomplete replay requires a fresh session. */
+    public replayAfter(received: number, generated: number): NoncedMessage<TPayload>[] | undefined {
         this.pruneExpired();
-        return this.messages
-            .filter((message) => message.nonce > nonce)
-            .map(({ nonce, payload }) => ({ nonce, payload }));
+        // Frames are numbered consecutively from one and only expire from the front.
+        const missing = generated - received;
+        if (missing < 0 || missing > this.messages.length) {
+            return undefined;
+        }
+        return this.messages.slice(this.messages.length - missing);
     }
 
     public has(nonce: number): boolean {
         this.pruneExpired();
         return this.messages.some((message) => message.nonce === nonce);
-    }
-
-    public hasEveryNonceAfter(lastReceivedNonce: number): boolean {
-        this.pruneExpired();
-        const firstMessage = this.messages[0];
-        if (!firstMessage) {
-            return true;
-        }
-        return firstMessage.nonce <= lastReceivedNonce + 1;
     }
 
     public clear(): void {

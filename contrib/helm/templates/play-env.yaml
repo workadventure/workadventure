@@ -9,17 +9,19 @@ metadata:
   labels:
     {{- include "workadventure.labels" . | nindent 4 }}
 data:
-  API_URL: {{ range $replica, $f := until (int .Values.back.replicaCount) }}{{ include "workadventure.fullname" $ }}-back-{{ $replica }}:50051{{ if ne $replica (sub (int $.Values.back.replicaCount) 1)  }}{{ "," }}{{ end }}{{ end }}
+  API_URL: "{{ if not .Values.server.enabled }}{{ range $replica, $f := until (int .Values.back.replicaCount) }}{{ include "workadventure.fullname" $ }}-back-{{ $replica }}:50051{{ if ne $replica (sub (int $.Values.back.replicaCount) 1)  }}{{ "," }}{{ end }}{{ end }}{{ end }}"
   ICON_URL: {{ include "workadventure.iconUrl" . | quote }}
   PUSHER_URL: {{ include "workadventure.pusherUrl" . | quote }}
   FRONT_URL: {{ include "workadventure.playUrl" . | quote }}
   {{- if .Values.front.enabled }}
+  {{- if not .Values.singleDomain }}
   ASSETS_URL: {{ include "workadventure.assetsUrl" . | quote }}
+  {{- end }}
   ASSETS_INTERNAL_URL: "http://{{ include "workadventure.fullname" . }}-front:{{ .Values.front.service.port }}"
   {{- end }}
   # The PUBLIC_MAP_STORAGE_URL is only used when no admin is connected
   PUBLIC_MAP_STORAGE_URL: {{ include "workadventure.mapStorageUrl" . | quote }}
-  INTERNAL_MAP_STORAGE_URL: "http://{{ include "workadventure.fullname" . }}-mapstorage:3000"
+  INTERNAL_MAP_STORAGE_URL: "http://{{ include "workadventure.fullname" . }}-mapstorage:{{ .Values.mapstorage.service.port }}"
   {{- if not $playRedisHostDefined }}
   REDIS_HOST: "{{ .Release.Name }}-redis-master"
   {{- end }}

@@ -6,6 +6,7 @@ vi.mock("../../../src/front/Administration/AnalyticsClient", () => ({
     analyticsClient: { trackAdminEvent: vi.fn() },
 }));
 
+import { FrontToPusherWebSocketMessage } from "@workadventure/messages";
 import { WS_CLOSE_CODE_SESSION_DESTROYED } from "../../../src/common/WebSocketCloseCodes";
 import { WorkAdventureWebSocket } from "../../../src/front/Connection/WorkAdventureWebSocket";
 
@@ -45,6 +46,27 @@ describe("WorkAdventureWebSocket close codes", () => {
         vi.restoreAllMocks();
     });
 
+    it("sends queued actions on first open and replays them in order after a drop", () => {
+        socket = new WorkAdventureWebSocket("ws://pusher/ws/room?tabId=tab");
+        const first = FakeWebSocket.instances[0];
+        const nonces = (transport: FakeWebSocket) =>
+            transport.send.mock.calls.map(([bytes]) => FrontToPusherWebSocketMessage.decode(bytes).nonce);
+        socket.send({ message: undefined });
+        expect(first.send).not.toHaveBeenCalled();
+        first.readyState = WebSocket.OPEN;
+        first.dispatchEvent(new Event("open"));
+        socket.send({ message: undefined });
+        expect(nonces(first)).toEqual([1, 2]);
+
+        first.serverCloses(1006);
+        socket.send({ message: undefined });
+        vi.advanceTimersByTime(500);
+        const replacement = FakeWebSocket.instances[1];
+        replacement.readyState = WebSocket.OPEN;
+        replacement.dispatchEvent(new Event("open"));
+        expect(nonces(replacement)).toEqual([1, 2, 3]);
+    });
+
     it("resumes the transport after a transient close", () => {
         socket = new WorkAdventureWebSocket("ws://pusher/ws/room?tabId=tab");
         const onclose = vi.fn();
@@ -69,16 +91,16 @@ describe("WorkAdventureWebSocket close codes", () => {
         expect(FakeWebSocket.instances[0].close).toHaveBeenCalledWith(1000, "Page unloading");
     });
 
-    it("does not resume after the pusher destroyed the session", () => {
+    it.each([1008, WS_CLOSE_CODE_SESSION_DESTROYED])("stops retrying after terminal close %i", (code) => {
         socket = new WorkAdventureWebSocket("ws://pusher/ws/room?tabId=tab");
         const onclose = vi.fn();
         socket.onclose = onclose;
 
-        FakeWebSocket.instances[0].serverCloses(WS_CLOSE_CODE_SESSION_DESTROYED);
+        FakeWebSocket.instances[0].serverCloses(code);
         vi.advanceTimersByTime(10_000);
 
         expect(onclose).toHaveBeenCalledOnce();
-        expect(onclose.mock.calls[0][0].code).toBe(WS_CLOSE_CODE_SESSION_DESTROYED);
+        expect(onclose.mock.calls[0][0].code).toBe(code);
         expect(FakeWebSocket.instances).toHaveLength(1);
     });
 });

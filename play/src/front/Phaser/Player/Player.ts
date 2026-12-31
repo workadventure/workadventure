@@ -117,12 +117,6 @@ export class Player extends Character {
         this.playAnimation(direction, false);
     }
 
-    public sendFollowRequest() {
-        this.scene.connection?.emitFollowRequest();
-        followRoleStore.set("leader");
-        followStateStore.set("active");
-    }
-
     public startFollowing() {
         followStateStore.set("active");
         this.scene.connection?.emitFollowConfirmation(get(followUsersStore)[0]);

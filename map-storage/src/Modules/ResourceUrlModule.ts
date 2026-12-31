@@ -36,7 +36,11 @@ export class ResourceUrlModule implements MapStorageModuleInterface {
         hookManager.subscribeAreaPropertyDelete(async (area, oldProperty) => {
             const resourceUrl = oldProperty.resourceUrl;
 
-            if (!resourceUrl) {
+            // Matrix rooms can be shared by several WAMs. Check their references after autosave.
+            if (
+                !resourceUrl ||
+                (oldProperty.type === "matrixRoomPropertyData" && oldProperty.serverData?.matrixRoomId)
+            ) {
                 return oldProperty;
             }
             await _axios.delete(resourceUrl, {

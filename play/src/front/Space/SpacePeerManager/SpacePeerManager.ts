@@ -53,7 +53,7 @@ export interface ICommunicationState {
     shutdown(): void;
     destroy(): void;
     shouldSynchronizeMediaState(): boolean;
-    dispatchStream(mediaStream: MediaStream): void;
+    dispatchStream(mediaStream: MediaStream | undefined): void;
     /**
      * Retries all failed connections
      */
@@ -87,7 +87,7 @@ export type ForceFirstPeerUnilateralDestroyResult = {
 export interface SimplePeerConnectionInterface {
     blockedFromRemotePlayer(userId: string): void;
     destroy(): void;
-    dispatchStream(mediaStream: MediaStream): void;
+    dispatchStream(mediaStream: MediaStream | undefined): void;
 
     /**
      * Starts the shutdown process of the communication state. It does not remove all video peers immediately,
@@ -193,21 +193,22 @@ export class SpacePeerManager {
 
         this.rxJsUnsubscribers.push(
             this.space.observePrivateEvent(CommunicationMessageType.SWITCH_MESSAGE).subscribe((message) => {
-                debug("Switching communication strategy to " + message.switchMessage.strategy);
-                console.warn("Switching communication strategy to " + message.switchMessage.strategy);
-                if (this._toFinalizeState && !(this._toFinalizeState instanceof DefaultCommunicationState)) {
-                    console.error(
-                        "A state is already pending finalization. The back should have send us a finalize message before.",
-                    );
-                    Sentry.captureMessage(
-                        "A state is already pending finalization. The back should have send us a finalize message before.",
-                    );
+                const strategy = message.switchMessage.strategy;
+                if (
+                    (strategy === CommunicationType.WEBRTC && this._communicationState instanceof WebRTCState) ||
+                    (strategy === CommunicationType.LIVEKIT && this._communicationState instanceof LivekitState)
+                ) {
+                    return;
                 }
+                debug("Switching communication strategy to " + strategy);
+                console.warn("Switching communication strategy to " + strategy);
+                // An unsubscribed viewer may have missed the previous finalization.
+                this._toFinalizeState?.destroy();
                 this._toFinalizeState = this._communicationState;
                 this._toFinalizeState.shutdown();
 
                 // create factory for the new state instead of creating the state directly ?
-                if (message.switchMessage.strategy === CommunicationType.WEBRTC) {
+                if (strategy === CommunicationType.WEBRTC) {
                     this.recordCurrentMeeting();
                     this._communicationState = new WebRTCState(
                         this.space,
@@ -215,7 +216,7 @@ export class SpacePeerManager {
                         blockedUsersStore,
                         this._effectiveScreenSharingLocalStreamStore,
                     );
-                } else if (message.switchMessage.strategy === CommunicationType.LIVEKIT) {
+                } else if (strategy === CommunicationType.LIVEKIT) {
                     this.recordCurrentMeeting();
                     this._communicationState = new LivekitState(
                         this.space,
@@ -225,8 +226,8 @@ export class SpacePeerManager {
                     );
                 } else {
                     this.forgetCurrentMeeting();
-                    console.error("Unknown communication strategy: " + message.switchMessage.strategy);
-                    Sentry.captureMessage("Unknown communication strategy: " + message.switchMessage.strategy);
+                    console.error("Unknown communication strategy: " + strategy);
+                    Sentry.captureMessage("Unknown communication strategy: " + strategy);
                 }
 
                 microphoneValidatedForDeviceIdStore.set(undefined);
@@ -255,7 +256,16 @@ export class SpacePeerManager {
         this.rxJsUnsubscribers.push(
             this.space
                 .observePrivateEvent(CommunicationMessageType.RECORDING_UNEXPECTEDLY_STOPPED_MESSAGE)
-                .subscribe(() => {
+                .subscribe(({ sender }) => {
+                    // A failed egress warns the recorder before idle. Forget only that recording
+                    // so the idle patch cannot announce a saved file.
+                    const spaceName = this.space.getName();
+                    if (
+                        sender.spaceUserId === this.space.mySpaceUserId &&
+                        get(this._recordingStore).recordingsBySpace[spaceName]?.isCurrentUserRecorder
+                    ) {
+                        this._recordingStore.removeSpace(spaceName);
+                    }
                     this._notificationPlayingStore.playNotification(
                         get(LL).recording.notification.unexpectedlyStoppedNotification(),
                         "recording-stop",
@@ -277,7 +287,9 @@ export class SpacePeerManager {
                 if (streamable.spaceUserId === undefined) {
                     throw new Error("Received a video peer with undefined spaceUserId");
                 }
-                this.videoPeers.delete(streamable.spaceUserId);
+                if (this.videoPeers.get(streamable.spaceUserId) === streamable) {
+                    this.videoPeers.delete(streamable.spaceUserId);
+                }
             }),
         );
 
@@ -295,7 +307,9 @@ export class SpacePeerManager {
                 if (streamable.spaceUserId === undefined) {
                     throw new Error("Received a screen-sharing peer with undefined spaceUserId");
                 }
-                this.screenSharingPeers.delete(streamable.spaceUserId);
+                if (this.screenSharingPeers.get(streamable.spaceUserId) === streamable) {
+                    this.screenSharingPeers.delete(streamable.spaceUserId);
+                }
             }),
         );
 
@@ -700,12 +714,13 @@ export class SpacePeerManager {
                 bufferSource.start(0);
                 bufferSource.connect(destination);
                 bufferSource.onended = () => {
+                    this.stopStream(destination.stream);
                     nbSoundPlayedInBubbleStore.soundEnded();
                     resolve();
                 };
                 nbSoundPlayedInBubbleStore.soundStarted();
 
-                return this._communicationState.dispatchStream(destination.stream);
+                this.dispatchStream(destination.stream);
             })().catch(reject);
         });
     }
@@ -715,6 +730,15 @@ export class SpacePeerManager {
     dispatchStream(mediaStream: MediaStream): void {
         this.currentMediaStream = mediaStream;
         this._communicationState.dispatchStream(mediaStream);
+    }
+
+    stopStream(mediaStream: MediaStream): void {
+        if (this.currentMediaStream !== mediaStream) {
+            return;
+        }
+        this.currentMediaStream = undefined;
+        this._communicationState.dispatchStream(undefined);
+        this._toFinalizeState?.dispatchStream(undefined);
     }
 
     getVideoForUser(spaceUserId: string): Streamable | undefined {

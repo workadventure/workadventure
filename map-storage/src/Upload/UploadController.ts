@@ -1,13 +1,10 @@
 import fs from "fs";
 import path from "path";
 import { z, ZodError } from "zod";
-import type { Express, Request } from "express";
+import type { Express, Response } from "express";
 import multer from "multer";
-import type { LimitFunction } from "p-limit";
-import pLimit from "p-limit";
 import ZipStream from "zip-stream";
-import { type File, type CentralDirectory, Open as UnzipperOpen } from "unzipper";
-import jsonpatch from "fast-json-patch";
+import { type File, Open as UnzipperOpen } from "unzipper";
 import type { Operation } from "fast-json-patch";
 import type { OrganizedErrors } from "@workadventure/map-editor/src/GameMap/MapValidator";
 import { MapValidator } from "@workadventure/map-editor/src/GameMap/MapValidator";
@@ -20,22 +17,29 @@ import * as Sentry from "@sentry/node";
 import bodyParser from "body-parser";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import axios from "axios";
-import { decodeStoragePath, getRequestDomain, mapPath } from "../Services/PathMapper";
+import {
+    decodeStoragePath,
+    forwardedPrefix,
+    getRequestDomain,
+    mapNotificationUrl,
+    mapPath,
+} from "../Services/PathMapper";
 import {
     DIRECT_UPLOAD_URL,
     ENTITY_COLLECTION_URLS,
     MAX_UNCOMPRESSED_SIZE,
+    PATH_PREFIX,
     WAM_TEMPLATE_URL,
 } from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
+import { mapsManager } from "../MapsManager";
 import { uploadDetector } from "../Services/UploadDetector";
 import type { MapListService } from "../Services/MapListService";
-import { mapsManager } from "../MapsManager";
-import { _axios } from "../Services/axiosInstance";
-import type { FileSystemInterface } from "./FileSystemInterface";
+import { StorageWrites } from "./StorageWrites";
+import { applyWamPatch } from "./WamPatch";
+import { deleteMaps } from "./MapDeletion";
+import type { ArchiveWrite, FileSystemInterface } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
-
-const limit = pLimit(10);
 
 const upload = multer({
     storage: multer.diskStorage({}),
@@ -44,27 +48,43 @@ const upload = multer({
     },
 });
 
+function wamPathFor(tmj: string): string {
+    return tmj.slice(0, -".tmj".length) + ".wam";
+}
+
+function archivePaths(names: string[]): Set<string> | undefined {
+    const incoming = new Set(names);
+    if (!incoming.size || incoming.size !== names.length) return undefined;
+
+    // A TMJ without a matching WAM keeps existing edits or creates a new document.
+    const retained = new Set<string>();
+    for (const name of incoming) {
+        if (name.endsWith(".tmj") && !incoming.has(wamPathFor(name))) retained.add(wamPathFor(name));
+    }
+    for (const name of incoming) {
+        for (let slash = name.indexOf("/"); slash !== -1; slash = name.indexOf("/", slash + 1)) {
+            const parent = name.slice(0, slash);
+            if (incoming.has(parent) || retained.has(parent)) return undefined;
+        }
+    }
+    return retained;
+}
+
 export class UploadController {
-    /**
-     * A map containing a limiter. For a given directory, one cannot upload if another upload is in process.
-     * This is not perfect (because we should actually forbid an upload on "/" if "/foo" is being uploaded), but it's
-     * already a start of a check.
-     */
-    private uploadLimiter: Map<string, LimitFunction>;
+    private readonly writes = new StorageWrites();
 
     constructor(
         private app: Express,
         private fileSystem: FileSystemInterface,
         private mapListService: MapListService,
     ) {
-        this.uploadLimiter = new Map<string, LimitFunction>();
         this.index();
         this.getUploadEndpoint();
         this.postUpload();
         this.putUpload();
         this.getDownload();
-        this.move();
-        this.copy();
+        this.relocate("move");
+        this.relocate("copy");
         this.deleteFile();
         this.getMaps();
         this.patch();
@@ -72,7 +92,7 @@ export class UploadController {
 
     private index() {
         this.app.get("/", passportAuthenticator, (req, res) => {
-            res.redirect(`${process.env.PATH_PREFIX || ""}/ui/`);
+            res.redirect(`${PATH_PREFIX ?? ""}/ui/`);
         });
     }
 
@@ -87,9 +107,7 @@ export class UploadController {
         // Not authenticated: the URL is public (DNS, Helm values), there is nothing to protect.
         this.app.get("/upload-endpoint", (req, res) => {
             res.json({
-                url:
-                    DIRECT_UPLOAD_URL ??
-                    `${req.protocol}://${req.hostname}${req.header("x-forwarded-prefix") || ""}/upload`,
+                url: DIRECT_UPLOAD_URL ?? `${req.protocol}://${req.host}${forwardedPrefix(req)}/upload`,
             });
         });
     }
@@ -118,28 +136,30 @@ export class UploadController {
                     return;
                 }
 
-                // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
-                // Uploads will be serialized.
-                const virtualDirectory = mapPath(directory, req);
-                let limiter = this.uploadLimiter.get(virtualDirectory);
-                if (limiter === undefined) {
-                    limiter = pLimit(1);
-                    this.uploadLimiter.set(virtualDirectory, limiter);
-                }
-
-                await limiter(async () => {
+                const virtualDirectory = mapPath(path.posix.resolve("/", directory), req);
+                await this.writes.run(virtualDirectory, async () => {
                     // Read the contents of the ZIP archive
                     const zipDirectory = await UnzipperOpen.file(zipFile.path);
-                    const zipEntries = zipDirectory.files.filter(
-                        (zipEntry) => zipEntry.type !== "Directory" && this.filterFile(zipEntry.path),
-                    );
-
-                    let totalSize = 0;
-                    for (const zipEntry of zipEntries) {
-                        totalSize += zipEntry.uncompressedSize;
+                    const zipEntries = zipDirectory.files.flatMap((zipEntry) => {
+                        const name = zipEntry.path.replaceAll("\\", "/");
+                        if (
+                            zipEntry.type === "Directory" ||
+                            !name ||
+                            name.startsWith("/") ||
+                            name.endsWith("/") ||
+                            !this.filterFile(name)
+                        ) {
+                            return [];
+                        }
+                        return [{ zipEntry, name: path.posix.normalize(name) }];
+                    });
+                    const availableFiles = zipEntries.map(({ name }) => name);
+                    const retained = archivePaths(availableFiles);
+                    if (!retained) {
+                        res.status(400).send("Empty or conflicting ZIP paths");
+                        return;
                     }
-
-                    const availableFiles = zipEntries.map((entry) => entry.path);
+                    const totalSize = zipEntries.reduce((sum, { zipEntry }) => sum + zipEntry.uncompressedSize, 0);
 
                     if (totalSize > MAX_UNCOMPRESSED_SIZE) {
                         res.status(413).send(
@@ -150,13 +170,13 @@ export class UploadController {
 
                     const errors: { [key: string]: Partial<OrganizedErrors> } = {};
 
-                    for (const zipEntry of zipEntries) {
+                    for (const { zipEntry, name } of zipEntries) {
                         // Let's validate the archive
-                        const zipFileFetcher = new ZipFileFetcher(zipEntry.path, availableFiles);
+                        const zipFileFetcher = new ZipFileFetcher(name, availableFiles);
 
                         const mapValidator = new MapValidator("error", zipFileFetcher);
 
-                        const extension = path.extname(zipEntry.path);
+                        const extension = path.extname(name);
                         if (extension === ".json") {
                             // Get the content of the file as a string
                             // We handle one zip entry at a time on purpose
@@ -166,7 +186,7 @@ export class UploadController {
 
                             if (mapValidator.doesStringLooksLikeMap(content)) {
                                 // We forbid Maps in JSON format.
-                                errors[zipEntry.path] = {
+                                errors[name] = {
                                     map: [
                                         {
                                             type: "error",
@@ -189,7 +209,7 @@ export class UploadController {
 
                             const result = mapValidator.validateWAMFile(content);
                             if (!result.ok) {
-                                errors[zipEntry.path] = {
+                                errors[name] = {
                                     map: [
                                         {
                                             type: "error",
@@ -215,7 +235,7 @@ export class UploadController {
                         // eslint-disable-next-line no-await-in-loop
                         const result = await mapValidator.validateStringMap(content);
                         if (!result.ok) {
-                            errors[zipEntry.path] = result.error;
+                            errors[name] = result.error;
                         }
                     }
 
@@ -224,43 +244,25 @@ export class UploadController {
                         return;
                     }
 
-                    const filesPathsFromZip = zipEntries
-                        .filter((zipEntry) => zipEntry.path.includes(".wam") || zipEntry.path.includes(".tmj"))
-                        .map((zipEntry) => zipEntry.path);
-
-                    // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
-                    await this.fileSystem.deleteFilesExceptWAM(mapPath(directory, req), filesPathsFromZip);
-
-                    const promises: Promise<void>[] = [];
+                    const writes = new Map<string, ArchiveWrite>();
                     const wamToPurge: string[] = [];
-                    const wamFilesNames = zipEntries
-                        .filter((zipEntry) => zipEntry.path.includes(".wam"))
-                        .map((zipEntry) => path.parse(zipEntry.path).name);
                     // Iterate over the entries in the ZIP archive
-                    for (const zipEntry of zipEntries) {
-                        const key = mapPath(path.join(directory, zipEntry.path), req);
-                        // Store the file
-                        promises.push(this.fileSystem.writeFile(zipEntry, key));
-                        if (path.extname(key) === ".tmj") {
-                            if (!wamFilesNames.includes(path.parse(zipEntry.path).name)) {
-                                promises.push(this.createWAMFileIfMissing(key, zipEntry, zipDirectory));
+                    for (const { zipEntry, name } of zipEntries) {
+                        writes.set(name, (target, key) => target.writeFile(zipEntry, key));
+                        if (path.extname(name) === ".tmj") {
+                            if (retained.has(wamPathFor(name))) {
+                                writes.set(wamPathFor(name), async (target, key) => {
+                                    await target.writeStringAsFile(key, await this.createWAMFile(name, zipEntry));
+                                });
                             }
-                        } else if (path.extname(key) === ".wam") {
-                            const wamUrl = `${req.protocol}://${getRequestDomain(req)}${directory}/${zipEntry.path}`;
+                        } else if (path.extname(name) === ".wam") {
+                            const wamUrl = mapNotificationUrl(req, path.posix.join(directory, name));
                             wamToPurge.push(wamUrl);
                         }
                     }
 
-                    await Promise.all(promises);
+                    await this.fileSystem.replaceArchive(virtualDirectory, retained, writes);
 
-                    // No need to close the directory with unzipper
-                    // Delete the uploaded ZIP file from the disk
-                    fs.unlink(zipFile.path, (err) => {
-                        if (err) {
-                            console.error(`[${new Date().toISOString()}] Error deleting file:`, err);
-                            Sentry.captureException(`Error deleting file: ${JSON.stringify(err)}`);
-                        }
-                    });
                     for (const wamUrl of wamToPurge) {
                         uploadDetector.refresh(wamUrl).catch((err) => {
                             console.error(`[${new Date().toISOString()}]`, err);
@@ -271,11 +273,14 @@ export class UploadController {
 
                     res.send("File successfully uploaded.");
                 });
-
-                if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                    this.uploadLimiter.delete(virtualDirectory);
-                }
-            })().catch((e) => next(e));
+            })()
+                .finally(async () => {
+                    if (req.file)
+                        await fs.promises
+                            .rm(req.file.path, { force: true })
+                            .catch((error: unknown) => Sentry.captureException(error));
+                })
+                .catch((e) => next(e));
         });
     }
 
@@ -328,16 +333,8 @@ export class UploadController {
                         return;
                     }
 
-                    // Let's explicitly forbid 2 uploads from running at the same time using a p-limit of 1.
-                    // Uploads will be serialized.
                     const virtualPath = mapPath(filePath, req);
-                    let limiter = this.uploadLimiter.get(filePath);
-                    if (limiter === undefined) {
-                        limiter = pLimit(1);
-                        this.uploadLimiter.set(virtualPath, limiter);
-                    }
-
-                    await limiter(async () => {
+                    await this.writes.run(virtualPath, async () => {
                         if (file && file.size > MAX_UNCOMPRESSED_SIZE) {
                             res.status(413).send(
                                 `File too large. Files should be less than ${MAX_UNCOMPRESSED_SIZE} bytes.`,
@@ -417,19 +414,15 @@ export class UploadController {
                         }
 
                         if (extension === ".wam" && wamFile) {
-                            uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                            uploadDetector.refresh(mapNotificationUrl(req, filePath)).catch((err) => {
                                 console.error(`[${new Date().toISOString()}]`, err);
                                 Sentry.captureException(err);
                             });
-                            await this.mapListService.updateWAMFileInCache(req.hostname, filePath, wamFile);
+                            await this.mapListService.updateWAMFileInCache(getRequestDomain(req), filePath, wamFile);
                         }
 
                         res.send("File successfully uploaded.");
                     });
-
-                    if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                        this.uploadLimiter.delete(virtualPath);
-                    }
                 })().catch((e) => {
                     console.error(`[${new Date().toISOString()}]`, e);
                     Sentry.captureException(e);
@@ -437,6 +430,21 @@ export class UploadController {
                 });
             },
         );
+    }
+
+    private async runEditorWrite(paths: string[], res: Response, write: () => Promise<void>) {
+        await this.writes.run(paths, async () => {
+            const release = mapsManager.reservePaths(...paths);
+            if (!release) {
+                res.status(409).send("Map edit pending. Retry the operation.");
+                return;
+            }
+            try {
+                await write();
+            } finally {
+                release();
+            }
+        });
     }
 
     private patch() {
@@ -461,16 +469,8 @@ export class UploadController {
                     return;
                 }
 
-                // Let's explicitly forbid 2 patches from running at the same time using a p-limit of 1.
-                // Uploads will be serialized.
                 const virtualPath = mapPath(filePath, req);
-                let limiter = this.uploadLimiter.get(filePath);
-                if (limiter === undefined) {
-                    limiter = pLimit(1);
-                    this.uploadLimiter.set(virtualPath, limiter);
-                }
-
-                await limiter(async () => {
+                await this.runEditorWrite([virtualPath], res, async () => {
                     const mapValidator = new MapValidator("error", new HttpFileFetcher(req.url));
 
                     let errors: Partial<OrganizedErrors> = {};
@@ -495,22 +495,9 @@ export class UploadController {
                         return;
                     }
 
-                    // `validateOperation = true` makes fast-json-patch validate every operation
-                    // and refuse to resolve a JSON Pointer through an inherited (prototype)
-                    // property, so a patch cannot reach shared, process-wide state instead of the
-                    // map document. `mutateDocument = false` returns a fresh document and leaves
-                    // `content` untouched; prototype modifications are banned by default.
-                    // The operations are entirely client-supplied, so any failure applying them
-                    // (a JsonPatchError, or the prototype-ban TypeError) is a bad request, not a
-                    // server error.
                     let patchedContent: typeof content;
                     try {
-                        patchedContent = jsonpatch.applyPatch(
-                            content,
-                            operations as Operation[],
-                            true,
-                            false,
-                        ).newDocument;
+                        patchedContent = applyWamPatch(content, operations as Operation[]);
                     } catch (e) {
                         console.error(`[${new Date().toISOString()}] Failed to apply patch on WAM file:`, e);
                         res.status(400).json({
@@ -535,21 +522,21 @@ export class UploadController {
                         return;
                     }
 
-                    await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString);
+                    try {
+                        await this.fileSystem.writeStringAsFile(virtualPath, patchedContentString);
+                    } finally {
+                        mapsManager.clearAfterUpload(virtualPath);
+                    }
 
-                    uploadDetector.refresh(this.getFullUrlFromRequest(req)).catch((err) => {
+                    uploadDetector.refresh(mapNotificationUrl(req, filePath)).catch((err) => {
                         console.error(`[${new Date().toISOString()}]`, err);
                         Sentry.captureException(err);
                     });
 
-                    await this.mapListService.updateWAMFileInCache(req.hostname, filePath, result.value);
+                    await this.mapListService.updateWAMFileInCache(getRequestDomain(req), filePath, result.value);
 
                     res.json({ success: true });
                 });
-
-                if (limiter.activeCount === 0 && limiter.pendingCount === 0) {
-                    this.uploadLimiter.delete(virtualPath);
-                }
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);
@@ -558,20 +545,16 @@ export class UploadController {
         });
     }
 
-    private async createWAMFileIfMissing(tmjKey: string, zipEntry: File, zip: CentralDirectory): Promise<void> {
-        const wamPath = tmjKey.slice().replace(".tmj", ".wam");
-        if (!(await this.fileSystem.exist(wamPath))) {
-            // Get the content of the file as a string
-            const buffer = await zipEntry.buffer();
-            const tmjString = buffer.toString("utf-8");
+    private async createWAMFile(tmjKey: string, zipEntry: File): Promise<string> {
+        // Get the content of the file as a string
+        const buffer = await zipEntry.buffer();
+        const tmjString = buffer.toString("utf-8");
 
-            // Using "as" instead of Zod because the Zod check was already performed before.
-            const tmjContent = JSON.parse(tmjString) as ITiledMap;
-            await this.fileSystem.writeStringAsFile(
-                wamPath,
-                JSON.stringify(await this.getFreshWAMFileContent(`./${path.basename(tmjKey)}`, tmjContent), null, 4),
-            );
-        }
+        // Using "as" instead of Zod because the Zod check was already performed before.
+        const tmjContent = JSON.parse(tmjString) as ITiledMap;
+        const mapUrl = `./${encodeURIComponent(path.basename(tmjKey))}`;
+        const wam = await this.getFreshWAMFileContent(mapUrl, tmjContent);
+        return JSON.stringify(wam, null, 4);
     }
 
     private async getFreshWAMFileContent(tmjFilePath: string, tmjContent: ITiledMap): Promise<WAMFileFormat> {
@@ -613,13 +596,12 @@ export class UploadController {
                 copyright,
             };
         } else {
-            const urls = ENTITY_COLLECTION_URLS?.split(",").filter((url) => url != "") ?? [];
             wamFile = {
                 version: wamFileMigration.getLatestVersion(),
                 mapUrl: tmjFilePath,
                 areas: [],
                 entities: {},
-                entityCollections: urls.map((url) => ({
+                entityCollections: ENTITY_COLLECTION_URLS.map((url) => ({
                     url,
                     type: "file",
                 })),
@@ -732,50 +714,15 @@ export class UploadController {
                     return;
                 }
 
-                const virtualPath = mapPath(filePath, req);
-
-                const isWamFile = filePath.endsWith(".wam");
-
-                if (isWamFile) {
-                    const wamFile = await mapsManager.getOrLoadWamFile(virtualPath);
-                    const areas = wamFile.getGameMapAreas().getAreas().values();
-
-                    if (areas) {
-                        const promises = Array.from(areas).reduce((acc, currArea) => {
-                            currArea.properties.forEach((property) => {
-                                const resourceUrl = property.resourceUrl;
-                                if (resourceUrl) {
-                                    acc.push(limit(() => _axios.delete(resourceUrl, { data: property })));
-                                }
-                            });
-                            return acc;
-                        }, [] as Promise<unknown>[]);
-
-                        try {
-                            await Promise.all(promises);
-                        } catch (error) {
-                            console.error(
-                                `[${new Date().toISOString()}] Failed to execute all request on resourceUrl`,
-                                error,
-                            );
-                        }
+                const virtualPath = mapPath(path.posix.normalize(filePath), req);
+                await this.writes.run(virtualPath, async () => {
+                    if (!(await deleteMaps(req, virtualPath, this.fileSystem, this.mapListService))) {
+                        res.status(409).send("Map change pending. Retry the deletion.");
+                        return;
                     }
 
-                    mapsManager.clearAfterUpload(virtualPath);
-                }
-
-                await this.fileSystem.deleteFiles(virtualPath);
-
-                await this.mapListService.generateCacheFile(req.hostname);
-
-                if (isWamFile) {
-                    await uploadDetector.delete(this.getFullUrlFromRequest(req)).catch((err) => {
-                        console.error(`[${new Date().toISOString()}]`, err);
-                        Sentry.captureException(err);
-                    });
-                }
-
-                res.sendStatus(204);
+                    res.sendStatus(204);
+                });
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);
@@ -784,12 +731,8 @@ export class UploadController {
         });
     }
 
-    private getFullUrlFromRequest(req: Request): string {
-        return `${req.protocol}://${req.hostname}${req.header("x-forwarded-prefix") || ""}${req.originalUrl}`;
-    }
-
-    private move() {
-        this.app.post("/move", passportAuthenticator, (req, res, next) => {
+    private relocate(operation: "move" | "copy") {
+        this.app.post("/" + operation, passportAuthenticator, (req, res, next) => {
             (async () => {
                 const verifiedBody = z
                     .object({
@@ -803,67 +746,41 @@ export class UploadController {
                     return;
                 }
 
-                const { source, destination } = verifiedBody.data;
-
-                if (source.includes("..") || destination.includes("..")) {
-                    // Attempt to override filesystem. That' a hack!
+                const raw = verifiedBody.data;
+                const source = path.posix.resolve("/", raw.source);
+                const destination = path.posix.resolve("/", raw.destination);
+                if (
+                    [raw.source, raw.destination].some(
+                        (value) => value.includes("..") || value.includes("\\") || value.includes("\0"),
+                    ) ||
+                    source === "/" ||
+                    destination === "/" ||
+                    destination.startsWith(source + "/")
+                ) {
                     res.status(400).send("Invalid directory");
                     return;
                 }
-
-                const virtualPath = mapPath(source, req);
-                const newVirtualPath = mapPath(destination, req);
-
-                if (await this.fileSystem.exist(newVirtualPath)) {
-                    res.status(409).send("Destination already exist!");
-                    return;
-                }
-
-                await this.fileSystem.move(virtualPath, newVirtualPath);
-                await this.mapListService.generateCacheFile(req.hostname);
-                res.sendStatus(200);
-            })().catch((e) => {
-                console.error(`[${new Date().toISOString()}]`, e);
-                Sentry.captureException(e);
-                next(e);
-            });
-        });
-    }
-
-    private copy() {
-        this.app.post("/copy", passportAuthenticator, (req, res, next) => {
-            (async () => {
-                const verifiedBody = z
-                    .object({
-                        source: z.string(),
-                        destination: z.string(),
-                    })
-                    .safeParse(req.body);
-
-                if (!verifiedBody.success) {
-                    res.status(400).send("Invalid request :" + verifiedBody.error.message);
-                    return;
-                }
-
-                const { source, destination } = verifiedBody.data;
-
-                if (source.includes("..") || destination.includes("..")) {
-                    // Attempt to override filesystem. That' a hack!
-                    res.status(400).send("Invalid directory");
-                    return;
-                }
-
-                const virtualPath = mapPath(source, req);
-                const newVirtualPath = mapPath(destination, req);
-
-                if (await this.fileSystem.exist(newVirtualPath)) {
-                    res.status(409).send("Destination already exist!");
-                    return;
-                }
-
-                await this.fileSystem.copy(virtualPath, newVirtualPath);
-                await this.mapListService.generateCacheFile(req.hostname);
-                res.sendStatus(201);
+                const from = mapPath(source + (raw.source.endsWith("/") ? "/" : ""), req);
+                const to = mapPath(destination, req);
+                await this.runEditorWrite([from, to], res, async () => {
+                    if (await this.fileSystem.exist(to)) {
+                        res.status(409).send("Destination already exists");
+                        return;
+                    }
+                    if (!(await this.fileSystem.exist(from))) {
+                        res.status(404).send("Source not found");
+                        return;
+                    }
+                    try {
+                        await this.fileSystem[operation](from, to);
+                    } finally {
+                        // Interrupted multi-object writes can still change storage.
+                        if (operation === "move") mapsManager.invalidatePaths(from, to);
+                        else mapsManager.invalidatePaths(to);
+                    }
+                    await this.mapListService.generateCacheFile(getRequestDomain(req));
+                    res.sendStatus(operation === "copy" ? 201 : 200);
+                });
             })().catch((e) => {
                 console.error(`[${new Date().toISOString()}]`, e);
                 Sentry.captureException(e);

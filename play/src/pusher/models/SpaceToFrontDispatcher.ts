@@ -9,7 +9,6 @@ import type {
 import { noUndefined, SpaceUser } from "@workadventure/messages";
 import * as Sentry from "@sentry/node";
 import debug from "debug";
-import { deepmergeInto } from "deepmerge-ts";
 import { applyFieldMask } from "protobuf-fieldmask";
 import { z } from "zod";
 import { Deferred, spaceStateSchema } from "@workadventure/shared-utils";
@@ -17,6 +16,7 @@ import type { Operation } from "fast-json-patch";
 // Default import: under Node ESM this CommonJS package exposes no named exports.
 import jsonpatch from "fast-json-patch";
 import { asError } from "catch-unknown";
+import { mergeSpaceUser } from "../../common/mergeSpaceUser";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
 import type { EventProcessor } from "./EventProcessor";
 import type { SpaceUserExtended, Space, PartialSpaceUser } from "./Space";
@@ -27,7 +27,8 @@ export interface SpaceToFrontDispatcherInterface {
     handleMessage(message: BackToPusherSpaceMessage): void;
     notifyMe(watcher: PusherWebSocket, subMessage: SubMessage): void;
     notifyMeAddUser(watcher: PusherWebSocket, user: SpaceUserExtended): void;
-    notifyMeInit(watcher: PusherWebSocket): Promise<void>;
+    waitForInit(): Promise<void>;
+    notifyMeInit(watcher: PusherWebSocket): void;
     notifyMeState(socket: PusherWebSocket): Promise<void>;
     /**
      * Notify all watchers in this space. Notification is done only to watchers.
@@ -191,7 +192,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
                 const existingLocalUser = this._space._localConnectedUserWithSpaceUser.get(localSocket);
                 if (existingLocalUser) {
                     // Reuse the existing local user object and merge any updates from the back
-                    deepmergeInto(existingLocalUser, spaceUser);
+                    mergeSpaceUser(existingLocalUser, spaceUser);
                     user = existingLocalUser;
                 } else {
                     // This indicates an unexpected state - socket exists but user object doesn't
@@ -256,7 +257,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         if (localSocket) {
             const existingLocalUser = this._space._localConnectedUserWithSpaceUser.get(localSocket);
             if (existingLocalUser) {
-                deepmergeInto(existingLocalUser, spaceUser);
+                mergeSpaceUser(existingLocalUser, spaceUser);
                 user = existingLocalUser;
             } else {
                 // This indicates an unexpected state - socket exists but user object doesn't
@@ -292,7 +293,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         const previousRole = liveStreamingStrategy.getUserRole(user);
 
         const updateValues = applyFieldMask(spaceUser, updateMask);
-        deepmergeInto(user, updateValues);
+        mergeSpaceUser(user, updateValues);
 
         if (spaceUser.name) user.lowercaseName = spaceUser.name.toLowerCase();
         debug(`${this._space.name} : user updated ${spaceUser.spaceUserId}`);
@@ -455,9 +456,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         this.notifyMe(watcher, subMessage);
     }
 
-    public async notifyMeInit(watcher: PusherWebSocket) {
-        await this.waitForInit();
-
+    public notifyMeInit(watcher: PusherWebSocket): void {
         let users = Array.from(this._space.users.values());
 
         // Use strategy to filter users for this observer
@@ -487,7 +486,11 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
      * follow reach every user of the space, watching it or not, so from then on their copy stays up to date.
      */
     public async notifyMeState(socket: PusherWebSocket) {
+        const member = this.localConnectedUserWithSpaceUser.get(socket);
         await this.waitForInit();
+        if (!member || this.localConnectedUserWithSpaceUser.get(socket) !== member) {
+            return;
+        }
         socket.emitInBatch({
             message: {
                 $case: "spaceStatePatchMessage",
@@ -591,7 +594,7 @@ export class SpaceToFrontDispatcher implements SpaceToFrontDispatcherInterface, 
         }
     }
 
-    private waitForInit(): Promise<void> {
+    public waitForInit(): Promise<void> {
         return this.initDeferred.promise;
     }
 

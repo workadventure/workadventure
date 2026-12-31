@@ -1,6 +1,7 @@
 /**
  * Handles variables shared between the scripting API and the server.
  */
+import { isDeepStrictEqual } from "node:util";
 import type { ITiledMap, ITiledMapLayer, ITiledMapObject } from "@workadventure/tiled-map-type-guard";
 import * as Sentry from "@sentry/node";
 import type { User } from "../Model/User";
@@ -8,11 +9,39 @@ import { getVariablesRepository } from "./Repository/VariablesRepository";
 import { VariableError } from "./VariableError";
 import type { VariablesRepositoryInterface } from "./Repository/VariablesRepositoryInterface";
 
+// Only a plain map without a WAM may use the legacy unchecked fallback (null).
+type VariableMap = ITiledMap | "unavailable-wam" | null;
+
 interface Variable {
     defaultValue?: string;
     persist?: boolean;
     readableBy?: string;
     writableBy?: string;
+}
+
+// An empty payload clears the variable. Both null and an empty string have JSON encodings.
+export function decodeRoomVariable(raw: string | undefined): unknown {
+    return raw === undefined || raw === "" ? undefined : JSON.parse(raw);
+}
+
+function parseRoomValue(json: string): unknown {
+    return JSON.parse(json, (_key: string, value: unknown, context?: { source?: string }) => {
+        if (typeof value !== "number" || !Number.isInteger(value)) return value;
+        if (Number.isSafeInteger(value)) return value === 0 ? 0 : value;
+        // Stored integers can be more precise than the doubles used by protobuf Value.
+        return BigInt(context?.source && /^-?\d+$/.test(context.source) ? context.source : value);
+    });
+}
+
+function sameRoomApiValue(current: string, incoming: string): boolean {
+    // Protobuf Struct can reorder keys on a read followed by a save.
+    if (!current || !incoming) return false;
+    try {
+        return isDeepStrictEqual(parseRoomValue(current), parseRoomValue(incoming));
+    } catch {
+        // A malformed stored value must still be replaceable.
+        return false;
+    }
 }
 
 export class VariablesManager {
@@ -26,17 +55,14 @@ export class VariablesManager {
      */
     private variableObjects: Map<string, Variable> | undefined;
 
-    /**
-     * @param map The map can be "null" if it is hosted on a private network. In this case, we assume this is a test setup and bypass any server-side checks.
-     */
     private constructor(
         private roomUrl: string,
-        private map: ITiledMap | null,
+        private map: VariableMap,
         private variablesRepository: VariablesRepositoryInterface,
     ) {
         // We initialize the list of variable object at room start. The objects cannot be edited later
         // (otherwise, this would cause a security issue if the scripting API can edit this list of objects)
-        if (map) {
+        if (map && map !== "unavailable-wam") {
             this.variableObjects = VariablesManager.findVariablesInMap(map);
 
             // Let's initialize default values
@@ -48,10 +74,7 @@ export class VariablesManager {
         }
     }
 
-    /**
-     * @param map The map can be "null" if it is hosted on a private network. In this case, we assume this is a test setup and bypass any server-side checks.
-     */
-    public static async create(roomUrl: string, map: ITiledMap | null): Promise<VariablesManager> {
+    public static async create(roomUrl: string, map: VariableMap): Promise<VariablesManager> {
         const variablesRepository = await getVariablesRepository();
         return new VariablesManager(roomUrl, map, variablesRepository);
     }
@@ -60,7 +83,7 @@ export class VariablesManager {
      * Let's load data from the Redis backend.
      */
     public async init(): Promise<VariablesManager> {
-        if (!this.shouldPersist()) {
+        if (this.map === "unavailable-wam" || !this.shouldPersist()) {
             return this;
         }
         const variables = await this.variablesRepository.loadVariables(this.roomUrl);
@@ -178,6 +201,10 @@ export class VariablesManager {
      * @param user
      */
     setVariable(name: string, value: string, user: User | "RoomApi"): string | undefined | false {
+        if (this.map === "unavailable-wam") {
+            throw new VariableError("Room variables are read-only because the map rules could not be loaded.");
+        }
+
         let readableBy: string | undefined;
         let variableObject: Variable | undefined;
         if (this.variableObjects) {
@@ -205,8 +232,8 @@ export class VariablesManager {
             readableBy = variableObject.readableBy;
         }
 
-        // If the value is not modified, return false
-        if (this._variables.get(name) === value) {
+        const current = this._variables.get(name);
+        if (current === value || (user === "RoomApi" && current !== undefined && sameRoomApiValue(current, value))) {
             return false;
         }
 

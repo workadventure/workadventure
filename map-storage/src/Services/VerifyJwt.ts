@@ -7,7 +7,7 @@ import type { AreaData } from "@workadventure/map-editor";
 import { WAMFileFormat } from "@workadventure/map-editor";
 import { fileSystem } from "../fileSystem";
 import { PATH_PREFIX, SECRET_KEY, USE_DOMAIN_NAME_IN_PATH } from "../Enum/EnvironmentVariable";
-import { getRequestDomain, mapPathUsingUrl } from "./PathMapper";
+import { decodeServedPath, mapPathUsingUrl } from "./PathMapper";
 
 const AuthTokenData = z.object({
     wamUrl: z.string().url(),
@@ -32,7 +32,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
         const parsed = AuthTokenData.parse(decoded);
         // The token is issued for the caller's own world, and any map may link to any URL: without this
         // check, a link added to the caller's own map would open another world's file.
-        if (USE_DOMAIN_NAME_IN_PATH && new URL(parsed.wamUrl).hostname !== getRequestDomain(req)) {
+        if (USE_DOMAIN_NAME_IN_PATH && new URL(parsed.wamUrl).hostname !== req.hostname.toLowerCase()) {
             throw new Error("The token was issued for another world");
         }
         let pathPrefix = PATH_PREFIX ?? "";
@@ -40,14 +40,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
             pathPrefix += "/";
         }
 
-        const forwardedHostHeader = req.headers["x-forwarded-host"];
-        const host =
-            (Array.isArray(forwardedHostHeader) ? forwardedHostHeader[0] : forwardedHostHeader) ?? req.get("host");
-
-        const url = new URL(
-            req.url.split("?")[0].substring(1),
-            new URL(pathPrefix, req.protocol + "://" + host),
-        ).toString();
+        const url = new URL(req.url.split("?")[0].substring(1), new URL(pathPrefix, req.protocol + "://" + req.host));
 
         await verifyWam(parsed, url);
 
@@ -62,7 +55,7 @@ export async function verifyJWT(req: Request, res: Response, next: NextFunction)
     }
 }
 
-async function verifyWam(jwt: AuthTokenData, url: string): Promise<void> {
+async function verifyWam(jwt: AuthTokenData, url: URL): Promise<void> {
     const parsedUrl = new URL(jwt.wamUrl);
     const mapPath = mapPathUsingUrl(parsedUrl);
 
@@ -108,14 +101,22 @@ async function sendHtmlError(res: Response, message: string, statusCode: number 
 
 // Wam File Verification Function
 // Wam is updated every 15 seconds so we need to set a timeout to check the file if we don't find the area or entity
-async function getAndCheckWamFile(mapPath: string, url: string): Promise<AreaData | "entity"> {
+async function getAndCheckWamFile(mapPath: string, url: URL): Promise<AreaData | "entity"> {
     const INTERVAL = 2000;
     const TIMEOUT = 16000;
     const deadline = Date.now() + TIMEOUT;
-    const decodedUrl = decodeURI(url);
+    const servedPath = decodeServedPath(url.pathname);
 
-    const matchesUrl = (p: { type: string; link?: string | null }) =>
-        p.type === "openFile" && decodeURI(p.link ?? "") === decodedUrl;
+    const matchesUrl = (p: { type: string; link?: string | null }) => {
+        if (p.type !== "openFile" || !p.link) return false;
+        try {
+            const link = new URL(p.link);
+            return link.origin === url.origin && decodeServedPath(link.pathname) === servedPath;
+        } catch {
+            // Not a link that the storage could serve.
+            return false;
+        }
+    };
 
     while (Date.now() < deadline) {
         // eslint-disable-next-line no-await-in-loop
@@ -134,5 +135,5 @@ async function getAndCheckWamFile(mapPath: string, url: string): Promise<AreaDat
         });
     }
 
-    throw new Error(`No area or entity found with a matching file: ${url}`);
+    throw new Error(`No area or entity found with a matching file: ${url.toString()}`);
 }

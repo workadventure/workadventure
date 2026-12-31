@@ -9,6 +9,7 @@
     import ButtonClose from "../../../Input/ButtonClose.svelte";
     import { gameManager } from "../../../../Phaser/Game/GameManager";
     import { UploadFileFrontCommand } from "../../../../Phaser/Game/MapEditor/Commands/File/UploadFileFrontCommand";
+    import { uploadedFileUrl } from "../../../../Phaser/Game/MapEditor/Commands/File/uploadedFileUrl";
     import LL from "../../../../../i18n/i18n-svelte";
     import { gameSceneStore } from "../../../../Stores/GameSceneStore";
     import { IconCloudUpload } from "@wa-icons";
@@ -79,11 +80,7 @@
         const uploadFileCommand = new UploadFileFrontCommand(fileToUpload);
         uploadFileCommand.emitEvent(roomConnection);
 
-        const lastDot = file.name.lastIndexOf(".");
-        const fileName = file.name.slice(0, lastDot);
-        const fileExt = file.name.slice(lastDot + 1);
-
-        const fileUrl = new URL(`${format.folder}/${fileName}-${propertyId}.${fileExt}`, mapStorageUrl).toString();
+        const fileUrl = uploadedFileUrl(mapStorageUrl, kind, file.name, propertyId);
 
         onupload(file.name, fileUrl);
     }

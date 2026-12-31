@@ -323,6 +323,11 @@ message FollowRequestMessage {
   bool forceFollow = 2;
 }
 
+// Sent only to the leader of a manual request. Group updates can still be in transit.
+message FollowRequestSentMessage {
+  repeated int32 userIds = 1;
+}
+
 message FollowConfirmationMessage {
   int32 leader = 1;
   int32 follower = 2;
@@ -1449,12 +1454,15 @@ message MeetingInvitationRequestReceivedMessage {
   string senderPlayUri = 2;
   string senderName = 3;
   optional int32 senderUserId = 4;
+  // Assigned once by the server and shared by all recipient tabs.
+  optional string invitationId = 5;
 }
 
 /** Sent by the invitee to accept or decline the invitation. */
 message MeetingInvitationResponseMessage {
   bool accept = 1;
   string requestSenderUserUuid = 2;
+  optional string invitationId = 3;
 }
 
 /** Sent by the server to the requester when the invitee has accepted or declined. */
@@ -1469,6 +1477,7 @@ message MeetingInvitationRequestTooHighMessage {
 
 /** Send a close request message when the user accepts or declines the invitation to clear the invitation if there are multiple users with the same account connected */
 message MeetingInvitationRequestClosedMessage {
+  optional string invitationId = 1;
 }
 
 // A request sent within a space to mute the audio of a specific user
@@ -1801,6 +1810,7 @@ message ServerToClientMessage {
     MeetingInvitationRequestClosedMessage meetingInvitationRequestClosedMessage = 40;
     DuplicateUserConnectedMessage duplicateUserConnectedMessage = 41;
     BackConnectionCloseReasonMessage backConnectionCloseReasonMessage = 42;
+    FollowRequestSentMessage followRequestSentMessage = 43;
   }
 }
 

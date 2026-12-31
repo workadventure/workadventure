@@ -82,8 +82,9 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
     private pendingParticipants: Map<string, RemoteParticipant> = new Map();
     private localParticipant: LocalParticipant | undefined;
     private scriptingAudioTrack: MediaStreamTrack | undefined;
-    // Scripting stream received while the room was not connected, published once it is (see dispatchStream)
-    private pendingScriptingStream: MediaStream | undefined;
+    // Keep the latest request so reconnecting never replays a stopped stream.
+    private requestedScriptingStream: MediaStream | undefined;
+    private scriptingUpdateQueue: Promise<void> = Promise.resolve();
     private localScreenSharingVideoTrack: LocalVideoTrack | undefined;
     private localScreenSharingAudioTrack: LocalAudioTrack | undefined;
     private localCameraTrack: LocalVideoTrack | undefined;
@@ -217,7 +218,7 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
         });
 
         this.synchronizeMediaState();
-        this.flushPendingScriptingStream();
+        this.republishScriptingStream();
 
         // Subscribe to observeUserJoined to process pending participants when a specific spaceUser becomes available
         this.rxjsSubscriptions.push(
@@ -592,15 +593,14 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
         if (this.screenShareStreamStore) {
             this.queueScreenShareUpdate(get(this.screenShareStreamStore));
         }
-        this.flushPendingScriptingStream();
+        this.republishScriptingStream();
     }
 
-    private flushPendingScriptingStream() {
-        const stream = this.pendingScriptingStream;
+    private republishScriptingStream() {
+        const stream = this.requestedScriptingStream;
         if (!stream) {
             return;
         }
-        this.pendingScriptingStream = undefined;
         this.dispatchStream(stream).catch((err) => {
             console.error("An error occurred while publishing the pending scripting stream", err);
             Sentry.captureException(err);
@@ -1065,32 +1065,42 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
         });
     }
 
-    public async dispatchStream(mediaStream: MediaStream): Promise<void> {
+    public dispatchStream(mediaStream: MediaStream | undefined): Promise<void> {
+        this.requestedScriptingStream = mediaStream;
+        const update = this.scriptingUpdateQueue.then(() => this.updateScriptingTrack(mediaStream));
+        this.scriptingUpdateQueue = update.catch(() => undefined);
+        return update;
+    }
+
+    private async updateScriptingTrack(mediaStream: MediaStream | undefined): Promise<void> {
+        if (this.abortSignal.aborted) {
+            return;
+        }
         if (!this.localParticipant) {
             console.error("Local participant not found");
             Sentry.captureException(new Error("Local participant not found"));
             return;
         }
 
-        const audioTrack = mediaStream.getAudioTracks()[0];
-        if (!audioTrack) {
+        const audioTrack = mediaStream?.getAudioTracks()[0];
+        if (mediaStream && !audioTrack) {
             console.error("No audio track found in the media stream");
             Sentry.captureException(new Error("No audio track found in the media stream"));
             return;
         }
 
         if (this.scriptingAudioTrack && this.scriptingAudioTrack !== audioTrack) {
-            await this.localParticipant.unpublishTrack(this.scriptingAudioTrack, true);
+            await this.localParticipant.unpublishTrack(this.scriptingAudioTrack, false);
+            this.scriptingAudioTrack = undefined;
         }
 
-        if (this.scriptingAudioTrack === audioTrack) {
+        if (!audioTrack || this.scriptingAudioTrack === audioTrack) {
             return;
         }
 
         if (!this.isRoomConnected()) {
             // Same reason as the camera / microphone / screen share: publishing now would hang and then stop the
-            // track. Published by flushPendingScriptingStream() once the room is (re)connected.
-            this.pendingScriptingStream = mediaStream;
+            // track. Published by republishScriptingStream() once the room is (re)connected.
             return;
         }
 
@@ -1248,6 +1258,7 @@ export class LiveKitRoom implements LiveKitRoomInterface, E2ELivekitRoom {
             this.room?.off(RoomEvent.ParticipantConnected, this.boundHandleParticipantConnected);
             this.room?.off(RoomEvent.ParticipantDisconnected, this.boundHandleParticipantDisconnected);
             this.room?.off(RoomEvent.ActiveSpeakersChanged, this.boundHandleActiveSpeakersChanged);
+            this.space.setActiveSpeakers([]);
             this.room?.off(RoomEvent.Disconnected, this.boundHandleDisconnected);
             this.room?.off(RoomEvent.Reconnected, this.boundHandleReconnected);
             this.room?.off(RoomEvent.SignalReconnecting, this.boundHandleSignalReconnecting);

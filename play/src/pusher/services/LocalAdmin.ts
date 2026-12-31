@@ -1,4 +1,4 @@
-import path from "path";
+import { localStorageRoomPath } from "@workadventure/shared-utils/src/localStorageRoomPath";
 import type {
     CompanionDetail,
     ErrorApiData,
@@ -12,6 +12,7 @@ import type {
 import { OpidWokaNamePolicy } from "@workadventure/messages";
 import axios from "axios";
 import { MapsCacheFileFormat } from "@workadventure/map-editor";
+import { encodeMapPath } from "../../common/encodeMapPath";
 import {
     CARDS_ENABLED,
     DISABLE_ANONYMOUS,
@@ -49,6 +50,7 @@ import {
     MAP_EDITOR_ALLOWED_USERS,
     OPID_WOKA_NAME_POLICY,
     PUBLIC_MAP_STORAGE_URL,
+    PUSHER_URL,
     START_ROOM_URL,
     YOUTUBE_ENABLED,
     MATRIX_PUBLIC_URI,
@@ -75,9 +77,27 @@ const isRecordingConfigured = !!(
     LIVEKIT_RECORDING_S3_REGION
 );
 
-/**
- * A local class mocking a real admin if no admin is configured.
- */
+function storageBase(room: URL): string {
+    return PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "") || room.origin;
+}
+
+async function listStorageMaps(room: URL) {
+    // The internal service routes /maps by hostname. Only configured origins may select a tenant.
+    const pusher = URL.parse(PUSHER_URL);
+    const publicBase = URL.parse(PUBLIC_MAP_STORAGE_URL) ?? (pusher?.origin === room.origin ? pusher : undefined);
+    const endpoint = INTERNAL_MAP_STORAGE_URL
+        ? URL.parse(INTERNAL_MAP_STORAGE_URL, publicBase?.origin)
+        : URL.parse(PUBLIC_MAP_STORAGE_URL);
+    if (!endpoint || !["http:", "https:"].includes(endpoint.protocol)) {
+        throw new Error("Missing or invalid map storage URL");
+    }
+    endpoint.pathname = endpoint.pathname.replace(/\/+$/, "") + "/maps";
+    const response = await axios.get(endpoint.href, {
+        headers: publicBase ? { "X-Forwarded-Host": publicBase.host } : {},
+    });
+    return MapsCacheFileFormat.parse(response.data);
+}
+
 class LocalAdmin implements AdminInterface {
     async fetchMemberDataByUuid(
         userIdentifier: string,
@@ -92,9 +112,8 @@ class LocalAdmin implements AdminInterface {
         let canEdit = false;
         let canRecord = false;
         const roomUrl = new URL(playUri);
-        const match = /\/~\/(.+)/.exec(roomUrl.pathname);
         if (
-            match &&
+            localStorageRoomPath(roomUrl) &&
             ENABLE_MAP_EDITOR &&
             (MAP_EDITOR_ALLOW_ALL_USERS ||
                 MAP_EDITOR_ALLOWED_USERS.includes(userIdentifier) ||
@@ -279,17 +298,18 @@ class LocalAdmin implements AdminInterface {
         let wamUrl = undefined;
         let canEdit = false;
 
-        let match = /\/~\/(.+)/.exec(roomUrl.pathname);
-        if (match) {
-            if (path.extname(roomUrl.pathname) === ".tmj") {
+        const storagePath = localStorageRoomPath(roomUrl);
+        if (storagePath) {
+            if (storagePath.endsWith(".tmj")) {
+                roomUrl.pathname = roomUrl.pathname.slice(0, -4) + ".wam";
                 return Promise.resolve({
-                    redirectUrl: roomUrl.toString().replace(".tmj", ".wam"),
+                    redirectUrl: roomUrl.toString(),
                 });
             }
-            wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+            wamUrl = `${storageBase(roomUrl)}/${storagePath}`;
             canEdit = ENABLE_MAP_EDITOR;
         } else {
-            match = /\/_\/[^/]+\/(.+)/.exec(roomUrl.pathname);
+            const match = /\/_\/[^/]+\/(.+)/.exec(roomUrl.pathname);
             if (!match) {
                 return Promise.resolve({
                     status: "error",
@@ -367,23 +387,17 @@ class LocalAdmin implements AdminInterface {
 
     async getUrlRoomsFromSameWorld(roomUrl: string, locale?: string): Promise<ShortMapDescriptionList> {
         const url = new URL(roomUrl);
-        const match = /\/~\/(.+)/.exec(url.pathname);
-        if (match) {
-            //let wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
-            const response = await axios.get(`${INTERNAL_MAP_STORAGE_URL}/maps`);
-            const maps = MapsCacheFileFormat.parse(response.data);
+        if (localStorageRoomPath(url)) {
+            const maps = await listStorageMaps(url);
 
             const mapDescriptions: ShortMapDescription[] = [];
             for (const [path, value] of Object.entries(maps.maps)) {
-                let publicMapStorageUrl = PUBLIC_MAP_STORAGE_URL;
-                if (!publicMapStorageUrl.endsWith("/")) {
-                    publicMapStorageUrl += "/";
-                }
-                const wamUrl = new URL(path, publicMapStorageUrl).toString();
+                const encoded = encodeMapPath(path);
+                const wamUrl = `${storageBase(url)}/${encoded}`;
                 const name = value?.metadata?.name ?? path;
                 mapDescriptions.push({
                     name,
-                    roomUrl: "/~/" + path,
+                    roomUrl: "/~/" + encoded,
                     wamUrl,
                     ...value?.metadata,
                 });

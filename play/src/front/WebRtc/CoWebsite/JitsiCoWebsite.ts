@@ -154,7 +154,11 @@ export class JitsiCoWebsite extends SimpleCoWebsite {
         public readonly jitsiRoomAdminTag: string | null,
         hideUrl?: boolean,
     ) {
-        super(url, false, undefined, widthPercent, closable, hideUrl);
+        const base = new URL(url.href);
+        base.pathname = base.pathname.replace(/\/?$/, "/");
+        base.search = "";
+        base.hash = "";
+        super(base, false, undefined, widthPercent, closable, hideUrl);
     }
 
     public get jwt(): string | undefined {
@@ -165,8 +169,15 @@ export class JitsiCoWebsite extends SimpleCoWebsite {
         return this.url.toString();
     }
 
+    public getJitsiApiDomain(): string {
+        // Jitsi adds its own scheme and a slash before the room name.
+        return this.url.host + this.url.pathname.slice(0, -1);
+    }
+
     public getUrl(): URL {
-        return new URL(this.roomName, this.url);
+        const link = new URL(this.url.href);
+        link.pathname += this.roomName;
+        return link;
     }
 
     public getTitle(): string {

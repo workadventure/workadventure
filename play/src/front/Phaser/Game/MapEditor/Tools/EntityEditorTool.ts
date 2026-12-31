@@ -176,6 +176,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
                         this.entitiesManager,
                         this.scene.getEntitiesCollectionsManager(),
                     ),
+                    commandId,
                 );
                 break;
             }
@@ -189,6 +190,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
                         this.scene.getGameMapFrontWrapper(),
                         this.entitiesManager,
                     ),
+                    commandId,
                 );
                 break;
             }
@@ -202,6 +204,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
                         this.entitiesManager,
                         this.scene.getEntitiesCollectionsManager(),
                     ),
+                    commandId,
                 );
                 break;
             }

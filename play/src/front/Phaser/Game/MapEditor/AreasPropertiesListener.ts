@@ -10,7 +10,6 @@ import { ExitPropertyHandler } from "../PropertyHandlers/ExitPropertyHandler";
 import { ExtensionModulePropertyHandler } from "../PropertyHandlers/ExtensionModulePropertyHandler";
 import { FocusablePropertyHandler } from "../PropertyHandlers/FocusablePropertyHandler";
 import { HighlightPropertyHandler } from "../PropertyHandlers/HighlightPropertyHandler";
-import { JitsiRoomPropertyHandler } from "../PropertyHandlers/JitsiRoomPropertyHandler";
 import { LivekitRoomPropertyHandler } from "../PropertyHandlers/LivekitRoomPropertyHandler";
 import { LockableAreaPropertyHandler } from "../PropertyHandlers/LockableAreaPropertyHandler";
 import { MatrixRoomPropertyHandler } from "../PropertyHandlers/MatrixRoomPropertyHandler";
@@ -44,7 +43,7 @@ export class AreasPropertiesListener {
         this.handlers = {
             openWebsite: new OpenWebsitePropertyHandler(scene),
             openFile: new OpenFilePropertyHandler(scene),
-            jitsiRoomProperty: new JitsiRoomPropertyHandler(scene),
+            jitsiRoomProperty: scene.jitsiRoomHandler,
             playAudio: new PlayAudioPropertyHandler(scene),
             focusable: new FocusablePropertyHandler(scene),
             highlight,

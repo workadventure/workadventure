@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => import("./mocks/pusherEnvironmentVariableMock"));
+const decodeMock = vi.hoisted(() => vi.fn());
 const encodeMock = vi.hoisted(() =>
     vi.fn((_frame: { nonce: number }) => ({
         finish: () => new Uint8Array([1]),
@@ -9,7 +10,7 @@ const encodeMock = vi.hoisted(() =>
 );
 vi.mock("@workadventure/messages", () => ({
     FrontToPusherWebSocketMessage: {
-        decode: vi.fn(),
+        decode: decodeMock,
     },
     PusherToFrontWebSocketMessage: {
         encode: encodeMock,
@@ -26,6 +27,7 @@ type RegisteredHandlers = {
     upgrade: (res: unknown, req: unknown, context: unknown) => void;
     open: (socket: unknown) => void | Promise<void>;
     close: (socket: unknown, code?: number, message?: ArrayBuffer) => void | Promise<void>;
+    message: (socket: unknown, data: ArrayBuffer) => void;
     drain: (socket: unknown) => void | Promise<void>;
 };
 
@@ -266,6 +268,68 @@ describe("PusherRoomSocketController reconnect retention", () => {
         );
     });
 
+    it("ignores late frames from replaced and closed transports", async () => {
+        vi.useFakeTimers();
+        createController((handlers) => {
+            registeredHandlers = handlers;
+        });
+        const old = createSocket();
+        const current = createSocket({ clientLastReceivedNonce: 0 });
+        await registeredHandlers?.open(old);
+        await registeredHandlers?.open(current);
+        decodeMock.mockReset().mockReturnValue({ nonce: 1, message: {} });
+        registeredHandlers?.message(old, new ArrayBuffer(0));
+        await registeredHandlers?.close(old);
+        registeredHandlers?.message(old, new ArrayBuffer(0));
+        expect(decodeMock).not.toHaveBeenCalled();
+        registeredHandlers?.message(current, new ArrayBuffer(0));
+        expect(decodeMock).toHaveBeenCalledOnce();
+    });
+
+    it("ignores duplicated actions but ends a session missing an earlier action", () => {
+        vi.useFakeTimers();
+        const socket = createSocket();
+        const wrapper = createPusherWebSocket(socket);
+        const bytes = new ArrayBuffer(0);
+        const action = { message: undefined };
+        decodeMock.mockReturnValue({ nonce: 1, message: action });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBe(action);
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(getEndMock(socket)).not.toHaveBeenCalled();
+        decodeMock.mockReturnValue({ nonce: 3, message: action });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(getEndMock(socket)).toHaveBeenCalledWith(WS_CLOSE_CODE_SESSION_DESTROYED, "Missing client message");
+    });
+
+    it("rejects oversized broadcasts once while allowing subsequent editor uploads", () => {
+        vi.useFakeTimers();
+        const wrapper = createPusherWebSocket(createSocket());
+        const send = vi.spyOn(wrapper, "send");
+        const limit = 4 * 1024 * 1024;
+        const bytes = new ArrayBuffer(limit + 1);
+        const action = { message: { $case: "itemEventMessage" } };
+        decodeMock.mockReturnValue({ nonce: 1, message: action });
+        expect(wrapper.decodeIncomingMessage(new Uint8Array(bytes, 0, limit))).toBe(action);
+        decodeMock.mockReturnValue({ nonce: 2, message: action });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(send).toHaveBeenCalledOnce();
+        expect(send).toHaveBeenCalledWith({ message: { $case: "errorMessage", errorMessage: expect.anything() } });
+
+        const query = { id: 7, query: { $case: "sendEventQuery" } };
+        decodeMock.mockReturnValue({ nonce: 3, message: { message: { $case: "queryMessage", queryMessage: query } } });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBeUndefined();
+        expect(send).toHaveBeenLastCalledWith({
+            message: {
+                $case: "answerMessage",
+                answerMessage: { id: 7, answer: expect.objectContaining({ $case: "error" }) },
+            },
+        });
+        const upload = { message: { $case: "editMapCommandMessage" } };
+        decodeMock.mockReturnValue({ nonce: 4, message: upload });
+        expect(wrapper.decodeIncomingMessage(bytes)).toBe(upload);
+    });
+
     it("lets the wrapper flush queued messages on drain even without an application drain handler", async () => {
         const controller = createController((handlers) => {
             registeredHandlers = handlers;
@@ -314,6 +378,26 @@ describe("PusherRoomSocketController transport resume identity", () => {
         expect(canReplace(controller, { roomId: "room-id" }, retained)).toBe(true);
         expect(canReplace(controller, { roomId: "another-room" }, retained)).toBe(false);
         expect(canReplace(controller, { roomId: "room-id" }, undefined)).toBe(false);
+    });
+
+    it("preserves the original room when a renewed token tries to resume in another room", async () => {
+        let handlers: RegisteredHandlers | undefined;
+        createController((h) => {
+            handlers = h;
+        });
+        const initial = createSocket({ connectionId: "current" });
+        await handlers?.open(initial);
+
+        const resume = { connectionId: "current", token: "renewed", clientLastReceivedNonce: 0 };
+        const other = createSocket({ ...resume, roomId: "another-room" });
+        await handlers?.open(other);
+        expect(getEndMock(other)).toHaveBeenCalledWith(1008, "Cannot replace socket: room mismatch");
+        expect(getEndMock(initial)).not.toHaveBeenCalled();
+
+        const original = createSocket(resume);
+        await handlers?.open(original);
+        expect(getEndMock(original)).not.toHaveBeenCalled();
+        expect(getEndMock(initial)).toHaveBeenCalledWith(1008, "Replaced by a reconnected socket");
     });
 
     it("refuses a resume from a WorkAdventureWebSocket that never opened a connection here", async () => {
@@ -455,6 +539,57 @@ describe("PusherWebSocket backpressure", () => {
         vi.restoreAllMocks();
     });
 
+    it("rejects a future nonce without displacing the active socket", () => {
+        vi.useFakeTimers();
+        const socket = createSocket();
+        const wrapper = createPusherWebSocket(socket);
+        wrapper.send({ message: undefined });
+        const replacement = createSocket();
+        expect(wrapper.replaceSocket(replacement, 2)).toBe(false);
+        expect(getEndMock(replacement)).toHaveBeenCalledWith(
+            1008,
+            "Cannot replace socket: server is missing messages to replay",
+        );
+        expect(wrapper.isCurrentTransport(socket)).toBe(true);
+    });
+
+    it("accepts only an up-to-date client after all stored messages expire", () => {
+        vi.useFakeTimers();
+        const wrapper = createPusherWebSocket(createSocket());
+        wrapper.send({ message: undefined });
+        vi.advanceTimersByTime(CLIENT_DISCONNECTION_RETENTION_MS);
+        wrapper.handleTransportClosed();
+
+        const stale = createSocket();
+        expect(wrapper.replaceSocket(stale, 0)).toBe(false);
+        expect(getEndMock(stale)).toHaveBeenCalledWith(
+            1008,
+            "Cannot replace socket: server is missing messages to replay",
+        );
+        const current = createSocket();
+        expect(wrapper.replaceSocket(current, 1)).toBe(true);
+        expect(getSendMock(current)).not.toHaveBeenCalled();
+        wrapper.send({ message: undefined });
+        expect(getSendMock(current)).toHaveBeenCalledOnce();
+    });
+
+    it("ends the session instead of sending a later frame past an expired dropped frame", () => {
+        vi.useFakeTimers();
+        const socket = createSocket();
+        getSendMock(socket).mockReturnValueOnce(2);
+        const wrapper = createPusherWebSocket(socket);
+        wrapper.send({ message: undefined });
+        vi.advanceTimersByTime(CLIENT_DISCONNECTION_RETENTION_MS);
+        wrapper.send({ message: undefined });
+        wrapper.handleDrain();
+
+        expect(getSendMock(socket)).toHaveBeenCalledOnce();
+        expect(getEndMock(socket)).toHaveBeenCalledWith(
+            WS_CLOSE_CODE_SESSION_DESTROYED,
+            "Cannot deliver expired messages",
+        );
+    });
+
     it("records messages without attempting new sends while waiting for drain", () => {
         const socket = createSocket();
         getSendMock(socket).mockReturnValueOnce(0).mockReturnValue(1);
@@ -581,7 +716,6 @@ function createSocket(overrides: Partial<SocketData> = {}): RawSocket {
         joinSpacesPromise: new Map(),
         chatID: undefined,
         world: "world",
-        currentChatRoomArea: [],
         roomName: "room-name",
         microphoneState: false,
         cameraState: false,

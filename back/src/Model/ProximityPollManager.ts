@@ -7,7 +7,7 @@ import {
     proximityPollSchema,
 } from "@workadventure/shared-utils";
 import type { SpaceStateHost } from "./SpaceStateHost";
-import { voterIdOf } from "./SpaceStateHost";
+import { senderNameOf, voterIdOf } from "./SpaceStateHost";
 
 /**
  * Owns the `polls` of a space's state. Ids and timestamps are generated here and every action is attributed to
@@ -24,7 +24,7 @@ export class ProximityPollManager {
             answers: answers.map((text) => ({ id: randomUUID(), text })),
             maxSelections,
             senderId: voterIdOf(sender),
-            senderName: sender.name.slice(0, PROXIMITY_POLL_SENDER_NAME_MAX_LENGTH),
+            senderName: senderNameOf(sender, PROXIMITY_POLL_SENDER_NAME_MAX_LENGTH),
             createdAt: Date.now(),
             votes: {},
         });

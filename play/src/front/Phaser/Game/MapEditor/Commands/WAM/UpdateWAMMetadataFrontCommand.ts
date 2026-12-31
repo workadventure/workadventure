@@ -27,8 +27,8 @@ export class UpdateWAMMetadataFrontCommand extends Command implements FrontComma
      * Emits an event to modify WAM metadata.
      * @param roomConnection - The room connection.
      */
-    public emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitModifiyWAMMetadataMessage(this.commandId, this.modifiyWAMMetadataMessage);
+    public emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitModifiyWAMMetadataMessage(commandId, this.modifiyWAMMetadataMessage);
     }
 
     /**

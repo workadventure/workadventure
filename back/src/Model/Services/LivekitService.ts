@@ -242,10 +242,10 @@ export class LiveKitService {
             const region = LIVEKIT_RECORDING_S3_REGION;
             const bucket = LIVEKIT_RECORDING_S3_BUCKET;
 
-            const timestamp = new Date().toISOString().slice(0, 19);
+            const stamp = `${new Date().toISOString().slice(0, 19)}-${recordingSessionId}`;
 
-            const videoFilepath = `${folderName}/recording-${timestamp}`;
-            const thumbnailFilepath = `${folderName}/thumbnail-${timestamp}`;
+            const videoFilepath = `${folderName}/recording-${stamp}`;
+            const thumbnailFilepath = `${folderName}/thumbnail-${stamp}`;
 
             const s3Config = new S3Upload({
                 endpoint,

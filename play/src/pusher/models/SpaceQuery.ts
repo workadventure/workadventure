@@ -48,7 +48,8 @@ export class Query {
             }
             const answerType = message.$case.substring(0, message.$case.length - 5) + "Answer";
 
-            this._queries.set(this._lastQueryId, {
+            const queryId = this._lastQueryId++;
+            this._queries.set(queryId, {
                 answerType,
                 createdAt: Date.now(),
                 resolve,
@@ -58,7 +59,7 @@ export class Query {
             this._space.forwarder.forwardMessageToSpaceBack({
                 $case: "spaceQueryMessage",
                 spaceQueryMessage: {
-                    id: this._lastQueryId,
+                    id: queryId,
                     spaceName: this._space.name,
                     query: message,
                 },
@@ -68,14 +69,12 @@ export class Query {
                 "abort",
                 () => {
                     reject(asError(finalSignal.reason));
-                    this._queries.delete(this._lastQueryId);
+                    this._queries.delete(queryId);
 
                     // TODO: we can improve this by sending a cancellation message to the back
                 },
                 { once: true },
             );
-
-            this._lastQueryId++;
         });
     }
 
@@ -94,14 +93,12 @@ export class Query {
             return;
         }
 
+        this._queries.delete(queryId);
         if (answer.$case === "error") {
             query.reject(new Error("Error received from the back: " + answer.error.message));
-            return;
         } else {
             query.resolve(answer);
         }
-
-        this._queries.delete(queryId);
     }
 
     public destroy() {
@@ -113,5 +110,6 @@ export class Query {
                 ),
             );
         }
+        this._queries.clear();
     }
 }

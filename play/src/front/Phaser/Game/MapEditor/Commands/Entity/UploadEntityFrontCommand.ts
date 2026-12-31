@@ -16,8 +16,8 @@ export class UploadEntityFrontCommand extends UploadEntityCommand implements Fro
         super(uploadEntityMessage);
     }
 
-    emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorUploadEntity(this.commandId, this.uploadEntityMessage);
+    emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorUploadEntity(commandId, this.uploadEntityMessage);
     }
 
     execute(): Promise<void> {

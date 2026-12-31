@@ -1,4 +1,6 @@
 import path from "path";
+import { encodeVariableUpdate } from "@workadventure/messages/src/VariableStream";
+import { localStorageRoomPath } from "@workadventure/shared-utils/src/localStorageRoomPath";
 import * as Sentry from "@sentry/node";
 import { Metadata } from "@grpc/grpc-js";
 import type { WAMFileFormat, AreaData, AreaDataProperty } from "@workadventure/map-editor";
@@ -7,6 +9,7 @@ import { LocalUrlError } from "@workadventure/map-editor/src/LocalUrlError";
 import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
 import type {
     EditMapCommandMessage,
+    EditMapCommandsArrayMessage,
     EmoteEventMessage,
     EntityEvent,
     JoinRoomMessage,
@@ -14,7 +17,6 @@ import type {
     MapDetailsData,
     MapJitsiData,
     MapThirdPartyData,
-    ServerToClientMessage,
     SetPlayerDetailsMessage,
     SubToPusherRoomMessage,
 } from "@workadventure/messages";
@@ -33,7 +35,7 @@ import {
     INTERNAL_MAP_STORAGE_URL,
     JITSI_ISS,
     JITSI_URL,
-    PUBLIC_MAP_STORAGE_PREFIX,
+    MAX_PER_GROUP,
     PUBLIC_MAP_STORAGE_URL,
     SECRET_JITSI_KEY,
     STORE_VARIABLES_FOR_LOCAL_MAPS,
@@ -57,13 +59,14 @@ import { getMapStorageClient } from "../Services/MapStorageClient";
 import { emitError, emitErrorOnRoomSocket, endUserConnectionWithReason } from "../Services/MessageHelpers";
 import { findLivekitRoomAdminTag, ModeratorTagFinder } from "../Services/ModeratorTagFinder";
 import { VariableError } from "../Services/VariableError";
-import { VariablesManager } from "../Services/VariablesManager";
+import { decodeRoomVariable, VariablesManager } from "../Services/VariablesManager";
 import type { AreaPropertyVariable } from "../Services/AreaPropertyVariablesManager";
 import { AreaPropertyVariablesManager } from "../Services/AreaPropertyVariablesManager";
 import { AreaZoneTracker } from "./AreaZoneTracker";
 import type { BrothersFinder } from "./BrothersFinder";
 import { Group } from "./Group";
 import { PositionNotifier } from "./PositionNotifier";
+import { MeetingInvitations } from "./MeetingInvitations";
 import { WamManager } from "./Services/WamManager";
 import type { UserSocket } from "./User";
 import { User } from "./User";
@@ -73,10 +76,6 @@ import { MaxUsersInAreaManager } from "./AreaPropertyEvents/MaxUsersInAreaManage
 
 export type ConnectCallback = (user: User, group: Group) => void;
 export type DisconnectCallback = (user: User, group: Group) => void;
-
-const MEETING_INVITATION_MAX_REQUESTS = 50;
-const MEETING_INVITATION_MAX_REQUESTS_PER_USER = 3;
-const MEETING_INVITATION_REQUEST_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 
 export class GameRoom implements BrothersFinder {
     public readonly id: string;
@@ -103,8 +102,7 @@ export class GameRoom implements BrothersFinder {
     private variableListeners: Map<string, Set<VariableSocket>> = new Map<string, Set<VariableSocket>>();
     // The key is the event name
     private eventListeners: Map<string, Set<EventSocket>> = new Map<string, Set<EventSocket>>();
-    // They key to limit the number of meeting invitation requests per sender
-    private meetingInvitationRequestLogBySender = new Map<string, { at: Date; receiverUserUuid: string }[]>();
+    public readonly meetingInvitations = new MeetingInvitations();
 
     private readonly _userLeaveStream = new Subject<User>();
     public readonly userLeaveStream = this._userLeaveStream.asObservable();
@@ -183,7 +181,7 @@ export class GameRoom implements BrothersFinder {
         if (!wamUrl && mapDetails.mapUrl) {
             mapUrl = mapDetails.mapUrl;
         } else if (wamUrl) {
-            wamFile = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+            wamFile = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_URL);
             mapUrl = new URL(wamFile.mapUrl, wamUrl).toString();
         } else {
             throw new Error("No mapUrl or wamUrl");
@@ -373,10 +371,7 @@ export class GameRoom implements BrothersFinder {
             console.warn("User ", user.id, "does not belong to this game room! It should!");
         }
 
-        // If a user leaves the group, it cannot lead or follow anymore.
-        if (user.hasFollowers()) {
-            user.stopLeading();
-        }
+        const released = user.stopLeading();
         if (user.following) {
             user.following.delFollower(user);
         }
@@ -386,6 +381,13 @@ export class GameRoom implements BrothersFinder {
         }
 
         this.users.delete(user.id);
+        this.recheckFormerFollowers(released);
+        for (const [recipientId, invitationId] of this.meetingInvitations.leave(user)) {
+            this.users.get(recipientId)?.write({
+                $case: "meetingInvitationRequestClosedMessage",
+                meetingInvitationRequestClosedMessage: { invitationId },
+            });
+        }
 
         const set = this.usersByUuid.get(user.uuid);
         if (set !== undefined) {
@@ -423,6 +425,31 @@ export class GameRoom implements BrothersFinder {
         );
     }
 
+    public confirmFollow(user: User, leader: User): void {
+        if (user.following === leader) return;
+        const previous = user.group?.leader;
+        const released = previous && previous !== leader ? previous.stopLeading(user) : [];
+        leader.addFollower(user);
+        this.recheckFormerFollowers(released);
+    }
+
+    public abortFollow(user: User, leader: User): void {
+        if (user === leader) {
+            this.recheckFormerFollowers(leader.stopLeading());
+            return;
+        }
+        const wasFollowing = user.following === leader;
+        leader.delFollower(user);
+        if (wasFollowing) this.recheckFormerFollowers([user]);
+    }
+
+    // A follow can keep distant players in the same audio space until it ends.
+    private recheckFormerFollowers(users: User[]): void {
+        for (const user of users) {
+            if (user.group) this.updateUserGroup(user);
+        }
+    }
+
     public updatePosition(user: User, userPosition: PointInterface): void {
         const oldPosition = user.getPosition();
         user.setPosition(userPosition);
@@ -442,140 +469,69 @@ export class GameRoom implements BrothersFinder {
     }
 
     private updateUserGroup(user: User): void {
-        if (user.silent) {
+        if (MAX_PER_GROUP < 2 || user.silent) {
             return;
         }
 
         const group = user.group;
-        const closestItem: User | Group | null = this.searchClosestAvailableUserOrGroup(user);
-
         if (group === undefined) {
-            // If the user is not part of a group:
-            //  should he join a group?
-
-            // If the user is moving, don't try to join
             if (user.getPosition().moving) {
                 return;
             }
 
-            if (closestItem !== null) {
-                if (closestItem instanceof Group) {
-                    // Let's join the group!
-                    closestItem.join(user);
-                    closestItem.setOutOfBounds(false);
-                } else {
-                    const closestUser: User = closestItem;
-                    const group: Group = new Group(
-                        this._roomUrl,
-                        [user, closestUser],
-                        this.groupRadius,
-                        this.connectCallback,
-                        this.disconnectCallback,
-                        this.positionNotifier,
-                    );
-                    this.groups.set(group.getId(), group);
-                }
+            const closestItem = this.searchClosestAvailableUserOrGroup(user);
+            if (closestItem instanceof Group) {
+                closestItem.join(user);
+            } else if (closestItem) {
+                this.createGroup([user, closestItem]);
             }
         } else {
-            let hasKickOutSomeone = false;
-            let followingMembers: User[] = [];
+            const center = group.previewGroupPosition();
+            const outside = (member: User) =>
+                GameRoom.computeDistanceBetweenPositions(member.getPosition(), center) > this.groupRadius;
 
-            const previewNewGroupPosition = group.previewGroupPosition();
-
-            if (!previewNewGroupPosition) {
-                this.leaveGroup(user);
-                return;
-            }
-
-            if (user.hasFollowers() || user.following) {
-                followingMembers = user.hasFollowers()
-                    ? group.getUsers().filter((currentUser) => currentUser.following === user)
-                    : group.getUsers().filter((currentUser) => currentUser.following === user.following);
-
-                // If all group members are part of the same follow group
-                if (group.getUsers().length - 1 === followingMembers.length) {
-                    let isOutOfBounds = false;
-
-                    // If a follower is far away from the leader, "outOfBounds" is set to true
-                    for (const member of followingMembers) {
-                        const distance = GameRoom.computeDistanceBetweenPositions(
-                            member.getPosition(),
-                            previewNewGroupPosition,
-                        );
-
-                        if (distance > this.groupRadius) {
-                            isOutOfBounds = true;
-                            break;
-                        }
-                    }
-                    group.setOutOfBounds(isOutOfBounds);
-                }
-            }
-
-            // Check if the moving user has kicked out another user
-            for (const headMember of group.getGroupHeads()) {
-                if (!headMember.group) {
-                    this.leaveGroup(headMember);
-                    continue;
-                }
-
-                const headPosition = headMember.getPosition();
-                const distance = GameRoom.computeDistanceBetweenPositions(headPosition, previewNewGroupPosition);
-
-                if (distance > this.groupRadius) {
-                    hasKickOutSomeone = true;
-                    break;
-                }
-            }
-
-            /**
-             * If the current moving user has kicked another user from the radius,
-             * the moving user leaves the group because he is too far away.
-             */
-            const userDistance = GameRoom.computeDistanceBetweenPositions(user.getPosition(), previewNewGroupPosition);
-
-            if (hasKickOutSomeone && userDistance > this.groupRadius) {
-                if (user.hasFollowers() && group.getUsers().length === 3 && followingMembers.length === 1) {
-                    const other = group
-                        .getUsers()
-                        .find((currentUser) => !currentUser.hasFollowers() && !currentUser.following);
-                    if (other) {
-                        this.leaveGroup(other);
-                    }
-                } else if (user.hasFollowers()) {
-                    this.leaveGroup(user);
-                    for (const member of followingMembers) {
-                        this.leaveGroup(member);
-                    }
-
-                    // Re-create a group with the followers
-                    const newGroup: Group = new Group(
-                        this._roomUrl,
-                        [user, ...followingMembers],
-                        this.groupRadius,
-                        this.connectCallback,
-                        this.disconnectCallback,
-                        this.positionNotifier,
-                    );
-                    this.groups.set(newGroup.getId(), newGroup);
-                } else {
-                    this.leaveGroup(user);
-                }
+            if (outside(user) && group.getGroupHeads().some(outside)) {
+                this.splitGroup(group, user);
             }
         }
 
         if (user.group) {
             user.group.updatePosition();
-            user.group.searchForNearbyUsers();
+            user.group.searchForNearbyUsers(this.users);
         }
     }
 
-    public sendToOthersInGroupIncludingUser(user: User, message: ServerToClientMessage): void {
-        user.group?.getUsers().forEach((currentUser: User) => {
-            if (currentUser.id !== user.id) {
-                currentUser.socket.write(message);
+    private createGroup(members: User[]): void {
+        if (members.length < 2) return;
+        const group = new Group(
+            this._roomUrl,
+            members,
+            this.groupRadius,
+            this.connectCallback,
+            this.disconnectCallback,
+            this.positionNotifier,
+        );
+        this.groups.set(group.getId(), group);
+    }
+
+    private splitGroup(group: Group, user: User): void {
+        const members = group.getUsers();
+        const followers = members.filter((member) => member.following === user);
+        // Keep the existing audio space when just one bystander needs to leave.
+        if (members.length === 3 && followers.length === 1) {
+            const other = members.find((member) => member !== user && member !== followers[0]);
+            if (other) {
+                this.leaveGroup(other);
+                return;
             }
-        });
+        }
+
+        this.leaveGroup(user);
+        if (!followers.length) return;
+        for (const follower of followers) {
+            if (follower.group === group) this.leaveGroup(follower);
+        }
+        this.createGroup([user, ...followers]);
     }
 
     /**
@@ -623,7 +579,7 @@ export class GameRoom implements BrothersFinder {
             if (currentUser === user) {
                 continue;
             }
-            if (currentUser.silent) {
+            if (currentUser.silent || currentUser.getPosition().moving) {
                 continue;
             }
 
@@ -700,8 +656,9 @@ export class GameRoom implements BrothersFinder {
 
             // Dispatch the variable update to variable listeners
             const listeners = this.variableListeners.get(name);
-            for (const listener of listeners ?? []) {
-                listener.write(JSON.parse(value));
+            if (listeners?.size) {
+                const update = encodeVariableUpdate(decodeRoomVariable(value));
+                for (const listener of listeners) listener.write(update);
             }
         } catch (e) {
             if (e instanceof VariableError) {
@@ -983,7 +940,7 @@ export class GameRoom implements BrothersFinder {
             mapDetails.mapUrl,
             mapDetails.wamUrl,
             INTERNAL_MAP_STORAGE_URL,
-            PUBLIC_MAP_STORAGE_PREFIX,
+            PUBLIC_MAP_STORAGE_URL,
         );
         if (this._mapUrl !== mapUrl) {
             this._mapUrl = mapUrl;
@@ -1061,12 +1018,13 @@ export class GameRoom implements BrothersFinder {
             let mapUrl = undefined;
             let wamUrl = undefined;
             let canEdit = false;
-            const match = /\/~\/(.+)/.exec(roomUrlObj.pathname);
-            if (match && PUBLIC_MAP_STORAGE_URL) {
+            const storagePath = localStorageRoomPath(roomUrlObj);
+            if (storagePath && PUBLIC_MAP_STORAGE_URL) {
+                const storageUrl = PUBLIC_MAP_STORAGE_URL.replace(/\/+$/, "") + "/" + storagePath;
                 if (path.extname(roomUrlObj.pathname) === ".tmj") {
-                    mapUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+                    mapUrl = storageUrl;
                 } else {
-                    wamUrl = `${PUBLIC_MAP_STORAGE_URL}/${match[1]}`;
+                    wamUrl = storageUrl;
                 }
                 canEdit = true;
             } else {
@@ -1084,7 +1042,8 @@ export class GameRoom implements BrothersFinder {
                 wamUrl,
                 editable: canEdit,
                 authenticationMandatory: null,
-                group: null,
+                // Match the origin boundary of the browser's local "default" group and Rust's Redis keys.
+                group: wamUrl ? roomUrlObj.origin : null,
                 showPoweredBy: true,
                 enableChat: ENABLE_CHAT,
                 enableChatUpload: ENABLE_CHAT_UPLOAD,
@@ -1121,7 +1080,7 @@ export class GameRoom implements BrothersFinder {
                 canLoadLocalUrl,
                 STORE_VARIABLES_FOR_LOCAL_MAPS,
                 INTERNAL_MAP_STORAGE_URL,
-                PUBLIC_MAP_STORAGE_PREFIX,
+                PUBLIC_MAP_STORAGE_URL,
             );
         }
 
@@ -1144,6 +1103,58 @@ export class GameRoom implements BrothersFinder {
         return this.wamManager;
     }
 
+    // Set for the rest of the room's life: the room keeps running on the WAM it started with.
+    private wamReplaced = false;
+
+    /** Another version of the WAM was uploaded. */
+    public markWamReplaced(): void {
+        this.wamReplaced = true;
+    }
+
+    /** Whether the map opens this Matrix room to the user, through an area they may enter. */
+    public async opensChatRoom(matrixRoomId: string, tags: string[], canEdit: boolean): Promise<boolean> {
+        if (!this._wamUrl || !this.wamManager) return false;
+        const opens = (wam: WamManager) =>
+            wam.getWamFile().getGameMapAreas().opensChatRoom(matrixRoomId, tags, canEdit);
+        if (!this.wamReplaced) {
+            const answer = opens(this.wamManager);
+            if (answer !== undefined) return answer;
+        }
+        // This room may have started from a stored map that missed the latest edits.
+        return opens(await this.getCurrentWam(this._wamUrl)) ?? false;
+    }
+
+    private currentWamPromise: Promise<WamManager> | undefined;
+
+    /** Reads the WAM as it is now in map storage. Concurrent callers share one read. */
+    private getCurrentWam(wamUrl: string): Promise<WamManager> {
+        this.currentWamPromise ??= this.loadCurrentWam(wamUrl).finally(() => {
+            this.currentWamPromise = undefined;
+        });
+        return this.currentWamPromise;
+    }
+
+    private async loadCurrentWam(wamUrl: string): Promise<WamManager> {
+        const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_URL);
+        // Map storage saves edits some seconds late. Catch up with them as the front does when it connects.
+        const { editMapCommands } = await new Promise<EditMapCommandsArrayMessage>((resolve, reject) => {
+            getMapStorageClient().handleUpdateMapToNewestMessage(
+                { mapKey: wamUrl, updateMapToNewestMessage: { commandId: wam.lastCommandId ?? "" } },
+                new Metadata(),
+                { deadline: Date.now() + 5000 },
+                (error: unknown, answer: EditMapCommandsArrayMessage) =>
+                    error ? reject(asError(error)) : resolve(answer),
+            );
+        });
+        const current = new WamManager(wam);
+        for (const command of editMapCommands) {
+            // Edits build on each other. The stored map can already hold one of them, which then does not apply.
+            // eslint-disable-next-line no-await-in-loop
+            await current.applyCommand(command).catch(() => undefined);
+        }
+        return current;
+    }
+
     private variableManagerPromise: Promise<VariablesManager> | undefined;
     private variableManagerLastLoad: Date | undefined;
 
@@ -1156,40 +1167,24 @@ export class GameRoom implements BrothersFinder {
                     return variablesManager.init();
                 })
                 .catch(async (e) => {
-                    if (e instanceof LocalUrlError) {
-                        // If we are trying to load a local URL, we are probably in test mode.
-                        // In this case, let's bypass the server-side checks completely.
+                    const fallback = this._wamUrl ? "unavailable-wam" : null;
+                    const reason =
+                        e instanceof LocalUrlError
+                            ? "You are loading a local map."
+                            : "Your map does not seem accessible from the WorkAdventure servers. Is it behind a firewall or a proxy?";
+                    const consequence = fallback
+                        ? "Room variables are read-only because the map rules could not be loaded."
+                        : "Server-side checks and variable persistence are disabled.";
 
-                        // Note: we run this message inside a setTimeout so that the room listeners can have time to connect.
-                        setTimeout(() => {
-                            for (const roomListener of this.roomListeners) {
-                                emitErrorOnRoomSocket(
-                                    roomListener,
-                                    "You are loading a local map. If you use the scripting API in this map, please be aware that server-side checks and variable persistence is disabled.",
-                                );
-                            }
-                        }, 1000);
+                    // Give room listeners time to connect before reporting the fallback.
+                    setTimeout(() => {
+                        for (const roomListener of this.roomListeners) {
+                            emitErrorOnRoomSocket(roomListener, reason + " " + consequence);
+                        }
+                    }, 1000);
 
-                        const variablesManager = await VariablesManager.create(this._roomUrl, null);
-                        return variablesManager.init();
-                    } else {
-                        // An error occurred while loading the map
-                        // Right now, let's bypass the error. In the future, we should make sure the user is aware of that
-                        // and that he/she will act on it to fix the problem.
-
-                        // Note: we run this message inside a setTimeout so that the room listeners can have time to connect.
-                        setTimeout(() => {
-                            for (const roomListener of this.roomListeners) {
-                                emitErrorOnRoomSocket(
-                                    roomListener,
-                                    "Your map does not seem accessible from the WorkAdventure servers. Is it behind a firewall or a proxy? Your map should be accessible from the WorkAdventure servers. If you use the scripting API in this map, please be aware that server-side checks and variable persistence is disabled.",
-                                );
-                            }
-                        }, 1000);
-
-                        const variablesManager = await VariablesManager.create(this._roomUrl, null);
-                        return variablesManager.init();
-                    }
+                    const variablesManager = await VariablesManager.create(this._roomUrl, fallback);
+                    return variablesManager.init();
                 });
         }
         return this.variableManagerPromise;
@@ -1589,46 +1584,6 @@ export class GameRoom implements BrothersFinder {
                 }
             }
         }
-    }
-
-    // Antispam: log a meeting invitation request
-    public logMeetingInvitationRequest(senderUserUuid: string, receiverUserUuid: string): void {
-        const log = this.meetingInvitationRequestLogBySender.get(senderUserUuid);
-        if (log) {
-            log.push({ at: new Date(), receiverUserUuid });
-        } else {
-            this.meetingInvitationRequestLogBySender.set(senderUserUuid, [{ at: new Date(), receiverUserUuid }]);
-        }
-    }
-
-    // Antispam: clear the meeting invitation request log for a sender (e.g. when an invite is accepted)
-    public clearMeetingInvitationRequestLog(senderUserUuid: string): void {
-        this.meetingInvitationRequestLogBySender.delete(senderUserUuid);
-    }
-
-    // Antispam: check if the number of meeting invitation requests per sender is too high
-    public isMeetingInvitationRequestTooHigh(senderUserUuid: string, receiverUserUuid: string): boolean {
-        const log = this.meetingInvitationRequestLogBySender.get(senderUserUuid);
-        if (log) {
-            // Calculate the number of request for the receiver in the last 10 minutes
-            const nbRequests = log
-                .filter(
-                    (request) =>
-                        request.at > new Date(Date.now() - MEETING_INVITATION_REQUEST_WINDOW_MS) &&
-                        request.receiverUserUuid === receiverUserUuid,
-                )
-                .reduce((acc, _) => (acc += 1), 0);
-            let isTooHigh = nbRequests > MEETING_INVITATION_MAX_REQUESTS_PER_USER;
-
-            // Calculate the total number of requests in the last 10 minutes
-            const totalRequests = log
-                .filter((request) => request.at > new Date(Date.now() - MEETING_INVITATION_REQUEST_WINDOW_MS))
-                .reduce((acc, _) => (acc += 1), 0);
-            console.log("totalRequests", totalRequests);
-            isTooHigh = isTooHigh || totalRequests > MEETING_INVITATION_MAX_REQUESTS;
-            return isTooHigh;
-        }
-        return false;
     }
 
     get mapUrl(): string {

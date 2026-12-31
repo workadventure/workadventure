@@ -1,3 +1,6 @@
+import type { ClientReadableStream, ServerWritableStream, ServiceError } from "@grpc/grpc-js";
+import type { RoomManagerClient } from "@workadventure/messages/src/ts-proto-generated/services";
+import { roomManagerService } from "@workadventure/messages/src/VariableStream";
 import type { RoomApiServer as RoomApiServerInterface } from "@workadventure/messages/src/ts-proto-generated/room-api";
 import { Status } from "@grpc/grpc-js/build/src/constants";
 import * as Sentry from "@sentry/node";
@@ -5,6 +8,49 @@ import { apiClientRepository } from "../pusher/services/ApiClientRepository";
 import { GRPC_MAX_MESSAGE_SIZE } from "./../pusher/enums/EnvironmentVariable";
 import AuthenticationGuard from "./guards/AuthenticationGuard";
 import { GuardError } from "./types/GuardError";
+
+function proxySubscription<Request extends { room: string }, Response>(
+    call: ServerWritableStream<Request, Response>,
+    subscribe: (client: RoomManagerClient) => ClientReadableStream<Response>,
+): void {
+    AuthenticationGuard(call.metadata, call.request.room)
+        .then(async () => {
+            if (call.cancelled || call.destroyed) return;
+            const client = await apiClientRepository.getClient(call.request.room, GRPC_MAX_MESSAGE_SIZE);
+            if (call.cancelled || call.destroyed) return;
+
+            const source = subscribe(client);
+            function forward(response: Response) {
+                if (call.cancelled || call.destroyed) return;
+                if (!call.write(response)) {
+                    source.pause();
+                    call.once("drain", () => source.resume());
+                }
+            }
+            call.once("close", () => {
+                source.off("data", forward);
+                if (!source.readableEnded && !source.destroyed) source.cancel();
+            });
+            source.once("error", (error: ServiceError) => {
+                if (call.cancelled || call.destroyed) return;
+                // grpc-js translates the error event into a status before ending the response.
+                call.emit("error", { code: error.code, details: error.details });
+            });
+            source.on("data", forward);
+            source.once("end", () => {
+                if (!call.destroyed && !call.writableEnded) call.end();
+            });
+        })
+        .catch((error: unknown) => {
+            if (call.cancelled || call.destroyed) return;
+            if (error instanceof GuardError) {
+                call.emit("error", error);
+                return;
+            }
+            Sentry.captureException(error);
+            call.emit("error", { code: Status.INTERNAL, details: "Internal error, please contact us!" });
+        });
+}
 
 export default {
     readVariable: function (call, callback) {
@@ -50,50 +96,16 @@ export default {
                 });
             });
     },
-    listenVariable: (call) => {
-        AuthenticationGuard(call.metadata, call.request.room)
-            .then(() => {
-                apiClientRepository
-                    .getClient(call.request.room, GRPC_MAX_MESSAGE_SIZE)
-                    .then((apiClient) => {
-                        const variableListener = apiClient.listenVariable(call.request);
-
-                        // Event listeners are valid for the lifetime of the listener
-                        /* eslint-disable listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener */
-                        variableListener.on("data", (response) => {
-                            call.write(response);
-                        });
-
-                        variableListener.on("cancelled", () => {
-                            call.end();
-                        });
-
-                        variableListener.on("error", (e) => {
-                            console.error("Error on variable listener:", e);
-                            Sentry.captureException(e);
-                            // TODO: plan an error message
-                            call.end();
-                        });
-
-                        call.on("cancelled", () => {
-                            variableListener.cancel();
-                            call.end();
-                        });
-                        call.on("error", (e) => {
-                            variableListener.cancel();
-                            call.end();
-                        });
-                    })
-                    .catch((error) => {
-                        console.error("Error on creating api client!", error);
-                        call.destroy(new Error("Internal error, please contact us!"));
-                        return;
-                    });
-            })
-            .catch((error) => {
-                return call.destroy(error);
-            });
-    },
+    listenVariable: (call) =>
+        proxySubscription(call, (client) => {
+            const method = roomManagerService.listenVariable;
+            return client.makeServerStreamRequest(
+                method.path,
+                method.requestSerialize,
+                method.responseDeserialize,
+                call.request,
+            );
+        }),
     saveVariable: (call, callback) => {
         AuthenticationGuard(call.metadata, call.request.room)
             .then((authentication) => {
@@ -182,46 +194,5 @@ export default {
                 });
             });
     },
-    listenToEvent: (call) => {
-        AuthenticationGuard(call.metadata, call.request.room)
-            .then(() => {
-                apiClientRepository
-                    .getClient(call.request.room, GRPC_MAX_MESSAGE_SIZE)
-                    .then((apiClient) => {
-                        const eventListener = apiClient.listenEvent(call.request);
-
-                        eventListener.on("data", (response) => {
-                            call.write(response);
-                        });
-
-                        eventListener.on("cancelled", () => {
-                            call.end();
-                        });
-
-                        eventListener.on("error", (e) => {
-                            console.error("Error on event listener:", e);
-                            Sentry.captureException(e);
-                            // TODO: plan an error message
-                            call.end();
-                        });
-
-                        call.on("cancelled", () => {
-                            eventListener.cancel();
-                            call.end();
-                        });
-                        call.on("error", (e) => {
-                            eventListener.cancel();
-                            call.end();
-                        });
-                    })
-                    .catch((error) => {
-                        console.error("Error on creating api client!", error);
-                        call.destroy(new Error("Internal error, please contact us!"));
-                        return;
-                    });
-            })
-            .catch((error) => {
-                return call.destroy(error);
-            });
-    },
+    listenToEvent: (call) => proxySubscription(call, (client) => client.listenEvent(call.request)),
 } satisfies RoomApiServerInterface;

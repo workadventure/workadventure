@@ -1,9 +1,10 @@
 import * as Sentry from "@sentry/svelte";
-import type { AreaData, Command } from "@workadventure/map-editor";
+import type { AreaData } from "@workadventure/map-editor";
 import { UpdateWAMSettingCommand } from "@workadventure/map-editor";
 import type { Unsubscriber } from "svelte/store";
 import { get } from "svelte/store";
 import type { EditMapCommandMessage } from "@workadventure/messages";
+import { v4 as uuidv4 } from "uuid";
 import pLimit from "p-limit";
 import debug from "debug";
 import { deepmergeInto } from "deepmerge-ts";
@@ -26,11 +27,13 @@ import type { MapEditorTool } from "./Tools/MapEditorTool";
 import { FloorEditorTool } from "./Tools/FloorEditorTool";
 import { EntityEditorTool } from "./Tools/EntityEditorTool";
 import { WAMSettingsEditorTool } from "./Tools/WAMSettingsEditorTool";
-import type { FrontCommandInterface } from "./Commands/FrontCommandInterface";
 import type { FrontCommand } from "./Commands/FrontCommand";
+import { VoidFrontCommand } from "./Commands/VoidFrontCommand";
 import { TrashEditorTool } from "./Tools/TrashEditorTool";
 import { ExplorerTool } from "./Tools/ExplorerTool";
 import { CloseTool } from "./Tools/CloseTool";
+import { CreateAreaFrontCommand } from "./Commands/Area/CreateAreaFrontCommand";
+import { CreateEntityFrontCommand } from "./Commands/Entity/CreateEntityFrontCommand";
 import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
 import { UpdateEntityFrontCommand } from "./Commands/Entity/UpdateEntityFrontCommand";
 
@@ -76,7 +79,7 @@ export class MapEditorModeManager {
     /**
      * Commands sent by us that are still to be acknowledged by the server
      */
-    private pendingCommands: { command: FrontCommand; revertHistory: () => void }[];
+    private pendingCommands: { id: string; command: FrontCommand; revertHistory: () => void }[];
     /**
      * Which command was called most recently
      */
@@ -84,6 +87,7 @@ export class MapEditorModeManager {
 
     private mapEditorModeUnsubscriber: Unsubscriber | undefined;
 
+    private destroyed = false;
     private isReverting: Promise<void> = Promise.resolve();
 
     constructor(
@@ -125,25 +129,18 @@ export class MapEditorModeManager {
 
     private currentRunningCommand: Promise<void>;
 
-    /**
-     * Creates new Command object from given command config and executes it
-     * @param command what to execute
-     *
-     */
-    public async executeCommand(
-        command: (Command & FrontCommandInterface) | (Command & FrontCommandInterface & UpdateWAMSettingCommand),
-    ): Promise<void> {
+    public async executeCommand(command: FrontCommand): Promise<void> {
         await this.isReverting;
         // Commands are throttled. Only one at a time.
         return (this.currentRunningCommand = this.currentRunningCommand.then(async () => {
-            const delay = 0;
             try {
                 await command.execute();
-                this.emitMapEditorUpdate(command, delay);
+                this.emitMapEditorUpdate(command, command.commandId);
 
                 if (!(command instanceof UpdateWAMSettingCommand)) {
                     const redoTail = this.localCommandsHistory.splice(this.currentCommandIndex + 1);
                     this.pendingCommands.push({
+                        id: command.commandId,
                         command,
                         revertHistory: () => {
                             this.localCommandsHistory.pop();
@@ -156,7 +153,6 @@ export class MapEditorModeManager {
                     this.currentCommandIndex += 1;
                 }
 
-                this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(command.commandId);
                 return;
             } catch (error) {
                 console.error(error);
@@ -166,13 +162,13 @@ export class MapEditorModeManager {
         }));
     }
 
-    public async executeLocalCommand(command: Command & FrontCommandInterface): Promise<void> {
+    public async executeLocalCommand(command: FrontCommand, commandId = command.commandId): Promise<void> {
         await this.isReverting;
         // Commands are throttled. Only one at a time.
         return (this.currentRunningCommand = this.currentRunningCommand.then(async () => {
             try {
                 await command.execute();
-                this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(command.commandId);
+                this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(commandId);
                 return;
             } catch (error) {
                 console.error(error);
@@ -185,80 +181,43 @@ export class MapEditorModeManager {
     // A simple queue to be sure we run only one undo or redo at once.
     private runningUndoRedoCommand: Promise<void> = Promise.resolve();
 
-    public async undoCommand(): Promise<void> {
-        await this.isReverting;
-        if (this.localCommandsHistory.length === 0 || this.currentCommandIndex === -1) {
-            return;
-        }
-        try {
-            const command = this.localCommandsHistory[this.currentCommandIndex];
-            const undoCommand = command.getUndoCommand();
-            await undoCommand.execute();
-            logger("adding command to pendingList : ", undoCommand);
-
-            // this should not be called with every change. Use some sort of debounce
-            this.emitMapEditorUpdate(undoCommand);
-            this.currentCommandIndex -= 1;
-            this.pendingCommands.push({
-                command: undoCommand,
-                revertHistory: () => {
-                    this.currentCommandIndex += 1;
-                },
-            });
-        } catch (e) {
-            this.localCommandsHistory.splice(this.currentCommandIndex, 1);
-            this.currentCommandIndex -= 1;
-            console.error(e);
-            Sentry.captureException(e);
-        }
+    public undoCommand(): Promise<void> {
+        return this.moveInHistory("undo");
     }
 
-    public async redoCommand(): Promise<void> {
+    public redoCommand(): Promise<void> {
+        return this.moveInHistory("redo");
+    }
+
+    private async moveInHistory(direction: "undo" | "redo"): Promise<void> {
         await this.isReverting;
-        if (
-            this.localCommandsHistory.length === 0 ||
-            this.currentCommandIndex === this.localCommandsHistory.length - 1
-        ) {
+        const undo = direction === "undo";
+        const entry = this.localCommandsHistory[undo ? this.currentCommandIndex : this.currentCommandIndex + 1];
+        if (!entry || !this.scene.connection) {
             return;
         }
         try {
-            const command = this.localCommandsHistory[this.currentCommandIndex + 1];
+            const command = undo ? entry.getUndoCommand() : entry;
+            const step = undo ? -1 : 1;
+            if (command instanceof VoidFrontCommand) {
+                // No message will be sent, so there is no acknowledgement to wait for.
+                this.currentCommandIndex += step;
+                return;
+            }
             await command.execute();
-            logger("adding command to pendingList : ", command);
-
-            // do any necessary changes for active tool interface
-            //this.handleCommandExecutionByTools(commandConfig, true);
-
-            // this should not be called with every change. Use some sort of debounce
-            this.emitMapEditorUpdate(command);
-            this.currentCommandIndex += 1;
+            const id = uuidv4();
+            this.emitMapEditorUpdate(command, id);
+            this.currentCommandIndex += step;
             this.pendingCommands.push({
+                id,
                 command,
                 revertHistory: () => {
-                    this.currentCommandIndex -= 1;
+                    this.currentCommandIndex -= step;
                 },
             });
-        } catch (e) {
-            this.localCommandsHistory.splice(this.currentCommandIndex, 1);
-            this.currentCommandIndex -= 1;
-            console.error(e);
-            Sentry.captureException(e);
-        }
-    }
-
-    /**
-     * Update local map with missing commands given from the map-storage on RoomJoinedEvent. This commands
-     * are applied locally and are not being send further.
-     */
-    public async updateMapToNewest(commands: EditMapCommandMessage[]): Promise<void> {
-        if (commands.length !== 0) {
-            logger(`Map is not up to date. Updating by applying ${commands.length} missing commands.`);
-            for (const command of commands) {
-                for (const tool of Object.values(this.editorTools)) {
-                    //eslint-disable-next-line no-await-in-loop
-                    await tool.handleIncomingCommandMessage(command);
-                }
-            }
+        } catch (error) {
+            console.error(error);
+            Sentry.captureException(error);
         }
     }
 
@@ -267,6 +226,7 @@ export class MapEditorModeManager {
     }
 
     public destroy(): void {
+        this.destroyed = true;
         for (const tool of Object.values(this.editorTools)) {
             tool.destroy();
         }
@@ -345,12 +305,33 @@ export class MapEditorModeManager {
         return true;
     }
 
-    public subscribeToRoomConnection(connection: RoomConnection): void {
+    private async applyRemoteCommand(command: EditMapCommandMessage): Promise<void> {
+        for (const tool of Object.values(this.editorTools)) {
+            if (this.destroyed) return;
+            //eslint-disable-next-line no-await-in-loop
+            await tool.handleIncomingCommandMessage(command);
+        }
+    }
+
+    public async subscribeToRoomConnection(
+        connection: RoomConnection,
+        history: EditMapCommandMessage[],
+    ): Promise<void> {
         const limit = pLimit(1);
+        // Subscribe synchronously. Live edits must wait for every tool to finish replaying the history.
+        const replay = limit(async () => {
+            for (const command of history) {
+                if (this.destroyed) return;
+                //eslint-disable-next-line no-await-in-loop
+                await this.applyRemoteCommand(command);
+            }
+        });
+        let lastLiveEdit: Promise<void> | undefined;
         // The editMapCommandMessageStream stream is completed in the RoomConnection. No need to unsubscribe.
         //eslint-disable-next-line rxjs/no-ignored-subscription, svelte/no-ignored-unsubscribe
         connection.editMapCommandMessageStream.subscribe((editMapCommandMessage) => {
-            limit(async () => {
+            lastLiveEdit = limit(async () => {
+                if (this.destroyed) return;
                 if (editMapCommandMessage.editMapMessage?.message?.$case === "errorCommandMessage") {
                     const reason = editMapCommandMessage.editMapMessage.message.errorCommandMessage.reason;
                     logger("ErrorCommandMessage received", reason);
@@ -359,9 +340,7 @@ export class MapEditorModeManager {
                     // failure analytics belongs — reporting it next to the send would
                     // have counted every rejected edit as a success.
                     analyticsClient.trackAdminEvent("map_editor.save.failed", { reason });
-                    const pending = this.pendingCommands.some(
-                        ({ command }) => command.commandId === editMapCommandMessage.id,
-                    );
+                    const pending = this.pendingCommands.some(({ id }) => id === editMapCommandMessage.id);
                     if (pending) {
                         // The server refused the command, so the optimistic local state is now wrong.
                         // Roll back every pending command: the ones the server did accept come back
@@ -379,9 +358,10 @@ export class MapEditorModeManager {
 
                 // Local command execution (undo/redo)
                 if (this.pendingCommands.length > 0) {
-                    if (this.pendingCommands[0].command.commandId === editMapCommandMessage.id) {
+                    if (this.pendingCommands[0].id === editMapCommandMessage.id) {
                         logger("removing command of pendingList : ", editMapCommandMessage.id);
-                        const command = this.pendingCommands.shift()?.command;
+                        const { command } = this.pendingCommands[0];
+                        this.pendingCommands.shift();
 
                         const message = editMapCommandMessage.editMapMessage?.message;
 
@@ -391,24 +371,32 @@ export class MapEditorModeManager {
                             message.$case === "modifyAreaMessage" &&
                             message.modifyAreaMessage.modifyServerData === true
                         ) {
-                            command.setNewConfig(message.modifyAreaMessage);
-                            await command.execute();
+                            await command.applyServerProperties(message.modifyAreaMessage.properties);
+                        } else if (
+                            command instanceof UpdateEntityFrontCommand &&
+                            message?.$case === "modifyEntityMessage" &&
+                            message.modifyEntityMessage.modifyProperties
+                        ) {
+                            command.applyCopiedLinks(message.modifyEntityMessage.properties);
                         } else {
-                            await this.applyServerChangesToCreatedProperties(message);
+                            await this.applyServerChangesToCreatedProperties(command, message);
                         }
+                        this.scene.getGameMap().getWamFile()?.updateLastCommandIdProperty(editMapCommandMessage.id);
 
                         return;
                     }
                     await this.revertPendingCommands();
                 }
 
-                // Remote command execution
-                for (const tool of Object.values(this.editorTools)) {
-                    //eslint-disable-next-line no-await-in-loop
-                    await tool.handleIncomingCommandMessage(editMapCommandMessage);
-                }
+                await this.applyRemoteCommand(editMapCommandMessage);
             }).catch((e) => console.error(e));
         });
+        try {
+            await replay;
+        } finally {
+            // Include edits received during replay in the spawn decision. Later edits cannot delay joining.
+            await lastLiveEdit;
+        }
     }
 
     /**
@@ -416,14 +404,23 @@ export class MapEditorModeManager {
      * copy of an uploaded file for a copied property): apply what it sent back, without sending it again.
      */
     private async applyServerChangesToCreatedProperties(
+        command: FrontCommand,
         message: NonNullable<EditMapCommandMessage["editMapMessage"]>["message"],
     ): Promise<void> {
         const wamFile = this.scene.getGameMap().getWamFile();
         if (!wamFile) {
             return;
         }
-        if (message?.$case === "createAreaMessage" && message.createAreaMessage.modifyServerData === true) {
-            const { id, properties } = message.createAreaMessage;
+        if (
+            command instanceof CreateAreaFrontCommand &&
+            message?.$case === "createAreaMessage" &&
+            message.createAreaMessage.modifyServerData === true
+        ) {
+            const { id } = message.createAreaMessage;
+            const properties = command.mergeAcknowledgement(message.createAreaMessage.properties);
+            if (!properties) {
+                return;
+            }
             await new UpdateAreaFrontCommand(
                 wamFile,
                 { id, properties },
@@ -432,8 +429,16 @@ export class MapEditorModeManager {
                 this.editorTools.AreaEditor as AreaEditorTool,
                 this.scene.getGameMapFrontWrapper(),
             ).execute();
-        } else if (message?.$case === "createEntityMessage" && message.createEntityMessage.modifyServerData === true) {
-            const { id, properties } = message.createEntityMessage;
+        } else if (
+            command instanceof CreateEntityFrontCommand &&
+            message?.$case === "createEntityMessage" &&
+            message.createEntityMessage.modifyServerData === true
+        ) {
+            const { id } = message.createEntityMessage;
+            const properties = command.mergeAcknowledgement(message.createEntityMessage.properties);
+            if (!properties) {
+                return;
+            }
             await new UpdateEntityFrontCommand(
                 wamFile,
                 id,
@@ -485,18 +490,11 @@ export class MapEditorModeManager {
         return true;
     }
 
-    private emitMapEditorUpdate(command: FrontCommandInterface, delay = 0): void {
-        const func = () => {
-            if (this.scene.connection === undefined) {
-                throw new Error("No connection attached to room to emit map editor update");
-            }
-            command.emitEvent(this.scene.connection);
-        };
-        if (delay === 0) {
-            func();
-            return;
+    private emitMapEditorUpdate(command: FrontCommand, id: string): void {
+        if (this.scene.connection === undefined) {
+            throw new Error("No connection attached to room to emit map editor update");
         }
-        setTimeout(func, delay);
+        command.emitEvent(this.scene.connection, id);
     }
 
     /**

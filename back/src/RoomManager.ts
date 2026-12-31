@@ -24,11 +24,13 @@ import type {
 } from "@workadventure/messages";
 import type { RoomManagerServer } from "@workadventure/messages/src/ts-proto-generated/services";
 
+import { status } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerDuplexStream, ServerUnaryCall, ServerWritableStream } from "@grpc/grpc-js";
 import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import * as Sentry from "@sentry/node";
 import { asError } from "catch-unknown";
+import { decodeRoomVariable } from "./Services/VariablesManager";
 import { socketManager } from "./Services/SocketManager";
 import {
     emitError,
@@ -45,7 +47,7 @@ const debug = Debug("roommanager");
 
 export type AdminSocket = ServerDuplexStream<AdminPusherToBackMessage, ServerToAdminClientMessage>;
 export type RoomSocket = ServerDuplexStream<PusherToBackRoomMessage, BatchToPusherRoomMessage>;
-export type VariableSocket = ServerWritableStream<VariableRequest, unknown>;
+export type VariableSocket = ServerWritableStream<VariableRequest, Buffer>;
 export type EventSocket = ServerWritableStream<EventRequest, EventResponse>;
 
 // Maximum time to wait for a pong answer to a ping before closing connection.
@@ -58,6 +60,46 @@ const PING_INTERVAL = 80000;
 // make the back accumulate an unbounded number of zone listeners. The bound is very generous: it corresponds to a
 // map of about 70 000 x 70 000 pixels (roughly 2200 x 2200 tiles) entirely covered by players.
 const MAX_SUBSCRIBED_ZONES_PER_ROOM_SOCKET = 50_000;
+
+function wamFileKey(value: string): string | undefined {
+    const url = URL.parse(value);
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return undefined;
+
+    // Match map-storage's literal file names while keeping encoded separators inside their segment.
+    const path = url.pathname
+        .split("/")
+        .map((segment) => {
+            try {
+                return encodeURIComponent(decodeURIComponent(segment));
+            } catch {
+                return encodeURIComponent(segment);
+            }
+        })
+        .join("/");
+    return url.origin + path;
+}
+
+async function roomsUsingWam(wamUrl: string): Promise<GameRoom[]> {
+    const key = wamFileKey(wamUrl);
+    if (!key) return [];
+    const rooms = await Promise.all(socketManager.getWorlds().values());
+    return rooms.filter((room) => room.wamUrl && wamFileKey(room.wamUrl) === key);
+}
+
+function manageRoomSubscription(call: VariableSocket | EventSocket, registration: Promise<() => void>): void {
+    registration
+        .then((release) => {
+            // A cancellation can arrive while the room is loading, before the listener exists.
+            if (call.cancelled || call.destroyed) release();
+            else call.once("close", release);
+        })
+        .catch((error: unknown) => {
+            Sentry.captureException(error);
+            if (!call.cancelled && !call.destroyed) {
+                call.emit("error", { code: status.INTERNAL, details: "Could not subscribe to room" });
+            }
+        });
+}
 
 const roomManager = {
     connectToRoom: (call: UserSocket): void => {
@@ -153,7 +195,7 @@ const roomManager = {
                             break;
                         }
                         case "followRequestMessage": {
-                            socketManager.handleFollowRequestMessage(room, user, message.message.followRequestMessage);
+                            socketManager.handleFollowRequestMessage(user, message.message.followRequestMessage);
                             break;
                         }
                         case "followConfirmationMessage": {
@@ -629,6 +671,16 @@ const roomManager = {
     getWorldUsers(call: ServerUnaryCall<WorldUsersQuery, Empty>, callback: sendUnaryData<WorldUsersAnswer>): void {
         callback(null, socketManager.getWorldUsers(call.request.world));
     },
+    opensChatRoom(call, callback) {
+        socketManager
+            .opensChatRoom(call.request)
+            .then((opens) => callback(null, { opens }))
+            .catch((error: unknown) => {
+                console.error(error);
+                Sentry.captureException(error);
+                callback(asError(error));
+            });
+    },
     ping(call: ServerUnaryCall<PingMessage, Empty>, callback: sendUnaryData<PingMessage>): void {
         callback(null, call.request);
     },
@@ -636,7 +688,7 @@ const roomManager = {
         socketManager
             .readVariable(call.request.room, call.request.name)
             .then((value) => {
-                callback(null, value === undefined ? undefined : JSON.parse(value));
+                callback(null, decodeRoomVariable(value));
             })
             .catch((error: unknown) => {
                 console.error(error);
@@ -645,34 +697,11 @@ const roomManager = {
             });
     },
     listenVariable(call) {
-        socketManager.addVariableListener(call).catch((e) => {
-            call.end();
-        });
-
-        call.on("cancelled", () => {
-            socketManager.removeVariableListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            call.end();
-        });
-
-        call.on("close", () => {
-            socketManager.removeVariableListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-        }).on("error", (e) => {
-            socketManager.removeVariableListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            call.end(e);
-        });
+        manageRoomSubscription(call, socketManager.addVariableListener(call));
     },
     saveVariable(call, callback) {
         socketManager
-            .saveVariable(call.request.room, call.request.name, JSON.stringify(call.request.value))
+            .saveVariable(call.request.room, call.request.name, JSON.stringify(call.request.value) ?? "")
             .then(() => {
                 callback(null, {});
             })
@@ -702,12 +731,11 @@ const roomManager = {
                     callback(err);
                     return;
                 }
-                Promise.all(socketManager.getWorlds().values())
+                roomsUsingWam(call.request.wamUrl)
                     .then((gameRooms) => {
                         for (const gameRoom of gameRooms) {
-                            if (gameRoom.wamUrl === call.request.wamUrl) {
-                                gameRoom.sendRefreshRoomMessageToUsers();
-                            }
+                            gameRoom.markWamReplaced();
+                            gameRoom.sendRefreshRoomMessageToUsers();
                         }
                         callback(null, {});
                     })
@@ -723,13 +751,11 @@ const roomManager = {
         call: ServerUnaryCall<MapStorageDeleteMessage, Empty>,
         callback: sendUnaryData<Empty>,
     ): void {
-        Promise.all(socketManager.getWorlds().values())
+        roomsUsingWam(call.request.wamUrl)
             .then((gameRooms) => {
                 for (const gameRoom of gameRooms) {
-                    if (gameRoom.wamUrl === call.request.wamUrl) {
-                        gameRoom.sendMapDeletedMessageToUsers();
-                        socketManager.forceRemoveRoom(gameRoom.roomUrl);
-                    }
+                    gameRoom.sendMapDeletedMessageToUsers();
+                    socketManager.forceRemoveRoom(gameRoom.roomUrl);
                 }
                 callback(null, {});
             })
@@ -754,32 +780,7 @@ const roomManager = {
     },
     /** Listen to events dispatched in the room */
     listenEvent(call) {
-        socketManager.addEventListener(call).catch((e) => {
-            call.end();
-        });
-
-        call.on("cancelled", () => {
-            socketManager.removeEventListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            call.end();
-        });
-
-        call.on("close", () => {
-            socketManager.removeEventListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-        }).on("error", (e) => {
-            socketManager.removeEventListener(call).catch((e) => {
-                console.error(e);
-                Sentry.captureException(e);
-            });
-            console.error(e);
-            Sentry.captureException(e);
-            call.end();
-        });
+        manageRoomSubscription(call, socketManager.addEventListener(call));
     },
     dispatchGlobalEvent(call, callback) {
         try {

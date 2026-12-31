@@ -1,0 +1,879 @@
+//! The owner of one room: a task with a bounded mailbox. Rooms run in parallel on every core; inside a room
+//! the logic is sequential, and the fan-out only pushes shared bytes into the recipients' outboxes (their
+//! writer tasks, on any core, do the rest).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::task::JoinSet;
+
+use wa_core::areas::{self, AreaVariables, VarKey};
+use wa_core::geometry::{Position, Viewport};
+use wa_core::room::{Clock, Event, JoinRequest, Room, Sink, UserId};
+use wa_core::social::{FollowMsg, Invitations};
+use wa_core::user::{AvatarTextures, DetailsChange};
+use wa_core::variables::{RoomVariables, VariableError, Writer};
+use wa_core::wam::{Editor, Wam};
+use wa_proto::messages as pb;
+
+use crate::AppState;
+use crate::admin_socket::AdminListener;
+use crate::custom_entities;
+use crate::map_storage::{CachedMap, MapChange, MapSlot, Storage};
+use crate::metrics::METRICS;
+use crate::outbox::Frame;
+use crate::player_variables::{OwnerVariables, PendingVariables};
+use crate::room_map;
+use crate::session::Session;
+use crate::session::SessionInfo;
+use crate::wire;
+
+/// The room's sessions by user id. FxHash: the fan-out looks a recipient up for every delivery, and the ids are ours.
+type Sessions = rustc_hash::FxHashMap<UserId, Arc<Session>>;
+
+mod admin;
+mod fanout;
+mod lifecycle;
+mod map_file;
+pub(crate) mod resource_url;
+mod social;
+mod variables;
+
+use fanout::*;
+use map_file::*;
+
+pub const MAILBOX: usize = 1024;
+
+const ROOM_UNAVAILABLE: &str = "Could not load room map details";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerVariableScope {
+    /// The map details or the WAM could not be loaded yet: the room serves neither players nor variables.
+    Unresolved,
+    Room,
+    World(String),
+}
+
+impl PlayerVariableScope {
+    fn resolve(app: &AppState, room_url: &str, details: &serde_json::Value) -> Self {
+        if app.admin.is_none() {
+            // The browser scopes LocalAdmin's "default" group by origin. Redis must do the same.
+            if crate::local_admin::is_storage_room(room_url)
+                && details["group"] == "default"
+                && let Some(origin) = crate::local_admin::world_of(room_url)
+            {
+                return Self::World(origin);
+            }
+            return Self::Room;
+        }
+        use serde::Deserialize;
+        let Ok(map) = crate::admin_types::MapDetailsData::deserialize(details) else {
+            return Self::Unresolved;
+        };
+        match map.group {
+            Some(group) if !group.is_empty() => Self::World(group),
+            _ => Self::Room,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MeetingProvider {
+    Jitsi,
+    BigBlueButton,
+}
+
+/// Settings and the requested meeting's WAM override from the same room snapshot.
+pub struct MeetingDetails {
+    pub(crate) tags: Option<Arc<RemoteMeetingTags>>,
+    pub(crate) version: i32,
+    pub(crate) settings: serde_json::Value,
+    pub(crate) current: Option<MeetingMap>,
+}
+
+pub(crate) struct MeetingMap {
+    pub(crate) source: Option<room_map::MapSource>,
+    pub(crate) jitsi_tag: Option<String>,
+}
+
+pub enum RoomCmd {
+    /// The connection is up: roomConnectedMessage, with the map edits the client's copy of the WAM misses.
+    Connect {
+        session: Arc<Session>,
+    },
+    Join {
+        session: Arc<Session>,
+        request: JoinRequest,
+        /// All its saved variables, for roomJoinedMessage.playerVariable.
+        player_variables: Option<Box<PendingVariables>>,
+    },
+    Move {
+        user: UserId,
+        position: Position,
+        viewport: Viewport,
+    },
+    MoveDenied {
+        user: UserId,
+        origin: (i32, i32),
+        viewport: Viewport,
+    },
+    Viewport {
+        user: UserId,
+        viewport: Viewport,
+    },
+    Details {
+        user: UserId,
+        change: DetailsChange,
+    },
+    Avatar {
+        user: UserId,
+        textures: AvatarTextures,
+    },
+    /// Where is that player? (askPositionMessage: walk to them, or locate them.)
+    AskPosition {
+        user: UserId,
+        target_uuid: String,
+        target_id: Option<UserId>,
+        action: pb::ask_position_message::AskType,
+    },
+    /// By session: the room resolves the user itself, so a leave sent right after a join (FIFO) is never lost.
+    Leave {
+        session: Arc<Session>,
+    },
+    /// editMapCommandMessage.
+    Edit {
+        session: Arc<Session>,
+        command: pb::EditMapCommandMessage,
+    },
+    /// Map files were changed over HTTP.
+    MapFiles(MapChange),
+    /// setAreaPropertyVariableMessage (a lock, for now).
+    SetAreaVariable {
+        session: Arc<Session>,
+        variable: pb::SetAreaPropertyVariableMessage,
+    },
+    /// A player query must resolve to a joined user before dispatch.
+    PlayerEvent {
+        session: Arc<Session>,
+        query_id: i32,
+        event: pb::SendEventQuery,
+    },
+    /// Events from the Room API or admin carry no player id.
+    Event {
+        sender: Option<UserId>,
+        name: String,
+        data: Option<prost_types::Value>,
+        targets: Vec<UserId>,
+    },
+    /// Between players of the room: follow, bubble lock, emotes, items, invitations, kicks.
+    Social {
+        session: Arc<Session>,
+        act: Social,
+    },
+    /// From the Room API.
+    Api(RoomApiCmd),
+    /// The admin socket watches this room: who is here now, then who comes and goes.
+    AdminListen(AdminListener),
+    /// Already authorized. Apply the result even if the moderator left during the Admin request.
+    Kick {
+        banned: bool,
+        uuid: String,
+        reason: String,
+    },
+    /// From the admin: reload the room (dispatchRoomRefresh), a message to everyone, the world is full, a
+    /// message of an external module to one user.
+    Refresh,
+    /// sendAdminMessageToRoom: a text to everyone in the room. The admin's /message has no sender and no place;
+    /// a player's announcement has both.
+    AdminMessage(pb::SendUserMessage),
+    MeetingDetails {
+        jitsi_room: Option<String>,
+        reply: tokio::sync::oneshot::Sender<MeetingDetails>,
+    },
+    MeetingMapUnavailable {
+        version: i32,
+        provider: MeetingProvider,
+    },
+    /// The group from GameRoom.create, used for player variables throughout the room's lifetime.
+    PlayerVariableGroup(tokio::sync::oneshot::Sender<PlayerVariableScope>),
+    /// The latest group from the admin's map details, including any refresh.
+    Group(tokio::sync::oneshot::Sender<Option<String>>),
+    /// Who is in the room (getWorldUsers), with the room's URL.
+    Users(tokio::sync::oneshot::Sender<(String, Vec<WorldUser>)>),
+    WorldFull,
+    ExternalModule(pb::ExternalModuleMessage),
+    /// For `GET /rooms`: the URL and the number of users.
+    Describe {
+        reply: tokio::sync::oneshot::Sender<(String, usize)>,
+    },
+    /// The moderator tag of the meeting room whose space is `space` (the slug the front joins): GameRoom's
+    /// getModeratorTagForLivekitRoom, from the WAM the room keeps.
+    ModeratorTag {
+        space: String,
+        reply: tokio::sync::oneshot::Sender<Option<String>>,
+    },
+    /// Does this map open the Matrix room `chat_room` to that session, through an area it may enter?
+    OpensChatRoom {
+        session: Arc<Session>,
+        chat_room: String,
+        reply: tokio::sync::oneshot::Sender<bool>,
+    },
+    /// variableMessage: a room variable (WA.state).
+    Variable {
+        session: Arc<Session>,
+        // Keep this actor registered from enqueue through any declaration reload.
+        room: RoomHandle,
+        name: String,
+        value: String,
+    },
+}
+
+pub enum Social {
+    FollowRequest(pb::FollowRequestMessage),
+    FollowConfirmation(pb::FollowConfirmationMessage),
+    FollowAbort(pb::FollowAbortMessage),
+    LockGroup(bool),
+    Emote(String),
+    Item { event: pb::ItemEventMessage, snapshot: String },
+    Entity(pb::EntityMessage),
+    InvitationRequest(pb::MeetingInvitationRequestMessage),
+    InvitationResponse(pb::MeetingInvitationResponseMessage),
+}
+
+pub type RoomHandle = tokio::sync::mpsc::Sender<RoomCmd>;
+
+/// Queue each announcement independently so a full mailbox only delays its own delivery.
+pub(crate) async fn announce_to_rooms(
+    app: &AppState,
+    targets: &indexmap::IndexSet<String>,
+    command: impl Fn() -> RoomCmd,
+) {
+    let rooms = targets.iter().filter_map(|url| app.rooms.get(url));
+    let command = &command;
+    let sends = rooms.map(|room| async move {
+        if let Ok(slot) = room.reserve().await {
+            slot.send(command());
+        }
+    });
+    futures_util::future::join_all(sends).await;
+}
+
+/// A listener queue reserves one extra slot for a terminal signal.
+pub enum ListenerItem<T> {
+    Update(T),
+    Overflow,
+    /// The room could not be loaded.
+    Unavailable(&'static str),
+}
+
+pub type ListenerSender<T> = tokio::sync::mpsc::Sender<ListenerItem<T>>;
+
+pub enum RoomApiCmd {
+    Broadcast {
+        name: String,
+        data: Option<prost_types::Value>,
+        targets: Vec<UserId>,
+        reply: tokio::sync::oneshot::Sender<()>,
+    },
+    /// The JSON text of a variable, whoever may read it.
+    Read {
+        name: String,
+        reply: tokio::sync::oneshot::Sender<Result<Option<String>, String>>,
+    },
+    /// Set as the Room API: the map's tag rules do not apply.
+    Save {
+        // An accepted write stays with this actor even when the calling RPC is cancelled.
+        room: RoomHandle,
+        name: String,
+        value: String,
+        reply: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
+    /// The next values of a variable (JSON text); none is replayed.
+    ListenVariable {
+        name: String,
+        tx: ListenerSender<String>,
+    },
+    /// The events of that name, with their sender.
+    ListenEvent {
+        name: String,
+        tx: ListenerSender<EventData>,
+    },
+    PruneListeners {
+        name: String,
+    },
+}
+
+struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    }
+
+    fn monotonic_ms(&self) -> u64 {
+        crate::clock::monotonic_ms()
+    }
+}
+
+pub fn get_or_spawn(app: &AppState, url: &str) -> RoomHandle {
+    app.rooms.get_or_spawn_task(url, |ready| {
+        let (tx, rx) = tokio::sync::mpsc::channel(MAILBOX);
+        let room = Room::new(url, app.room_config, Box::new(SystemClock));
+        (tx, run(room, rx, app.clone(), ready))
+    })
+}
+
+/// The Room API's listeners in a room: variable name or event name -> streams.
+#[derive(Default)]
+struct Listeners<T> {
+    by_name: HashMap<String, Vec<ListenerSender<T>>>,
+}
+
+impl<T: Clone> Listeners<T> {
+    fn add(&mut self, name: String, tx: ListenerSender<T>) {
+        self.by_name.entry(name).or_default().push(tx);
+    }
+
+    fn retain(&mut self, name: &str, keep: impl FnMut(&ListenerSender<T>) -> bool) {
+        let Some(list) = self.by_name.get_mut(name) else { return };
+        list.retain(keep);
+        if list.is_empty() {
+            self.by_name.remove(name);
+        }
+    }
+
+    fn prune(&mut self, name: &str) {
+        self.retain(name, |tx| !tx.is_closed());
+    }
+
+    fn send(&mut self, name: &str, value: T) {
+        self.retain(name, |tx| {
+            // Only this actor writes to the queue. A slow stream drains its prefix
+            // and receives a terminal error without delaying any other listener.
+            if tx.capacity() <= 1 {
+                let _ = tx.try_send(ListenerItem::Overflow);
+                return false;
+            }
+            tx.try_send(ListenerItem::Update(value.clone())).is_ok()
+        });
+    }
+}
+
+pub type EventData = (Option<prost_types::Value>, Option<UserId>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MapEpoch(u64);
+
+// Dropping the actor or replacing a map cancels its outstanding Redis read.
+type RedisRecovery = JoinSet<HashMap<String, String>>;
+
+// Retain only conference rules from the remote map already loaded for room variables.
+// Local storage files can change independently of an Admin refresh.
+pub(crate) struct RemoteMeetingTags {
+    pub(crate) url: reqwest::Url,
+    pub(crate) rules: wa_core::wam::MeetingTags,
+}
+
+struct VariableReload {
+    meeting_tags: Option<Arc<RemoteMeetingTags>>,
+    source: Option<room_map::MapSource>,
+    epoch: MapEpoch,
+    defs: room_map::Defs,
+    saved: HashMap<String, String>,
+    redis_recovery: RedisRecovery,
+}
+
+impl VariableReload {
+    async fn load(app: &AppState, url: &str, epoch: MapEpoch, source: Option<room_map::MapSource>) -> Self {
+        let map = room_map::load_tmj(app, source.as_ref()).await;
+        let meeting_tags = match (&source, &map) {
+            (Some(room_map::MapSource::Remote(remote)), Ok(map)) if map["layers"].is_array() => {
+                Some(Arc::new(RemoteMeetingTags {
+                    url: remote.clone(),
+                    rules: wa_core::wam::MeetingTags::from_tmj(map, url),
+                }))
+            }
+            _ => None,
+        };
+        let defs = map.and_then(|map| wa_core::variables::from_tmj(&map));
+        let snapshot = if defs.as_ref().is_ok_and(|vars| vars.iter().any(|v| v.persist)) {
+            app.redis.room_snapshot(url).await
+        } else {
+            Default::default()
+        };
+        let mut redis_recovery = RedisRecovery::new();
+        if snapshot.incomplete {
+            let redis = app.redis.clone();
+            let url = url.to_owned();
+            redis_recovery.spawn(async move {
+                let mut delay = Duration::from_millis(250);
+                loop {
+                    tokio::time::sleep(delay).await;
+                    let snapshot = redis.room_snapshot(&url).await;
+                    if !snapshot.incomplete {
+                        return snapshot.values;
+                    }
+                    delay = (delay * 2).min(Duration::from_secs(5));
+                }
+            });
+        }
+        Self { meeting_tags, source, epoch, defs, saved: snapshot.values, redis_recovery }
+    }
+}
+
+fn apply_variable_reload(
+    current_epoch: MapEpoch,
+    meeting_tags: &mut Option<Arc<RemoteMeetingTags>>,
+    current_source: &mut Option<room_map::MapSource>,
+    room_vars: &mut RoomVariables,
+    map_warning: &mut Option<&'static str>,
+    redis_recovery: &mut RedisRecovery,
+    reload: VariableReload,
+) -> bool {
+    if reload.epoch != current_epoch {
+        return false;
+    }
+    *meeting_tags = reload.meeting_tags;
+    *map_warning = reload.defs.as_ref().err().copied();
+    if let Ok(defs) = reload.defs {
+        if *current_source != reload.source {
+            room_vars.reload(Some(defs), reload.saved);
+        } else if reload.redis_recovery.is_empty() {
+            room_vars.refresh(defs, reload.saved);
+        } else {
+            room_vars.refresh_during_recovery(defs, reload.saved);
+        }
+        *current_source = reload.source;
+        *redis_recovery = reload.redis_recovery;
+    }
+    true
+}
+
+/// The writer of a variable sent by a player.
+fn player<'a>(room: &'a Room, session: &'a Session) -> Writer<'a> {
+    Writer::User {
+        name: room.find(&session.info.user_uuid, session.user_id()).map_or("", |u| u.profile.name.as_str()),
+        tags: &session.info.tags,
+    }
+}
+
+fn room_variable_frame(name: &str, value: &str) -> Frame {
+    wire::sub(pb::sub_message::Message::VariableMessage(pb::VariableMessage {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    }))
+}
+
+fn publish_variable(
+    sessions: &Sessions,
+    listeners: &mut Listeners<String>,
+    readable_by: Option<&String>,
+    name: &str,
+    value: &str,
+) {
+    listeners.send(name, value.to_owned());
+    let frame = room_variable_frame(name, value);
+    for s in sessions.values() {
+        if readable_by.is_none_or(|tag| s.info.tags.contains(tag)) {
+            s.push(frame.clone());
+        }
+    }
+}
+
+fn member_join(info: &SessionInfo, name: &str, room: &str) -> String {
+    serde_json::json!({"type": "MemberJoin", "data": {"uuid": info.user_uuid, "name": name, "ipAddress": info.ip_address, "roomId": room}}).to_string()
+}
+
+fn tell_admins(admins: &mut Vec<AdminListener>, event: &str) {
+    admins.retain(|listener| listener.send(event.to_owned()));
+}
+
+fn send_follow(messages: Vec<FollowMsg>, sessions: &Sessions) {
+    use pb::server_to_client_message::Message as Top;
+    for m in messages {
+        let (to, frame) = match m {
+            FollowMsg::Confirmation { to, leader, follower } => {
+                (to, Top::FollowConfirmationMessage(pb::FollowConfirmationMessage { leader, follower }))
+            }
+            FollowMsg::Abort { to, leader, follower } => {
+                (to, Top::FollowAbortMessage(pb::FollowAbortMessage { leader, follower }))
+            }
+        };
+        if let Some(s) = sessions.get(&to) {
+            s.push(wire::direct(frame));
+        }
+    }
+}
+
+fn refuse(session: &Session, e: impl std::fmt::Display) {
+    session.push(wire::direct(pb::server_to_client_message::Message::ErrorMessage(pb::ErrorMessage {
+        message: e.to_string(),
+    })));
+    session.end_after_queued();
+}
+
+pub struct WorldUser {
+    pub space_user_id: Option<String>,
+    pub uuid: String,
+    pub name: String,
+    pub ip: String,
+}
+
+pub use crate::moderation_peers::world_users;
+
+/// A room and everything its task owns. Commands run one at a time, in order; I/O runs in other tasks.
+struct RoomActor {
+    room: Room,
+    app: AppState,
+    url: String,
+    map: Option<MapFile>,
+    map_epoch: MapEpoch,
+    meeting_tags: Option<Arc<RemoteMeetingTags>>,
+    variable_source: Option<room_map::MapSource>,
+    room_vars: RoomVariables,
+    map_warning: Option<&'static str>,
+    meeting_warnings: HashSet<MeetingProvider>,
+    vars_loaded: std::time::Instant,
+    map_reload: JoinSet<VariableReload>,
+    redis_recovery: RedisRecovery,
+    retries: Vec<variables::PendingVariable>,
+    // A standalone save would otherwise drop the last strong handle before a follow-up read.
+    api_hold: Option<(RoomHandle, tokio::time::Instant)>,
+    var_listeners: Listeners<String>,
+    event_listeners: Listeners<EventData>,
+    variables: AreaVariables,
+    admins: Vec<AdminListener>,
+    version: i32,
+    invitations: Invitations,
+    // Updating an existing item keeps its first position in the join snapshot.
+    items: indexmap::IndexMap<i32, String>,
+    sessions: Sessions,
+    /// Connected clients receive map changes and public events before joining the simulation.
+    loading: Vec<Arc<Session>>,
+    owners: HashMap<UserId, Box<OwnerVariables>>,
+    details: serde_json::Value,
+    player_variable_scope: PlayerVariableScope,
+    refresh_task: Option<tokio::task::JoinHandle<admin::RefreshStep>>,
+    pending_refresh_load: Option<(MapEpoch, serde_json::Value)>,
+    refresh_again: bool,
+}
+
+impl Drop for RoomActor {
+    fn drop(&mut self) {
+        if let Some(task) = &self.refresh_task {
+            task.abort();
+        }
+    }
+}
+
+async fn run(
+    room: Room,
+    mut mailbox: tokio::sync::mpsc::Receiver<RoomCmd>,
+    app: AppState,
+    ready: crate::registry::Readiness,
+) {
+    let url = room.url().to_owned();
+    let mut metrics = METRICS.track_room(&url);
+    // Like GameRoom.create, the WAM is read before anybody joins.
+    let details = room_map::details(&app, &url).await;
+    let map = match room_map::map_ref(&app, &url, &details) {
+        Some(map) => Some(MapFile::open(&app, map, &details).await),
+        None => None,
+    };
+    let player_variable_scope = if map.as_ref().is_some_and(|m| room_map::lacks_wam(&details, m.wam.as_ref())) {
+        PlayerVariableScope::Unresolved
+    } else {
+        PlayerVariableScope::resolve(&app, &url, &details)
+    };
+    // Like getVariableManager: the map is read, then the saved values, before anybody joins.
+    let source =
+        room_map::source(&app, &url, &details, map.as_ref().and_then(|m| Some((m.rel.as_str(), m.wam.as_ref()?))));
+    let VariableReload { meeting_tags, source, defs, saved, redis_recovery, .. } =
+        VariableReload::load(&app, &url, MapEpoch(0), source).await;
+    let mut room_vars = RoomVariables::new(defs.as_ref().ok().cloned());
+    room_vars.restore(saved);
+    let map_warning = defs.err();
+    let vars_loaded = std::time::Instant::now();
+    // A refused write may come from a map changed since: it is read again (at most every 10 s) and the writes
+    // waiting for it are tried again.
+    let map_reload: JoinSet<VariableReload> = JoinSet::new();
+    let retries: Vec<variables::PendingVariable> = Vec::new();
+    let var_listeners: Listeners<String> = Listeners::default();
+    let event_listeners: Listeners<EventData> = Listeners::default();
+    let mut variables = AreaVariables::default();
+    // The admin sockets watching this room.
+    let admins: Vec<AdminListener> = Vec::new();
+    // GameRoom starts at version 1 and increments before notifying users.
+    let version = 1i32;
+    let invitations = Invitations::default();
+    if let Some(wam) = map.as_ref().and_then(|m| m.wam.as_ref()) {
+        variables.track(wam.areas(), std::iter::empty());
+    }
+    let sessions: Sessions = Sessions::default();
+
+    let mut a = RoomActor {
+        room,
+        app,
+        url: url.clone(),
+        map,
+        map_epoch: MapEpoch(0),
+        meeting_tags,
+        variable_source: source,
+        room_vars,
+        map_warning,
+        meeting_warnings: HashSet::new(),
+        vars_loaded,
+        map_reload,
+        redis_recovery,
+        retries,
+        api_hold: None,
+        var_listeners,
+        event_listeners,
+        variables,
+        admins,
+        version,
+        invitations,
+        items: Default::default(),
+        sessions,
+        loading: Vec::new(),
+        owners: HashMap::new(),
+        details,
+        player_variable_scope,
+        refresh_task: None,
+        pending_refresh_load: None,
+        refresh_again: false,
+    };
+    // Before this point the actor cannot have admitted a session.
+    ready.mark_ready();
+    loop {
+        metrics.update(a.sessions.len(), a.room.group_count(), a.room.groups_created());
+        let viewer_delay = a.room.viewer_budget_delay_ms().map(std::time::Duration::from_millis);
+        let viewer_timer = async {
+            match viewer_delay {
+                Some(delay) => tokio::time::sleep(delay).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::pin!(viewer_timer);
+        let api_deadline = a.api_hold.as_ref().map(|(_, deadline)| *deadline);
+        let refresh_in_flight = a.refresh_task.is_some();
+        let cmd = tokio::select! {
+            _ = async { tokio::time::sleep_until(api_deadline.expect("active Room API hold")).await }, if api_deadline.is_some() => {
+                a.api_hold = None;
+                continue;
+            }
+            cmd = mailbox.recv() => match cmd {
+                Some(cmd) => cmd,
+                None => break,
+            },
+            result = async { a.refresh_task.as_mut().expect("refresh task is active").await }, if refresh_in_flight => {
+                a.refresh_fetched(result).await;
+                continue;
+            }
+            done = MapFile::next_done(&mut a.map) => {
+                a.handle_map_done(done);
+                continue;
+            }
+            Some(result) = a.redis_recovery.join_next(), if !a.redis_recovery.is_empty() => {
+                match result {
+                    Ok(saved) => {
+                        for (name, change) in a.room_vars.recover_snapshot(saved) {
+                            let value = a.room_vars.get(&name).unwrap_or_default();
+                            publish_variable(
+                                &a.sessions, &mut a.var_listeners, change.readable_by.as_ref(), &name, value,
+                            );
+                        }
+                    }
+                    Err(error) => tracing::error!(%error, room = %a.url, "Redis recovery task failed"),
+                }
+                continue;
+            }
+            Some(result) = a.map_reload.join_next(), if !a.map_reload.is_empty() => {
+                match result {
+                    Ok(reload) => {
+                        if a.install_variables(reload) {
+                            a.vars_loaded = std::time::Instant::now();
+                            a.flush_retries();
+                        } else if a.map_reload.is_empty()
+                            && a.refresh_task.is_none()
+                            && a.pending_refresh_load.is_none()
+                            && !a.retries.is_empty()
+                        {
+                            a.spawn_variable_reload();
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, room = %a.url, "variable reload task failed");
+                        if a.map_reload.is_empty()
+                            && a.refresh_task.is_none()
+                            && a.pending_refresh_load.is_none()
+                        {
+                            a.flush_retries();
+                        }
+                    }
+                }
+                continue;
+            }
+            _ = &mut viewer_timer => {
+                a.room.tick_viewer_budgets(&mut Fanout::new(&mut a.sessions));
+                continue;
+            }
+        };
+        a.handle(cmd).await;
+    }
+    // Nobody holds a handle on this room any more.
+    if let Some(task) = a.refresh_task.take() {
+        task.abort();
+        let _ = task.await;
+    }
+    if let Some(m) = &mut a.map {
+        m.drain().await;
+    }
+}
+
+impl RoomActor {
+    fn handle_map_done(&mut self, done: Result<map_file::Done, tokio::task::JoinError>) {
+        match done {
+            Ok(done) => {
+                let loaded_refresh = match &done {
+                    map_file::Done::Loaded { refresh, .. } => *refresh,
+                    _ => None,
+                };
+                let refresh_load = match (loaded_refresh, &self.pending_refresh_load) {
+                    (Some(epoch), Some((pending_epoch, _))) if epoch == *pending_epoch => {
+                        self.pending_refresh_load.take()
+                    }
+                    _ => None,
+                };
+                if let (Some((_, details)), map_file::Done::Loaded { wam, .. }) = (&refresh_load, &done)
+                    && room_map::lacks_wam(details, wam.as_ref())
+                {
+                    // Resume queued edits against the working WAM, before finish() can replace it.
+                    let outcome = self.map.as_mut().and_then(|m| m.finish_failed());
+                    self.deliver_map(outcome);
+                    self.finish_refresh();
+                    return;
+                }
+                let mut outcome = self.map.as_mut().and_then(|m| m.finish(done));
+                if refresh_load.is_some() {
+                    outcome = outcome.filter(|o| !matches!(o, map_file::Outcome::Reloaded));
+                }
+                self.deliver_map(outcome);
+                if let Some((epoch, details)) = refresh_load
+                    && epoch == self.map_epoch
+                {
+                    self.spawn_reload_metadata(epoch, details);
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, room = %self.url, "map file task failed");
+                let outcome = self.map.as_mut().and_then(|m| m.finish_failed());
+                self.deliver_map(outcome);
+                if let Some((epoch, _)) = self.pending_refresh_load
+                    && self.map.as_ref().is_none_or(|m| !m.has_refresh_load(epoch))
+                {
+                    self.pending_refresh_load = None;
+                    self.finish_refresh();
+                }
+            }
+        }
+    }
+
+    pub(super) fn spawn_variable_reload(&mut self) {
+        self.vars_loaded = std::time::Instant::now();
+        let (app2, url2) = (self.app.clone(), self.url.clone());
+        let epoch = self.map_epoch;
+        let stored = self.map.as_ref().and_then(|map| {
+            let wam = map.wam.as_ref()?;
+            Some(room_map::source(&app2, &url2, &self.details, Some((&map.rel, wam))))
+        });
+        self.map_reload.spawn(async move {
+            let source = match stored {
+                Some(source) => source,
+                None => room_map::source(&app2, &url2, &room_map::details(&app2, &url2).await, None),
+            };
+            VariableReload::load(&app2, &url2, epoch, source).await
+        });
+    }
+
+    async fn handle(&mut self, cmd: RoomCmd) {
+        match cmd {
+            RoomCmd::Connect { session } => self.handle_connect(session),
+            RoomCmd::Edit { session, command } => self.handle_edit(session, command),
+            cmd @ (RoomCmd::SetAreaVariable { .. } | RoomCmd::Event { .. } | RoomCmd::Variable { .. }) => {
+                self.variables(cmd).await
+            }
+            RoomCmd::PlayerEvent { session, query_id, event } => {
+                if session.user_id().is_none() && !self.retries.is_empty() {
+                    self.retries.push(variables::PendingVariable::PlayerEvent(session, query_id, event));
+                } else {
+                    self.player_event(session, query_id, event);
+                }
+            }
+            RoomCmd::Social { session, act } => self.social(session, act).await,
+            cmd @ (RoomCmd::Api(_)
+            | RoomCmd::AdminListen(_)
+            | RoomCmd::Kick { .. }
+            | RoomCmd::Refresh
+            | RoomCmd::AdminMessage(_)
+            | RoomCmd::MeetingDetails { .. }
+            | RoomCmd::MeetingMapUnavailable { .. }
+            | RoomCmd::PlayerVariableGroup(_)
+            | RoomCmd::Group(_)
+            | RoomCmd::Users(_)
+            | RoomCmd::WorldFull
+            | RoomCmd::ExternalModule(_)
+            | RoomCmd::Describe { .. }) => self.admin(cmd).await,
+            RoomCmd::ModeratorTag { space, reply } => {
+                let url = self.url.clone();
+                self.ask_wam(reply, move |wam| wam?.livekit_room_admin_tag(&url, &space));
+            }
+            RoomCmd::OpensChatRoom { session, chat_room, reply } => self.ask_wam(reply, move |wam| {
+                let info = &session.info;
+                wam.is_some_and(|wam| wam.opens_chat_room(&chat_room, &info.tags, info.can_edit))
+            }),
+            RoomCmd::MapFiles(change) => self.handle_map_files(change),
+            RoomCmd::Join { session, request, player_variables } => {
+                if self.retries.is_empty() {
+                    self.handle_join(session, request, player_variables);
+                } else {
+                    // The initial snapshot must observe the same declarations and writes as a Room API read.
+                    self.retries.push(variables::PendingVariable::Join(session, Box::new(request), player_variables));
+                }
+            }
+            RoomCmd::Leave { session } => self.handle_leave(session),
+            RoomCmd::Move { user, position, viewport } => {
+                let from = self.room.position_of(user);
+                let mut out = Fanout::new(&mut self.sessions);
+                self.room.move_user(user, position, &mut out);
+                self.room.set_viewport(user, viewport, &mut out);
+                if from.is_some() {
+                    out.variables(self.variables.moved(from, self.room.position_of(user)));
+                }
+            }
+            RoomCmd::MoveDenied { user, origin, viewport } => {
+                self.room.set_viewer_origin(user, origin);
+                self.room.set_viewport(user, viewport, &mut Fanout::new(&mut self.sessions));
+            }
+            RoomCmd::Viewport { user, viewport } => {
+                self.room.set_viewport(user, viewport, &mut Fanout::new(&mut self.sessions));
+            }
+            RoomCmd::Details { user, change } => self.handle_details(user, change),
+            RoomCmd::Avatar { user, textures } => {
+                self.room.update_avatar(user, textures, &mut Fanout::new(&mut self.sessions));
+            }
+            RoomCmd::AskPosition { user, target_uuid, target_id, action } => {
+                if let Some(target) = self.room.find(&target_uuid, target_id) {
+                    self.send_position(user, target, action);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod variable_reload_tests;
+
+#[cfg(test)]
+mod refresh_load_tests;

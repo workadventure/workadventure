@@ -1,9 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import Map from "../utils/map";
 import AreaEditor from "../utils/map-editor/areaEditor";
 import EntityEditor from "../utils/map-editor/entityEditor";
 import { resetWamMaps } from "../utils/map-editor/uploader";
 import MapEditor from "../utils/mapeditor";
+import { expectWebsiteOpen } from "../utils/map-editor/website";
 import Menu from "../utils/menu";
 import { map_storage_url, maps_test_url } from "../utils/urls";
 import { getPage } from "../utils/auth";
@@ -14,6 +15,21 @@ test.setTimeout(240_000); // Fix Webkit that can take more than 60s
 test.use({
     baseURL: map_storage_url,
 });
+
+async function setKlaxoonLink(page: Page) {
+    // Explicitly choose an iframe so the external site's current embedding policy cannot change the test mode.
+    const newTab = page.getByTestId("newTab");
+    await newTab.click();
+    await expect(page.locator("#newTab")).toBeChecked();
+    await newTab.click();
+    await expect(page.locator("#newTab")).not.toBeChecked();
+
+    const link = page.getByPlaceholder("https://app.klaxoon.com/").first();
+    await link.fill("https://app.klaxoon.com/join/KXEWMSE3NF2M");
+    await link.blur();
+    await expect(link).toHaveValue(/^https:\/\/app\.klaxoon\.com\/join\/KXEWMSE3NF2M\?from=[^&]+$/);
+    return link.inputValue();
+}
 
 test.describe("Map editor @oidc @nomobile @nowebkit", () => {
     test.beforeEach("Ignore tests on mobile because map editor not available for mobile devices", ({ page }) => {
@@ -86,22 +102,28 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await AreaEditor.drawArea(page, { x: 4 * 32, y: 4 * 32 }, { x: 6 * 32, y: 6 * 32 });
         await AreaEditor.setAreaName(page, "My app zone");
 
-        // add property Klaxoon
+        // Adding the property opens the activity picker before the user enters the area.
+        const popup = page.waitForEvent("popup");
         await AreaEditor.addProperty(page, "openWebsiteKlaxoon");
+        const picker = await popup;
+        await picker.close();
 
-        // insert klaxoon link
-        await page
-            .getByPlaceholder("https://app.klaxoon.com/")
-            .first()
-            .fill("https://app.klaxoon.com/join/KXEWMSE3NF2M");
-        await page.locator(".map-editor").click();
-
-        // check if the iframe activity picker is opened
-        const popupPromise = page.waitForEvent("popup");
-        await Map.teleportToPosition(page, 5 * 32, 5 * 32);
-        await popupPromise;
-
-        // TODO make same test with object editor
+        const embedUrl = await setKlaxoonLink(page);
+        await Menu.closeMapEditor(page);
+        await expect
+            .poll(async () => (await request.get("maps/empty.wam")).json())
+            .toMatchObject({
+                areas: [
+                    {
+                        properties: expect.arrayContaining([
+                            expect.objectContaining({ link: embedUrl, newTab: false }),
+                        ]),
+                    },
+                ],
+            });
+        await using visitor = await getPage(browser, "Alice", Map.url("empty"));
+        await Map.teleportToPosition(visitor, 5 * 32, 5 * 32);
+        await expectWebsiteOpen(visitor, embedUrl, "https://app.klaxoon.com/join/KXEWMSE3NF2M");
     });
 
     test("Successfully set GoogleWorkspace's applications in the area in the map editor", async ({
@@ -289,22 +311,11 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         // add property Klaxoon
         await EntityEditor.addProperty(page, "openWebsiteKlaxoon");
 
-        // fill Klaxoon link
-        await page
-            .getByPlaceholder("https://app.klaxoon.com/")
-            .first()
-            .fill("https://app.klaxoon.com/join/KXEWMSE3NF2M");
-
-        // close object selector
+        const embedUrl = await setKlaxoonLink(page);
         await Menu.closeMapEditor(page);
-
-        // click on the object and open popup
+        await page.getByTestId("cameras-container").waitFor({ state: "detached" });
         await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
-
-        // check if the cowebsite is opened
-        await expect(page.locator("#cowebsites-container")).toBeVisible();
-        await expect(page.locator("#cowebsites-container")).toContainText("https://app.klaxoon.com/join/KXEWMSE3NF2M");
-        expect(page.locator('iframe[src="https://app.klaxoon.com/join/KXEWMSE3NF2M"]').contentFrame()).toBeTruthy();
+        await expectWebsiteOpen(page, embedUrl);
     });
 
     test("Entity opening a website in a new tab opens it on every activation", async ({ browser, request }) => {
@@ -333,6 +344,9 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
 
         // The second activation used to do nothing until the page was reloaded.
         for (let i = 0; i < 2; i++) {
+            // Closing a popup can leave the game canvas unfocused until the next click.
+            await page.bringToFront();
+            await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
             const popupPromise = page.waitForEvent("popup");
             await EntityEditor.moveAndClick(page, 1.5 * 32, 3.5 * 32);
             const popup = await popupPromise;

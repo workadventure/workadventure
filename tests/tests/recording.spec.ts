@@ -19,6 +19,7 @@ import {
     openRecordingSpacePicker,
     waitForDualRecordingStopControls,
     waitForMegaphoneToBeStreaming,
+    waitForRecordingMedia,
     waitForRecordingToAppear,
 } from "./utils/recording";
 
@@ -78,9 +79,7 @@ test.describe("Recording test", () => {
 
         await expect(page2.getByTestId("recording-started-modal")).toBeVisible();
 
-        // register record during 5 seconds
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(5000);
+        await waitForRecordingMedia(page);
 
         await expect(page.getByTestId("recordingButton-stop")).toBeEnabled();
 
@@ -109,6 +108,7 @@ test.describe("Recording test", () => {
         await page3.waitForTimeout(1000);
         await expect(page3.getByTestId("recording-started-modal")).toBeVisible();
 
+        await waitForRecordingMedia(page);
         await Map.teleportToPosition(page, 8 * 32, 8 * 32);
         // Wait for moving to the new position
         // eslint-disable-next-line playwright/no-wait-for-timeout
@@ -125,8 +125,7 @@ test.describe("Recording test", () => {
 
         await Map.walkToPosition(page2, 8 * 32, 8 * 32);
         await page.getByTestId("recordingButton-start").click();
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(5000);
+        await waitForRecordingMedia(page);
 
         await Map.teleportToPosition(page2, 0, 0);
         // Wait for moving to the new position
@@ -229,8 +228,7 @@ test.describe("Recording test", () => {
 
         await waitForDualRecordingStopControls(recorder);
 
-        // Allow the recording pipeline time to produce media for both spaces before stopping.
-        await recorder.waitForTimeout(5000);
+        await waitForRecordingMedia(recorder, 2);
 
         await openRecordingSpacePicker(recorder, "stop");
         await expectRecordingSpacePickerAction(recorder, "megaphone", "stop");
@@ -284,8 +282,7 @@ test.describe("Recording test", () => {
         await expect(broadcaster.getByTestId("recording-started-modal")).toBeVisible({ timeout: 30_000 });
         await expect(discussionPeer.getByTestId("recording-started-modal")).toBeVisible({ timeout: 30_000 });
 
-        // Give the discussion recording enough time to produce media before the recorder leaves the space.
-        await recorder.waitForTimeout(5000);
+        await waitForRecordingMedia(recorder);
 
         await Map.teleportToPosition(recorder, farListenerPosition.x, farListenerPosition.y);
         await recorder.waitForTimeout(1000);
@@ -336,8 +333,7 @@ test.describe("Recording test", () => {
         await recorder.getByTestId("recordingButton-start").click();
         await expect(recorder.getByTestId("recordingButton-stop")).toBeEnabled({ timeout: 30_000 });
 
-        // Give the megaphone recording enough time to produce media before the source stops.
-        await recorder.waitForTimeout(5000);
+        await waitForRecordingMedia(recorder);
 
         await broadcaster.getByTestId("go-live-stop").click();
 

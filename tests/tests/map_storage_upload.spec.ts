@@ -1,17 +1,37 @@
 import fs from "fs";
-import type { APIResponse } from "@playwright/test";
+import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import { createZipFromDirectory } from "./utils/zip";
 import { RENDERER_MODE } from "./utils/environment";
 import { map_storage_url, maps_domain } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import { isMobileViewport } from "./utils/isMobile";
+import { resetWamMaps } from "./utils/map-editor/uploader";
 
 test.use({
     baseURL: map_storage_url,
 });
 
 test.describe("Map-storage Upload API @nomobile", () => {
+    let rootReplaced = false;
+
+    async function uploadZip(request: APIRequestContext, file: string, directory?: string) {
+        const response = await request.post("upload", {
+            multipart: { file: fs.createReadStream(file), ...(directory && { directory }) },
+        });
+        if (response.ok() && (!directory || directory === "/")) {
+            rootReplaced = true;
+        }
+        return response;
+    }
+
+    // Root uploads and deletes remove the maps used by later specs, including reconnect.
+    test.afterAll("restore the shared map fixtures", async ({ request }) => {
+        if (rootReplaced) {
+            await resetWamMaps(request);
+        }
+    });
+
     test.beforeEach(async ({ viewport }) => {
         test.skip(isMobileViewport(viewport), "Skip on mobile devices");
     });
@@ -133,11 +153,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("can upload ZIP file", async ({ request }) => {
         createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-        const uploadFile1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-            },
-        });
+        const uploadFile1 = await uploadZip(request, "./assets/file1.zip");
         expect(uploadFile1.ok()).toBeTruthy();
 
         // Now, let's try to fetch the file.
@@ -146,11 +162,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
         expect(await accessFile1.text()).toContain("hello");
 
         createZipFromDirectory("./assets/file2/", "./assets/file2.zip");
-        const uploadFile2 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file2.zip"),
-            },
-        });
+        const uploadFile2 = await uploadZip(request, "./assets/file2.zip");
         expect(uploadFile2.ok()).toBeTruthy();
 
         // Now, let's try to fetch the file.
@@ -163,12 +175,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
         expect(accessFile3.status()).toBe(404);
 
         // Now let's try to upload zip1 again, but in a directory
-        const uploadFile3 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/foo",
-            },
-        });
+        const uploadFile3 = await uploadZip(request, "./assets/file1.zip", "/foo");
         expect(uploadFile3.ok()).toBeTruthy();
 
         // Now, let's try to fetch the file.
@@ -238,11 +245,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
     test("download", async ({ request }) => {
         createZipFromDirectory("./assets/file2/", "./assets/file2.zip");
         // upload zip (file2.zip), download the "subdir" that contains only one file, reupload the subdir in "/bar", access the file
-        const uploadFile1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file2.zip"),
-            },
-        });
+        const uploadFile1 = await uploadZip(request, "./assets/file2.zip");
         expect(uploadFile1.ok()).toBeTruthy();
 
         // Now, let's try to fetch the file.
@@ -271,11 +274,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("create new .wam file for every .tmj file", async ({ request }) => {
         createZipFromDirectory("./assets/create-wam-files/", "./assets/create-wam-files.zip");
-        const uploadTmjFiles = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/create-wam-files.zip"),
-            },
-        });
+        const uploadTmjFiles = await uploadZip(request, "./assets/create-wam-files.zip");
         expect(uploadTmjFiles.ok()).toBeTruthy();
         // For every .tmj file there should be .wam file created:
         const files = ["maps/map.wam", "maps/dir/map.wam"];
@@ -293,11 +292,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
     test("old .wam file is replaced by new .wam file @local", async ({ request }) => {
         createZipFromDirectory("./assets/wam-files-base/", "./assets/wam-files-base.zip");
         // upload zip (wam-files-base.zip) to act as our current storage state
-        const uploadWamFileBase = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/wam-files-base.zip"),
-            },
-        });
+        const uploadWamFileBase = await uploadZip(request, "./assets/wam-files-base.zip");
         expect(uploadWamFileBase.ok()).toBeTruthy();
 
         // old .wam file should be of version 2.0.0
@@ -307,11 +302,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
         createZipFromDirectory("./assets/wam-files-upload-1/", "./assets/wam-files-upload-1.zip");
         // now we upload .tmj along with new .wam file
-        const uploadUpdate1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/wam-files-upload-1.zip"),
-            },
-        });
+        const uploadUpdate1 = await uploadZip(request, "./assets/wam-files-upload-1.zip");
         expect(uploadUpdate1.ok()).toBeTruthy();
 
         // Old .wam file should be replaced with different version
@@ -323,11 +314,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
     test("old .wam file is removed along with its .tmj file", async ({ request }) => {
         createZipFromDirectory("./assets/wam-files-base/", "./assets/wam-files-base.zip");
         // upload zip (wam-files-base.zip) to act as our current storage state
-        const uploadWamFileBase = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/wam-files-base.zip"),
-            },
-        });
+        const uploadWamFileBase = await uploadZip(request, "./assets/wam-files-base.zip");
         expect(uploadWamFileBase.ok()).toBeTruthy();
 
         // check if old .wam file exists
@@ -337,11 +324,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
         createZipFromDirectory("./assets/wam-files-upload-3/", "./assets/wam-files-upload-3.zip");
         // upload new .tmj file without .wam
-        const uploadWithoutWam = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/wam-files-upload-3.zip"),
-            },
-        });
+        const uploadWithoutWam = await uploadZip(request, "./assets/wam-files-upload-3.zip");
         expect(uploadWithoutWam.ok()).toBeTruthy();
 
         // old .wam file should no longer exist
@@ -356,11 +339,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
     test("new .tmj file with the same name is uploaded, old .wam file persists", async ({ request }) => {
         createZipFromDirectory("./assets/wam-files-base/", "./assets/wam-files-base.zip");
         // upload zip (wam-files-base.zip) to act as our current storage state
-        const uploadWamFileBase = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/wam-files-base.zip"),
-            },
-        });
+        const uploadWamFileBase = await uploadZip(request, "./assets/wam-files-base.zip");
         expect(uploadWamFileBase.ok()).toBeTruthy();
 
         // check if old .wam file exists
@@ -370,11 +349,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
         createZipFromDirectory("./assets/wam-files-upload-2/", "./assets/wam-files-upload-2.zip");
         // upload new .tmj file with the same name, without .wam
-        const uploadWithoutWam = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/wam-files-upload-2.zip"),
-            },
-        });
+        const uploadWithoutWam = await uploadZip(request, "./assets/wam-files-upload-2.zip");
         expect(uploadWithoutWam.ok()).toBeTruthy();
 
         // old .wam file should still be there
@@ -389,11 +364,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
         // It contains 2 files: immutable.a45b7e8f.js and normal-file.js.
         // When accessed, normal-file.js should have a small cache-control TTL
         // immutable.a45b7e8f.js should have a "immutable" Cache-Control HTTP header
-        const uploadFile1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/cache-control.zip"),
-            },
-        });
+        const uploadFile1 = await uploadZip(request, "./assets/cache-control.zip");
         expect(uploadFile1.ok()).toBeTruthy();
 
         const accessNormalFile = await request.get(`normal-file.js`);
@@ -409,18 +380,8 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("get list of maps", async ({ request }) => {
         createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-        const uploadFile = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/",
-            },
-        });
-        const uploadFileToDir = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/foo",
-            },
-        });
+        const uploadFile = await uploadZip(request, "./assets/file1.zip", "/");
+        const uploadFileToDir = await uploadZip(request, "./assets/file1.zip", "/foo");
 
         expect(uploadFile.ok()).toBeTruthy();
         expect(uploadFileToDir.ok()).toBeTruthy();
@@ -430,12 +391,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
         expect(maps["maps"]["map.wam"]).toBeDefined();
         expect(maps["maps"]["foo/map.wam"]).toBeDefined();
 
-        const uploadFileAlone = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/",
-            },
-        });
+        const uploadFileAlone = await uploadZip(request, "./assets/file1.zip", "/");
 
         expect(uploadFileAlone.ok()).toBeTruthy();
         listOfMaps = await request.get("maps");
@@ -446,12 +402,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("delete the root folder", async ({ request }) => {
         createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-        const uploadFileToDir = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/",
-            },
-        });
+        const uploadFileToDir = await uploadZip(request, "./assets/file1.zip", "/");
         expect(uploadFileToDir.ok()).toBeTruthy();
 
         let listOfMaps = await request.get("maps");
@@ -474,12 +425,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
         const filePath = `${folderName}/${fileName}`;
 
         createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-        const uploadFileToDir = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: `/${folderName}`,
-            },
-        });
+        const uploadFileToDir = await uploadZip(request, "./assets/file1.zip", `/${folderName}`);
 
         expect(uploadFileToDir.ok()).toBeTruthy();
 
@@ -500,12 +446,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("move a folder", async ({ request }) => {
         createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-        const uploadFileToDir = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/toMove",
-            },
-        });
+        const uploadFileToDir = await uploadZip(request, "./assets/file1.zip", "/toMove");
         expect(uploadFileToDir.ok()).toBeTruthy();
 
         let listOfMaps = await request.get("maps");
@@ -529,12 +470,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("copy a folder", async ({ request }) => {
         createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-        const uploadFileToDir = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/file1.zip"),
-                directory: "/toCopy",
-            },
-        });
+        const uploadFileToDir = await uploadZip(request, "./assets/file1.zip", "/toCopy");
         expect(uploadFileToDir.ok()).toBeTruthy();
 
         let listOfMaps = await request.get("maps");
@@ -558,22 +494,14 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("fails on invalid maps", async ({ request }) => {
         createZipFromDirectory("./assets/missing-image/", "./assets/missing-image.zip");
-        const uploadFile1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/missing-image.zip"),
-            },
-        });
+        const uploadFile1 = await uploadZip(request, "./assets/missing-image.zip");
         expect(uploadFile1.ok()).toBeFalsy();
         expect((await uploadFile1.json())["MissingImage.tmj"]["tilesets"][0]["type"]).toBe("error");
     });
 
     test("fails on JSON extension", async ({ request }) => {
         createZipFromDirectory("./assets/json-map/", "./assets/json-map.zip");
-        const uploadFile1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/json-map.zip"),
-            },
-        });
+        const uploadFile1 = await uploadZip(request, "./assets/json-map.zip");
         expect(uploadFile1.ok()).toBeFalsy();
         expect((await uploadFile1.json())["map.json"]["map"][0]["message"]).toBe(
             'Invalid file extension. Maps should end with the ".tmj" extension.',
@@ -631,11 +559,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
 
     test("special characters support", async ({ request }) => {
         createZipFromDirectory("./assets/special_characters/", "./assets/special_characters.zip");
-        const uploadFile1 = await request.post("upload", {
-            multipart: {
-                file: fs.createReadStream("./assets/special_characters.zip"),
-            },
-        });
+        const uploadFile1 = await uploadZip(request, "./assets/special_characters.zip");
         expect(uploadFile1.ok()).toBeTruthy();
 
         const accessFileWithSpace = await request.get(`file+with%20space.txt`);
@@ -713,12 +637,7 @@ test.describe("Map-storage Upload API @nomobile", () => {
             const wamPath = `${directory}/map.wam`;
 
             createZipFromDirectory("./assets/file1/", "./assets/file1.zip");
-            const upload = await request.post("upload", {
-                multipart: {
-                    file: fs.createReadStream("./assets/file1.zip"),
-                    directory: `/${directory}`,
-                },
-            });
+            const upload = await uploadZip(request, "./assets/file1.zip", `/${directory}`);
             expect(upload.ok()).toBeTruthy();
 
             // The map list is built by listing the storage itself, so this pins the spelling of the

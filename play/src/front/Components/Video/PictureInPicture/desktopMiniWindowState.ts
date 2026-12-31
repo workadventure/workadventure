@@ -1,5 +1,6 @@
 import { derived, get, readable, writable, type Readable, type Unsubscriber } from "svelte/store";
 import { AvailabilityStatus, AskPositionMessage_AskType } from "@workadventure/messages";
+import type { MeetingInvitationRequestReceivedMessage } from "@workadventure/messages";
 import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
 import { resetAllStatusStoreExcept } from "../../../Rules/StatusRules/statusChangerFunctions";
 import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
@@ -7,7 +8,6 @@ import { isInActiveConversationStore } from "../../../Stores/StreamableCollectio
 import { idleStore } from "../../../Stores/IdleStore";
 import { requestedScreenSharingState } from "../../../Stores/ScreenSharingStore";
 import { gameSceneIsLoadedStore } from "../../../Stores/GameSceneStore";
-import { meetingInvitationRequestStore } from "../../../Stores/MeetingInvitationStore";
 import { calendarEventsStore, isActivatedStore as isCalendarActivatedStore } from "../../../Stores/CalendarStore";
 import { isActivatedStore as isTodoListActivatedStore, todoListsStore } from "../../../Stores/TodoListStore";
 import { playersStore } from "../../../Stores/PlayersStore";
@@ -242,19 +242,8 @@ export function inviteUser(userId: string): void {
     }
 }
 
-export function respondToInvitation(accept: boolean): void {
-    const request = get(meetingInvitationRequestStore);
-    if (!request) return;
-    const payload = {
-        senderUserUuid: request.senderUserUuid ?? "",
-        senderPlayUri: request.senderPlayUri ?? "",
-        senderName: request.senderName ?? "",
-        senderUserId: request.senderUserId ?? 0,
-    };
-    const inviteManager = gameManager.getCurrentGameScene().inviteManager;
-    if (accept) inviteManager?.handleAccept(payload);
-    else inviteManager?.handleDecline(payload);
-    meetingInvitationRequestStore.set(null);
+export function respondToInvitation(request: MeetingInvitationRequestReceivedMessage, accept: boolean): void {
+    gameManager.getCurrentGameScene().inviteManager?.respond(request, accept);
 }
 
 function sortConversations(list: MiniWindowConversation[]): MiniWindowConversation[] {

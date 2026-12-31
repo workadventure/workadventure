@@ -26,45 +26,27 @@ export class SayManager {
         private currentPlayer: Player,
     ) {}
 
-    public say(text: string, type: SayMessageType, duration: number | undefined): void {
-        if (this.bubbleDestroyTimeout) {
-            clearTimeout(this.bubbleDestroyTimeout);
-            this.bubbleDestroyTimeout = undefined;
-        }
-
-        const player = this.currentPlayer;
-        player.say(text, type);
+    public say(text: string, type: SayMessageType, duration?: number): void {
+        this.close();
+        this.currentPlayer.say(text, type);
         this.roomConnection.emitPlayerSayMessage({ message: text, type });
+        if (!text) return;
 
         if (type === SayMessageType.ThinkingCloud) {
-            const cancelThink = (event: HasPlayerMovedInterface) => {
-                if (!event.moving) {
-                    return;
-                }
-                if (this.bubbleDestroyTimeout) {
-                    clearTimeout(this.bubbleDestroyTimeout);
-                    this.bubbleDestroyTimeout = undefined;
-                }
-                player.say("", type);
-                this.roomConnection.emitPlayerSayMessage({ message: "", type });
-                this.currentPlayer.off(hasMovedEventName, cancelThink);
-            };
-
-            this.currentPlayer.on(hasMovedEventName, cancelThink);
+            this.currentPlayer.on(hasMovedEventName, this.cancelThoughtOnMovement);
         }
-
         if (duration) {
-            this.bubbleDestroyTimeout = setTimeout(() => {
-                player.say("", type);
-                this.roomConnection.emitPlayerSayMessage({ message: "", type });
-            }, duration);
+            this.bubbleDestroyTimeout = setTimeout(() => this.say("", type), duration);
         }
     }
 
+    private readonly cancelThoughtOnMovement = (event: HasPlayerMovedInterface): void => {
+        if (event.moving) this.say("", SayMessageType.ThinkingCloud);
+    };
+
     public close(): void {
-        if (this.bubbleDestroyTimeout) {
-            clearTimeout(this.bubbleDestroyTimeout);
-            this.bubbleDestroyTimeout = undefined;
-        }
+        this.currentPlayer.off(hasMovedEventName, this.cancelThoughtOnMovement);
+        clearTimeout(this.bubbleDestroyTimeout);
+        this.bubbleDestroyTimeout = undefined;
     }
 }

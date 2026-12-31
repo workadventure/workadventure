@@ -1,14 +1,25 @@
 import { Metadata } from "@grpc/grpc-js";
 import type { Application, Request, Response } from "express";
-import type { RoomsList } from "@workadventure/messages";
 import { z } from "zod";
 import Debug from "debug";
+import { liveRoomCounts } from "../services/LiveRooms";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import { adminToken } from "../middlewares/AdminToken";
 import { validatePostQuery } from "../services/QueryValidator";
 import { BaseHttpController } from "./BaseHttpController";
 
 const debug = Debug("pusher:requests");
+
+const identifier = z.string().min(1);
+const refreshRoom = z.object({ roomId: identifier });
+const externalEvent = z.object({
+    data: z.object({
+        roomId: identifier,
+        moduleId: identifier,
+        recipientUuid: identifier,
+        message: z.union([z.record(z.unknown()), z.array(z.unknown()), z.null()]),
+    }),
+});
 
 export class AdminController extends BaseHttpController {
     constructor(
@@ -30,55 +41,54 @@ export class AdminController extends BaseHttpController {
      * @openapi
      * /room/refresh:
      *   post:
-     *     description: Forces anyone out of the room. The request must be authenticated with the "admin-token" header.
+     *     description: Requests a refresh of the specified room.
      *     tags:
-     *      - Admin endpoint
+     *       - Admin endpoint
      *     parameters:
-     *      - name: "authorization"
-     *        in: "header"
-     *        required: true
-     *        type: "string"
-     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
-     *      - name: "roomId"
-     *        in: "body"
-     *        description: "The ID (full URL) to the room"
-     *        required: true
-     *        type: "string"
+     *       - name: authorization
+     *         in: header
+     *         required: true
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [roomId]
+     *             properties:
+     *               roomId:
+     *                 type: string
+     *                 minLength: 1
      *     responses:
      *       200:
-     *         description: Will always return "ok".
-     *         example: "ok"
+     *         description: Refresh accepted.
+     *       400:
+     *         description: Missing or invalid room ID.
+     *       503:
+     *         description: Refresh delivery failed or timed out.
      */
     receiveRoomEditionPrompt(): void {
         this.app.post("/room/refresh", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const body = req.body;
-
-            if (typeof body.roomId !== "string") {
-                throw new Error("Incorrect roomId parameter");
+            const body = refreshRoom.safeParse(req.body);
+            if (!body.success) {
+                res.status(400).send("Incorrect roomId parameter");
+                return;
             }
-            const roomId: string = body.roomId;
-
-            await apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE).then((roomClient) => {
-                return new Promise<void>((res, rej) => {
-                    roomClient.sendRefreshRoomPrompt(
-                        {
-                            roomId,
-                        },
-                        (err) => {
-                            if (err) {
-                                rej(err);
-                                return;
-                            }
-                            res();
-                        },
-                    );
+            const { roomId } = body.data;
+            try {
+                const client = await apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE);
+                await new Promise<void>((resolve, reject) => {
+                    client.sendRefreshRoomPrompt({ roomId }, (error) => (error ? reject(error) : resolve()));
                 });
-            });
-
+            } catch (error) {
+                console.error("Room refresh delivery failed", error);
+                res.status(503).send("Room refresh delivery failed");
+                return;
+            }
             res.send("ok");
-
-            return;
         });
     }
 
@@ -86,95 +96,75 @@ export class AdminController extends BaseHttpController {
      * @openapi
      * /message:
      *   post:
-     *     description: Sends a message (or a world full message) to a number of rooms.
+     *     description: Sends an announcement or capacity warning once per distinct room ID in this request.
      *     tags:
-     *      - Admin endpoint
+     *       - Admin endpoint
      *     parameters:
-     *      - name: "authorization"
-     *        in: "header"
-     *        required: true
-     *        type: "string"
-     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
-     *      - name: "text"
-     *        in: "body"
-     *        description: "The text of the message"
-     *        required: true
-     *        type: "string"
-     *      - name: "type"
-     *        in: "body"
-     *        description: Either "capacity" or "message
-     *        required: true
-     *        type: "string"
-     *      - name: "targets"
-     *        in: "body"
-     *        description: The list of room IDs to target
-     *        required: true
-     *        type: array
-     *        items:
-     *          type: string
-     *          example: "https://play.workadventu.re/@/foo/bar/baz"
+     *       - name: authorization
+     *         in: header
+     *         required: true
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [text, type, targets]
+     *             properties:
+     *               text:
+     *                 type: string
+     *               type:
+     *                 type: string
+     *                 enum: [message, capacity]
+     *               targets:
+     *                 type: array
+     *                 items:
+     *                   type: string
+     *                   minLength: 1
+     *                   example: "https://play.workadventu.re/@/foo/bar/baz"
      *     responses:
      *       200:
-     *         description: Will always return "ok".
-     *         example: "ok"
+     *         description: Returns "ok" after dispatch.
+     *       400:
+     *         description: Invalid message body. No rooms have been notified.
      */
     receiveGlobalMessagePrompt(): void {
+        const announcement = z.object({
+            text: z.string(),
+            type: z.enum(["message", "capacity"]),
+            targets: z.array(identifier),
+        });
         this.app.post("/message", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const body = req.body;
-
-            if (typeof body.text !== "string") {
-                throw new Error("Incorrect text parameter");
+            const body = announcement.safeParse(req.body);
+            if (!body.success) {
+                res.status(400).send("Incorrect text, type or targets parameter");
+                return;
             }
-            if (body.type !== "capacity" && body.type !== "message") {
-                throw new Error("Incorrect type parameter");
-            }
-            if (!body.targets || typeof body.targets !== "object") {
-                throw new Error("Incorrect targets parameter");
-            }
-            const text: string = body.text;
-            const type: string = body.type;
-            const targets: string[] = body.targets;
-
+            const { text, type, targets } = body.data;
             await Promise.all(
-                targets.map((roomId) => {
-                    return apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE).then((roomClient) => {
-                        return new Promise<void>((res, rej) => {
-                            if (type === "message") {
-                                roomClient.sendAdminMessageToRoom(
-                                    {
-                                        message: text,
-                                        roomId: roomId,
-                                        type, // "message": the only type the front displays.
-                                        // Sent from the admin API, not by a player: no sender, no place.
-                                        senderName: "",
-                                        senderTextures: [],
-                                        broadcastToWorld: false,
-                                        joinUrl: "",
-                                    },
-                                    (err) => {
-                                        if (err) {
-                                            rej(err);
-                                            return;
-                                        }
-                                        res();
-                                    },
-                                );
-                            } else if (type === "capacity") {
-                                roomClient.sendWorldFullWarningToRoom(
-                                    {
-                                        roomId,
-                                    },
-                                    (err) => {
-                                        if (err) {
-                                            rej(err);
-                                            return;
-                                        }
-                                        res();
-                                    },
-                                );
-                            }
-                        });
+                [...new Set(targets)].map(async (roomId) => {
+                    const client = await apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE);
+                    await new Promise<void>((resolve, reject) => {
+                        const done = (error: Error | null) => (error ? reject(error) : resolve());
+                        if (type === "capacity") {
+                            client.sendWorldFullWarningToRoom({ roomId }, done);
+                            return;
+                        }
+                        client.sendAdminMessageToRoom(
+                            {
+                                message: text,
+                                roomId,
+                                type,
+                                senderName: "",
+                                senderTextures: [],
+                                broadcastToWorld: false,
+                                joinUrl: "",
+                            },
+                            done,
+                        );
                     });
                 }),
             );
@@ -210,48 +200,7 @@ export class AdminController extends BaseHttpController {
     getRoomsList(): void {
         this.app.get("/rooms", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const roomClients = await apiClientRepository.getAllClients(this.GRPC_MAX_MESSAGE_SIZE);
-
-            const promises: Promise<RoomsList>[] = [];
-            for (const roomClient of roomClients) {
-                promises.push(
-                    new Promise<RoomsList>((resolve, reject) => {
-                        roomClient.getRooms(
-                            {},
-                            new Metadata(),
-                            {
-                                deadline: Date.now() + 1000,
-                            },
-                            (error, result) => {
-                                if (error) {
-                                    reject(error);
-                                } else {
-                                    resolve(result);
-                                }
-                            },
-                        );
-                    }),
-                );
-            }
-
-            // Note: this call will take at most 1 second because we won't wait more for all the promises to resolve.
-            const roomsListsResult = await Promise.allSettled(promises);
-
-            const rooms: Record<string, number> = {};
-
-            for (const roomsListResult of roomsListsResult) {
-                if (roomsListResult.status === "fulfilled") {
-                    for (const room of roomsListResult.value.roomDescription) {
-                        rooms[room.roomId] = room.nbUsers;
-                    }
-                } else {
-                    console.warn(
-                        "One back server did not respond within one second to the call to 'getRooms': ",
-                        roomsListResult.reason,
-                    );
-                }
-            }
-
+            const rooms = Object.fromEntries(await liveRoomCounts(this.GRPC_MAX_MESSAGE_SIZE));
             res.setHeader("Content-Type", "application/json").send(JSON.stringify(rooms));
             return;
         });
@@ -354,56 +303,79 @@ export class AdminController extends BaseHttpController {
         });
     }
 
+    /**
+     * @openapi
+     * /external-module/event:
+     *   post:
+     *     description: Sends a module event to all tabs of one recipient in one room.
+     *     tags:
+     *       - Admin endpoint
+     *     parameters:
+     *       - name: authorization
+     *         in: header
+     *         required: true
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [data]
+     *             properties:
+     *               data:
+     *                 type: object
+     *                 required: [roomId, moduleId, recipientUuid, message]
+     *                 properties:
+     *                   roomId:
+     *                     type: string
+     *                     minLength: 1
+     *                   moduleId:
+     *                     type: string
+     *                     minLength: 1
+     *                   recipientUuid:
+     *                     type: string
+     *                     minLength: 1
+     *                   message:
+     *                     oneOf:
+     *                       - type: object
+     *                         nullable: true
+     *                       - type: array
+     *                         items: {}
+     *     responses:
+     *       200:
+     *         description: Event accepted.
+     *       400:
+     *         description: Missing or invalid parameters.
+     *       500:
+     *         description: External module delivery incomplete.
+     *       503:
+     *         description: Delivery timed out.
+     */
     dispatchExternalModuleEvent(): void {
         this.app.post("/external-module/event", [adminToken], async (req: Request, res: Response) => {
             debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
-            const body = req.body;
-            try {
-                if (typeof body.data.moduleId !== "string") {
-                    throw new Error("Incorrect roomId parameter");
-                }
-                if (typeof body.data.message !== "object") {
-                    throw new Error("Incorrect message parameter");
-                }
-                if (typeof body.data.recipientUuid !== "string") {
-                    throw new Error("Incorrect recipientUuid parameter");
-                }
-                if (typeof body.data.moduleId !== "string") {
-                    throw new Error("Incorrect moduleId parameter");
-                }
-
-                const roomId: string = body.data.roomId;
-                const moduleId: string = body.data.moduleId;
-                const recipientUuid: string = body.data.recipientUuid;
-                const message: unknown = body.data.message;
-
-                await apiClientRepository.getClient(roomId, this.GRPC_MAX_MESSAGE_SIZE).then((roomClient) => {
-                    return new Promise<void>((res, rej) => {
-                        roomClient.dispatchExternalModuleMessage(
-                            {
-                                moduleId,
-                                roomId,
-                                recipientUuid,
-                                message,
-                            },
-                            (err) => {
-                                if (err) {
-                                    rej(err);
-                                    return;
-                                }
-                                res();
-                            },
-                        );
-                    });
+            const body = externalEvent.safeParse(req.body);
+            if (!body.success) {
+                const invalidMessage = body.error.issues[0]?.path[1] === "message";
+                res.status(400).json({
+                    cause: invalidMessage ? "Incorrect message parameter" : "Incorrect parameters",
                 });
-            } catch (err) {
-                console.error("dispatchExternalModuleEvent => error: " + err, { cause: err });
-                res.status(500).send({ cause: err });
                 return;
             }
-
+            const { data: event } = body.data;
+            try {
+                const client = await apiClientRepository.getClient(event.roomId, this.GRPC_MAX_MESSAGE_SIZE);
+                await new Promise<void>((resolve, reject) => {
+                    client.dispatchExternalModuleMessage(event, (error) => (error ? reject(error) : resolve()));
+                });
+            } catch (error) {
+                console.error("External module delivery failed", error);
+                res.status(500).json({ cause: "External module delivery incomplete" });
+                return;
+            }
             res.send("ok");
-            return;
         });
     }
 }

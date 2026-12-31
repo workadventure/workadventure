@@ -13,6 +13,7 @@ import { clientEventsEmitter } from "../services/ClientEventsEmitter";
 import type { PusherWebSocket } from "../services/PusherWebSocket";
 import type { PartialSpaceUser, Space, SpaceUserExtended } from "./Space";
 import type { EventProcessor } from "./EventProcessor";
+import { isClientPrivateEvent } from "./ClientPrivateEvents";
 import type { SocketData } from "./Websocket/SocketData";
 import {
     SpaceUserIdNotFoundError,
@@ -84,6 +85,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
                 playUri: socketData.roomId,
                 roomName: socketData.roomName === "" ? undefined : socketData.roomName,
                 availabilityStatus: socketData.availabilityStatus,
+                showVoiceIndicator: this._space.carriesVoiceIndicator && socketData.showVoiceIndicator,
                 isLogged: socketData.isLogged,
                 color: Color.getColorByString(socketData.name),
                 tags: socketData.tags,
@@ -93,7 +95,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
                 megaphoneState: false,
                 characterTextures: socketData.characterTextures,
                 visitCardUrl: socketData.visitCardUrl ?? undefined,
-                chatID: socketData.chatID ?? undefined,
+                chatID: socketData.displayChatID ?? socketData.chatID,
             }),
             lowercaseName: socketData.name.toLowerCase(),
         };
@@ -122,6 +124,13 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
             this._space._localConnectedUserWithSpaceUser.delete(client);
             if (this._space.isEmpty()) {
                 this._space.cleanup();
+            } else if (e instanceof Error && e.name === "TimeoutError") {
+                // The back can still process the query we stopped waiting for. The stream is ordered, so this removal
+                // comes after it and before any new attempt.
+                this.removeUserFromBack(spaceUserId).catch((error) => {
+                    console.error("Error while removing a user whose join timed out", error);
+                    Sentry.captureException(error);
+                });
             }
             throw e;
         }
@@ -181,6 +190,8 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
             );
         }
 
+        // Cancel a pending watch before awaiting removal from the back.
+        this._space._localWatchers.delete(spaceUserId);
         const spaceUser = this._space._localConnectedUserWithSpaceUser.get(socket);
 
         if (spaceUser) {
@@ -188,14 +199,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
         }
 
         try {
-            await this._space.query.send({
-                $case: "removeSpaceUserQuery",
-                removeSpaceUserQuery: {
-                    spaceName: this._space.name,
-                    spaceUserId,
-                },
-                // TODO: we should consider adding an abort signal here
-            });
+            await this.removeUserFromBack(spaceUserId);
         } finally {
             userData.spaces.delete(this._space.name);
             this._space._localConnectedUser.delete(spaceUserId);
@@ -211,6 +215,17 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
         );
 
         debug(`${this._space.name} : user remove sent ${spaceUserId}`);
+    }
+
+    private async removeUserFromBack(spaceUserId: string): Promise<void> {
+        await this._space.query.send({
+            $case: "removeSpaceUserQuery",
+            removeSpaceUserQuery: {
+                spaceName: this._space.name,
+                spaceUserId,
+            },
+            // TODO: we should consider adding an abort signal here
+        });
     }
 
     updateMetadata(metadata: { [key: string]: unknown }, senderId: string): void {
@@ -332,6 +347,11 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
 
         if (!event.spaceEvent?.event) {
             throw new Error("Event is required in spaceEvent");
+        }
+
+        if (!isClientPrivateEvent(event.spaceEvent.event)) {
+            debug(`${senderSocket.spaceUserId} cannot send ${event.spaceEvent.event.$case}, event dropped`);
+            return;
         }
 
         const processedEvent = this.eventProcessor.processPrivateEvent(event.spaceEvent.event, senderSpaceUser);

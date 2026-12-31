@@ -114,7 +114,7 @@ export class LivekitConnection {
         );
     }
 
-    async dispatchStream(mediaStream: MediaStream): Promise<void> {
+    async dispatchStream(mediaStream: MediaStream | undefined): Promise<void> {
         this.lastDispatchedStream = mediaStream;
         if (!this.livekitRoom) {
             return;
@@ -130,6 +130,9 @@ export class LivekitConnection {
     }
 
     destroy() {
+        for (const subscription of this.unsubscribers) {
+            subscription.unsubscribe();
+        }
         if (!this.livekitRoom) {
             return;
         }
@@ -143,9 +146,6 @@ export class LivekitConnection {
             Sentry.captureException(err);
         }
         this._streamingMegaphoneStore.set(false);
-        for (const subscription of this.unsubscribers) {
-            subscription.unsubscribe();
-        }
     }
 
     /**

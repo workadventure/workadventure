@@ -147,6 +147,24 @@ describe("RaiseHandManager", () => {
     });
 });
 
+describe("proximity sender names", () => {
+    it.each([254, 255])("keeps whole emoji after %i UTF-16 units", (length) => {
+        const prefix = "a".repeat(length);
+        const name = prefix + "😀";
+        const { host, user, state } = fakeSpace(FilterType.ALL_USERS, { spaceUserId: "a", name });
+        new ProximityPollManager(host).create(user("a"), {
+            question: "Lunch?",
+            kind: "open",
+            answers: ["Pizza", "Sushi"],
+            maxSelections: 1,
+        });
+        new ProximityQAManager(host).ask(user("a"), "When?");
+        const expected = length === 254 ? name : prefix;
+        expect(Object.values(state().polls)[0].senderName).toBe(expected);
+        expect(Object.values(state().questions)[0].senderName).toBe(expected);
+    });
+});
+
 describe("ProximityPollManager", () => {
     function createPoll(manager: ProximityPollManager, sender: SpaceUser, maxSelections = 1): void {
         manager.create(sender, { question: "Lunch?", kind: "open", answers: ["Pizza", "Sushi"], maxSelections });

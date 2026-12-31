@@ -93,8 +93,8 @@ type JwtAuthToken = z.infer<typeof JwtAuthToken>;
 
 const FoldersOpenedSchema = z.union([z.null(), z.array(z.string()).transform((arr) => new Set(arr))]);
 
-interface PlayerVariable {
-    value: undefined;
+export interface PlayerVariable {
+    value: unknown;
     isPublic: boolean;
 }
 
@@ -606,70 +606,39 @@ class LocalUserStore {
     }
 
     getAllUserProperties(context: string): Map<string, PlayerVariable> {
-        const now = new Date().getTime();
+        const prefix = userProperties + "_" + context + "__|__";
         const result = new Map<string, PlayerVariable>();
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key) {
-                if (key.startsWith(userProperties + "_" + context + "__|__")) {
-                    const storedValue = localStorage.getItem(key);
-                    if (storedValue) {
-                        const userKey = key.substring((userProperties + "_" + context + "__|__").length);
-
-                        const [expireStr, isPublicStr] = storedValue.split(":", 2);
-                        const value = storedValue.split(":").slice(2).join(":");
-                        if (isPublicStr === undefined || value === undefined) {
-                            console.error(
-                                'Invalid value stored in Redis. Expecting the value to be in the "ttl:0|1:value" format. Got: ',
-                                storedValue,
-                            );
-                            continue;
-                        }
-                        let isPublic: boolean;
-                        if (isPublicStr === "0") {
-                            isPublic = false;
-                        } else if (isPublicStr === "1") {
-                            isPublic = true;
-                        } else {
-                            console.error('Invalid value stored in Redis for isPublic. Expecting "0" or "1"');
-                            continue;
-                        }
-                        let expire: number | undefined;
-                        if (expireStr === "") {
-                            expire = undefined;
-                        } else {
-                            expire = parseInt(expireStr);
-                            if (isNaN(expire)) {
-                                console.error("Invalid value stored in Redis. The TTL is not a number");
-                                continue;
-                            }
-
-                            // Let's check the TTL. If it is less than current date, let's remove the key.
-                            if (expire < now) {
-                                localStorage.removeItem(key);
-                                continue;
-                            }
-                        }
-
-                        let valueReturned;
-                        try {
-                            valueReturned = JSON.parse(value);
-                        } catch (err) {
-                            console.info(
-                                "getAllUserProperties => value cannot be parsed to JSON, undefined returned.",
-                                err,
-                            );
-                            valueReturned = undefined;
-                        }
-                        result.set(userKey, {
-                            isPublic,
-                            value: valueReturned,
-                        });
-                    }
-                }
-            }
+        // Snapshot keys so deleting an expired entry cannot skip the following room override.
+        for (const key of Object.keys(localStorage)) {
+            if (!key.startsWith(prefix)) continue;
+            const name = key.slice(prefix.length);
+            const variable = this.getUserProperty(name, context);
+            if (variable) result.set(name, variable);
         }
         return result;
+    }
+
+    getUserProperty(name: string, context: string): PlayerVariable | undefined {
+        const key = userProperties + "_" + context + "__|__" + name;
+        const stored = localStorage.getItem(key);
+        if (!stored) return undefined;
+        const [expiry, visibility, ...encoded] = stored.split(":");
+        if (visibility !== "0" && visibility !== "1") return undefined;
+        if (expiry !== "") {
+            const deadline = Number(expiry);
+            if (!Number.isFinite(deadline)) return undefined;
+            if (deadline <= Date.now()) {
+                localStorage.removeItem(key);
+                return undefined;
+            }
+        }
+        try {
+            const value: unknown = JSON.parse(encoded.join(":"));
+            return { value, isPublic: visibility === "1" };
+        } catch {
+            console.warn("Ignoring an invalid player variable in local storage");
+            return undefined;
+        }
     }
 
     setUserProperty(

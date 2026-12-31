@@ -76,38 +76,41 @@ export class InviteManager {
             }),
         );
 
-        // Clear the invitation if the user accepts or declines the invitation
+        // A sibling response or sender disconnect closes the matching invitation.
         this.subscriptions.push(
-            this.connection.meetingInvitationRequestClosedStream.subscribe(() => {
-                meetingInvitationRequestStore.set(null);
+            this.connection.meetingInvitationRequestClosedStream.subscribe(({ invitationId }) => {
+                if (get(meetingInvitationRequestStore)?.invitationId === invitationId) {
+                    meetingInvitationRequestStore.set(null);
+                }
             }),
         );
 
-        // Clear the invitation if the user left the room
+        // Leaving the viewport also emits userLeft. Only legacy invitations need this fallback.
         this.subscriptions.push(
             this.connection.userLeftMessageStream.subscribe((payload) => {
-                if (payload.userId === get(meetingInvitationRequestStore)?.senderUserId) {
+                const current = get(meetingInvitationRequestStore);
+                if (current && current.invitationId === undefined && payload.userId === current.senderUserId) {
                     meetingInvitationRequestStore.set(null);
                 }
             }),
         );
     }
 
-    public handleAccept(request: MeetingInvitationRequestReceivedMessage): void {
-        this.connection.emitMeetingInvitationResponse(true, request.senderUserUuid);
+    public respond(request: MeetingInvitationRequestReceivedMessage, accept: boolean): void {
+        if (get(meetingInvitationRequestStore) !== request) return;
+        meetingInvitationRequestStore.set(null);
+        this.connection.emitMeetingInvitationResponse(accept, request.senderUserUuid, request.invitationId);
+        if (!accept) return;
         analyticsClient.trackAdminEvent("invite.accepted", { inviteType: "meeting" });
-        // TODO: Change emitAskPosition to a server query to allow for error handling
-        // NOTE: For now, if the user leaves while their position is being requested, nothing happens
-        this.connection.emitAskPosition(
-            request.senderUserUuid,
-            request.senderPlayUri,
-            AskPositionMessage_AskType.MOVE,
-            request.senderUserId,
-        );
-    }
-
-    public handleDecline(request: MeetingInvitationRequestReceivedMessage): void {
-        this.connection.emitMeetingInvitationResponse(false, request.senderUserUuid);
+        // Servers that issue invitation IDs move only the tab whose acceptance won.
+        if (request.invitationId === undefined) {
+            this.connection.emitAskPosition(
+                request.senderUserUuid,
+                request.senderPlayUri,
+                AskPositionMessage_AskType.MOVE,
+                request.senderUserId,
+            );
+        }
     }
 
     /**

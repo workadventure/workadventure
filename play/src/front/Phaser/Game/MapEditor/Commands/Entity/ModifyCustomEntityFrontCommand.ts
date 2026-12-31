@@ -16,8 +16,8 @@ export class ModifyCustomEntityFrontCommand extends ModifyCustomEntityCommand im
         super(modifyCustomEntityMessage);
     }
 
-    emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorModifyCustomEntity(this.commandId, this.modifyCustomEntityMessage);
+    emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorModifyCustomEntity(commandId, this.modifyCustomEntityMessage);
     }
 
     execute(): Promise<void> {

@@ -1,12 +1,35 @@
 {{- if and .Values.ingress.enabled .Values.singleDomain -}}
 {{- $fullName := include "workadventure.fullname" . -}}
+{{- $ingress := .Values.ingress -}}
+{{- $matches := list (dict "suffix" $ingress.rewritePathSuffix "type" $ingress.pathType) -}}
+{{- if $ingress.traefikStripPrefix -}}
+{{- $matches = list (dict "suffix" "" "type" "Exact") (dict "suffix" "/" "type" "Prefix") -}}
+{{- end -}}
+{{- if $ingress.traefikStripPrefix }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ $fullName }}-strip
+  labels:
+    {{- include "workadventure.labels" . | nindent 4 }}
+spec:
+  stripPrefix:
+    prefixes:
+      - /api
+      - /icon
+      - /room-api
+      {{- if not .Values.server.enabled }}
+      - /map-storage
+      {{- end }}
+---
+{{ end -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ $fullName }}-path
   labels:
     {{- include "workadventure.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotationsPath }}
+  {{- with (include "workadventure.pathAnnotations" . | fromYaml) }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -24,32 +47,29 @@ spec:
     - host: {{ .Values.domainName }}
       http:
         paths:
-          - path: /api{{ .Values.ingress.rewritePathSuffix }}
-            pathType: {{ .Values.ingress.pathType }}
+          {{- range $match := $matches }}
+          - path: /api{{ $match.suffix }}
+            pathType: {{ $match.type }}
             backend:
               service:
-                name: {{ include "workadventure.fullname" . }}-back
+                name: {{ $fullName }}-{{ ternary "play" "back" $.Values.server.enabled }}
                 port:
-                  number: {{ .Values.back.service.port }}
-          - path: /icon{{ .Values.ingress.rewritePathSuffix }}
-            pathType: {{ .Values.ingress.pathType }}
+                  number: {{ ternary $.Values.play.service.port $.Values.back.service.port $.Values.server.enabled }}
+          - path: /icon{{ $match.suffix }}
+            pathType: {{ $match.type }}
             backend:
               service:
-                name: {{ include "workadventure.fullname" . }}-icon
+                name: {{ $fullName }}-icon
                 port:
-                  number: {{ .Values.icon.service.port }}
-          - path: /map-storage{{ .Values.ingress.rewritePathSuffix }}
-            pathType: {{ .Values.ingress.pathType }}
+                  number: {{ $.Values.icon.service.port }}
+          {{- if not $.Values.server.enabled }}
+          - path: /map-storage{{ $match.suffix }}
+            pathType: {{ $match.type }}
             backend:
               service:
-                name: {{ include "workadventure.fullname" . }}-mapstorage
+                name: {{ $fullName }}-mapstorage
                 port:
-                  number: {{ .Values.mapstorage.service.port }}
-          - path: /room-api
-            pathType: {{ .Values.ingress.pathType }}
-            backend:
-              service:
-                name: {{ include "workadventure.fullname" . }}-room-api
-                port:
-                  number: {{ .Values.play.roomApiService.port }}
+                  number: {{ $.Values.mapstorage.service.port }}
+          {{- end }}
+          {{- end }}
 {{- end }}

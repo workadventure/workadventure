@@ -3,7 +3,7 @@ import type { SpaceUser } from "@workadventure/messages";
 import type { ProximityQuestion } from "@workadventure/shared-utils";
 import { PROXIMITY_QA_SENDER_NAME_MAX_LENGTH, proximityQuestionSchema } from "@workadventure/shared-utils";
 import type { SpaceStateHost } from "./SpaceStateHost";
-import { isAdmin, voterIdOf } from "./SpaceStateHost";
+import { isAdmin, senderNameOf, voterIdOf } from "./SpaceStateHost";
 
 /**
  * Owns the `questions` of a space's state. Ids and timestamps are generated here and every action is attributed
@@ -17,7 +17,7 @@ export class ProximityQAManager {
             id: randomUUID(),
             body,
             senderId: voterIdOf(sender),
-            senderName: sender.name.slice(0, PROXIMITY_QA_SENDER_NAME_MAX_LENGTH),
+            senderName: senderNameOf(sender, PROXIMITY_QA_SENDER_NAME_MAX_LENGTH),
             createdAt: Date.now(),
             upvotes: {},
         });

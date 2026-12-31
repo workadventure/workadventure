@@ -16,8 +16,8 @@ export class DeleteCustomEntityFrontCommand extends DeleteCustomEntityCommand im
         super(deleteCustomEntityMessage, wamFile);
     }
 
-    emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorDeleteCustomEntity(this.commandId, this.deleteCustomEntityMessage);
+    emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorDeleteCustomEntity(commandId, this.deleteCustomEntityMessage);
     }
 
     execute(): Promise<void> {

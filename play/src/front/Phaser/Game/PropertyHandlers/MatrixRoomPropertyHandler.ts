@@ -1,6 +1,6 @@
 import type { MatrixRoomPropertyData } from "@workadventure/map-editor";
 import { get } from "svelte/store";
-import { type ChatRoom, hasChatRoomMembershipManagement } from "../../../Chat/Connection/ChatConnection";
+import type { ChatRoom } from "../../../Chat/Connection/ChatConnection";
 import { navChat } from "../../../Chat/Stores/ChatStore";
 import { selectedRoomStore } from "../../../Chat/Stores/SelectRoomStore";
 import { chatVisibilityStore, chatZoneLiveStore } from "../../../Stores/ChatStore";
@@ -41,17 +41,13 @@ export class MatrixRoomPropertyHandler implements AreaPropertyHandler<MatrixRoom
                     return connection
                         .queryEnterChatRoomArea(matrixRoomId)
                         .then(() => gameManager.getChatConnection())
-                        .then((chatConnection) => chatConnection.joinRoom(matrixRoomId));
+                        .then((chatConnection) => {
+                            if (this.enteredMatrixRoomIds.get(matrixRoomId) !== entry) return undefined;
+                            return chatConnection.joinRoom(matrixRoomId);
+                        });
                 })
-                .then(async (room: ChatRoom | undefined) => {
-                    if (!room) return;
-                    const currentEntry = this.enteredMatrixRoomIds.get(matrixRoomId);
-                    if (currentEntry !== entry) {
-                        // The player left while the room was being joined, too late for the leave to find the room:
-                        // undo the join. If they came back since, that newer entry takes care of the room.
-                        if (!currentEntry && hasChatRoomMembershipManagement(room)) await room.leaveRoom();
-                        return;
-                    }
+                .then((room: ChatRoom | undefined) => {
+                    if (!room || this.enteredMatrixRoomIds.get(matrixRoomId) !== entry) return;
                     selectedRoomStore.set(room);
                     navChat.switchToChat();
                     chatZoneLiveStore.set(true);
@@ -86,15 +82,7 @@ export class MatrixRoomPropertyHandler implements AreaPropertyHandler<MatrixRoom
         }
         chatZoneLiveStore.set(false);
 
-        gameManager
-            .getChatConnection()
-            .then((chatConnection) =>
-                get(chatConnection.rooms)
-                    .find((room) => room.id === property.serverData?.matrixRoomId)
-                    ?.leaveRoom(),
-            )
-            .catch((error) => console.error(error));
-
+        // Only the server knows whether another tab still needs this Matrix membership.
         if (this.scene.connection && property.serverData?.matrixRoomId) {
             this.scene.connection.emitLeaveChatRoomArea(property.serverData.matrixRoomId);
         }

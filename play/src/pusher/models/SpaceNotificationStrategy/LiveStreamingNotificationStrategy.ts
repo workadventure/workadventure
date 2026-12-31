@@ -26,27 +26,7 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
     // ==================== Public Interface ====================
 
     onUserAdded(context: SpaceNotificationContext, user: SpaceUserExtended): void {
-        const newUserRole = this.getUserRole(user);
-
-        // Prepare the message for notifying other watchers about the new user
-        const newUserMessage = newUserRole !== "none" ? context.createAddUserMessage(user) : undefined;
-
-        // Single loop: iterate over all watchers to handle both directions
-        this.forEachWatcher(context, (watcherId, watcher, observer) => {
-            // Case 1: This watcher IS the new user → send them all existing users they can see
-            if (watcherId === user.spaceUserId) {
-                if (newUserRole !== "none") {
-                    this.sendExistingUsersToWatcher(context, watcher, user);
-                }
-                return;
-            }
-
-            // Case 2: This watcher is NOT the new user → notify them about the new user if they can see them
-            const canSee = this.shouldObserverSeeUser(observer, user);
-            if (newUserMessage && canSee) {
-                context.notifyMe(watcher, newUserMessage);
-            }
-        });
+        this.handleRoleChange(context, user, "none", this.getUserRole(user), []);
     }
 
     onUserUpdated(
@@ -77,37 +57,32 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
     ): void {
         this.log(`${context.spaceName} : user ${user.spaceUserId} role change ${previousRole} -> ${newRole}`);
 
-        // Find the socket for the user who changed role
-        const selfSocket = this.findSocketForUser(context, user.spaceUserId);
+        this.forEachWatcher(context, (watcherId, watcher, observer) => {
+            const self = watcherId === user.spaceUserId;
+            const role = this.getUserRole(observer);
+            const wasVisible = this.couldRoleSeeRole(self ? previousRole : role, previousRole);
+            const isVisible = this.couldRoleSeeRole(self ? newRole : role, newRole);
 
-        const isWatcher = context.localWatchers.has(user.spaceUserId);
-        this.log(`${context.spaceName} : user ${user.spaceUserId} selfSocket=${!!selfSocket}, isWatcher=${isWatcher}`);
+            if (!wasVisible && isVisible) {
+                context.notifyMe(watcher, context.createAddUserMessage(user));
+            } else if (wasVisible && !isVisible) {
+                context.notifyMe(watcher, context.createRemoveUserMessage(user.spaceUserId));
+            } else if (isVisible) {
+                context.notifyMe(watcher, context.createUpdateUserMessage(user, updateMask));
+            }
 
-        // First, handle the user who changed role (update their view of other users)
-        if (selfSocket && isWatcher) {
-            this.handleSelfRoleChange(context, selfSocket, user, previousRole, newRole);
-        }
-
-        // Then, notify all OTHER watchers about this user's role change
-        this.forEachWatcher(context, (_watcherId, watcher, observer) => {
-            const observerRole = this.getUserRole(observer);
-            this.handleOtherWatcherNotification(
-                context,
-                watcher,
-                observerRole,
-                user,
-                previousRole,
-                newRole,
-                updateMask,
-            );
+            if (self) {
+                this.handleSelfRoleChange(context, watcher, user, previousRole, newRole);
+            }
         });
     }
 
     onUserRemoved(context: SpaceNotificationContext, user: SpaceUserExtended): void {
-        // Send remove message to ALL watchers
-        // It's safer to send to everyone and let the frontend ignore unknown users
-        const subMessage = context.createRemoveUserMessage(user.spaceUserId);
-        context.notifyAll(subMessage);
+        this.handleRoleChange(context, user, this.getUserRole(user), "none", []);
+        // The back also sends a removal when a connected member stops publishing.
+        // The local observer survives that removal and can request another snapshot.
+        user.megaphoneState = false;
+        user.attendeesState = false;
     }
 
     filterUsersForObserver(
@@ -159,15 +134,6 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
 
     // ==================== Private Helpers ====================
 
-    private findSocketForUser(context: SpaceNotificationContext, spaceUserId: string) {
-        for (const [socket, spaceUser] of context.localConnectedUserWithSpaceUser.entries()) {
-            if (spaceUser.spaceUserId === spaceUserId) {
-                return socket;
-            }
-        }
-        return undefined;
-    }
-
     private forEachWatcher(
         context: SpaceNotificationContext,
         callback: (watcherId: string, watcher: PusherWebSocket, observer: SpaceUserExtended) => void,
@@ -190,18 +156,6 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
         });
     }
 
-    private sendExistingUsersToWatcher(
-        context: SpaceNotificationContext,
-        watcher: PusherWebSocket,
-        observer: SpaceUserExtended,
-    ) {
-        for (const existingUser of context.users.values()) {
-            if (this.shouldObserverSeeUser(observer, existingUser)) {
-                context.notifyMe(watcher, context.createAddUserMessage(existingUser));
-            }
-        }
-    }
-
     private handleSelfRoleChange(
         context: SpaceNotificationContext,
         watcher: PusherWebSocket,
@@ -212,6 +166,9 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
         this.log(`${context.spaceName} : handleSelfRoleChange for ${user.spaceUserId}`);
 
         for (const existingUser of context.users.values()) {
+            if (existingUser.spaceUserId === user.spaceUserId) {
+                continue;
+            }
             const existingUserRole = this.getUserRole(existingUser);
             const wasVisible = this.couldRoleSeeRole(previousRole, existingUserRole);
             const isVisible = this.couldRoleSeeRole(newRole, existingUserRole);
@@ -221,31 +178,6 @@ export class LiveStreamingNotificationStrategy implements SpaceNotificationStrat
             } else if (wasVisible && !isVisible) {
                 context.notifyMe(watcher, context.createRemoveUserMessage(existingUser.spaceUserId));
             }
-        }
-    }
-
-    private handleOtherWatcherNotification(
-        context: SpaceNotificationContext,
-        watcher: PusherWebSocket,
-        observerRole: UserRole,
-        user: SpaceUserExtended,
-        previousRole: UserRole,
-        newRole: UserRole,
-        updateMask: string[],
-    ) {
-        const wasVisible = this.couldRoleSeeRole(observerRole, previousRole);
-        const isVisible = this.couldRoleSeeRole(observerRole, newRole);
-
-        this.log(
-            `${context.spaceName} : handleOtherWatcherNotification observer(${observerRole}) -> user ${user.spaceUserId} (${previousRole}->${newRole}): wasVisible=${wasVisible}, isVisible=${isVisible}`,
-        );
-
-        if (!wasVisible && isVisible) {
-            context.notifyMe(watcher, context.createAddUserMessage(user));
-        } else if (wasVisible && !isVisible) {
-            context.notifyMe(watcher, context.createRemoveUserMessage(user.spaceUserId));
-        } else if (wasVisible && isVisible) {
-            context.notifyMe(watcher, context.createUpdateUserMessage(user, updateMask));
         }
     }
 }

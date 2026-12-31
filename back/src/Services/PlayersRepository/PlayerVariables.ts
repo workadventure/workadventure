@@ -2,27 +2,22 @@
  * The list of variables attached to a user
  */
 import { PLAYER_VARIABLES_MAX_TTL } from "../../Enum/EnvironmentVariable";
-import type {
-    LoadVariablesReturn,
-    PlayersVariablesRepositoryInterface,
-    VariableWithScope,
-} from "./PlayersVariablesRepositoryInterface";
+import type { PlayersVariablesRepositoryInterface, VariableWithScope } from "./PlayersVariablesRepositoryInterface";
+
+type WriteContext = { author: boolean; now: number };
 
 export class PlayerVariables {
     private roomVariables!: Map<string, VariableWithScope>;
     private worldVariables: Map<string, VariableWithScope> | undefined;
     // This is a map of worldVariables + roomVariables. Can be undefined if it needs to be recomputed.
     private allVariables: Map<string, VariableWithScope> | undefined;
-    // undefined means "no ttl"
-    private maxExpireWorld: number | undefined;
-    private maxExpireRoom: number | undefined;
     private readonly roomKey: string;
     private readonly worldKey: string | undefined;
 
     constructor(
-        private subject: string,
-        private roomUrl: string,
-        private worldUrl: string | undefined,
+        subject: string,
+        roomUrl: string,
+        worldUrl: string | undefined,
         private repository: PlayersVariablesRepositoryInterface,
         private isLogged: boolean,
     ) {
@@ -30,29 +25,36 @@ export class PlayerVariables {
         if (worldUrl) {
             this.worldKey = `pw_${subject}_|@|_${worldUrl}`;
         }
-
-        // Possible improvement: for player variables that are stored at the WORLD level, we may want to broadcast
-        // a message to other worlds to notify users with same UUID of a variable change.
-        // We could use Redis PubSub for this.
     }
 
     public async load(): Promise<void> {
-        const promises: LoadVariablesReturn[] = [];
-        if (this.worldKey) {
-            promises.push(this.repository.loadVariables(this.worldKey));
+        if (!this.isLogged) {
+            this.allVariables = undefined;
+            this.roomVariables = new Map();
+            this.worldVariables = this.worldKey ? new Map() : undefined;
+            return;
         }
-        promises.push(this.repository.loadVariables(this.roomKey));
-
-        const results = await Promise.all(promises);
-
-        const roomResult = results.pop() as Awaited<LoadVariablesReturn>;
-        this.roomVariables = roomResult.variables;
-        this.maxExpireRoom = roomResult.maxExpire;
-        if (this.worldKey) {
-            const worldResult = results.pop() as Awaited<LoadVariablesReturn>;
-            this.worldVariables = worldResult.variables;
-            this.maxExpireWorld = worldResult.maxExpire;
+        [this.roomVariables, this.worldVariables] = await Promise.all([
+            this.repository.loadVariables(this.roomKey),
+            this.worldKey ? this.repository.loadVariables(this.worldKey) : undefined,
+        ]);
+        // A field can expire while the other hash is still loading. Resolve both scopes at admission.
+        const now = Date.now();
+        for (const variables of [this.roomVariables, this.worldVariables]) {
+            if (!variables) continue;
+            for (const [name, variable] of variables) {
+                if (variable.expiresAt !== undefined && variable.expiresAt <= now) variables.delete(name);
+            }
         }
+        this.allVariables = undefined;
+    }
+
+    public getVariable(name: string): VariableWithScope | undefined {
+        return this.roomVariables.get(name) ?? this.worldVariables?.get(name);
+    }
+
+    public overridesWorld(name: string): boolean {
+        return this.worldVariables !== undefined && this.roomVariables.has(name);
     }
 
     public getVariables(): Map<string, VariableWithScope> {
@@ -72,40 +74,9 @@ export class PlayerVariables {
         isPublic: boolean,
         ttl: number | undefined,
         persist: boolean,
+        context: WriteContext = { author: true, now: Date.now() },
     ): Promise<void> {
-        ttl = this.restrictTtlAccordingToLimits(ttl);
-
-        const expire = ttl === undefined ? undefined : new Date().getTime() + ttl * 1000;
-
-        this.roomVariables.set(key, {
-            value,
-            isPublic,
-        });
-        this.allVariables = undefined;
-        if (persist && this.isLogged) {
-            if (this.maxExpireRoom !== undefined) {
-                if (expire === undefined) {
-                    this.maxExpireRoom = undefined;
-                } else {
-                    this.maxExpireRoom = Math.max(this.maxExpireRoom, expire);
-                }
-            }
-
-            await this.repository.saveVariable(this.roomKey, key, value, isPublic, expire, this.maxExpireRoom);
-        }
-    }
-
-    private restrictTtlAccordingToLimits(ttl: number | undefined): number | undefined {
-        // Let's limit the maximum time of the TTL according to the settings.
-        if (PLAYER_VARIABLES_MAX_TTL >= 0) {
-            if (ttl === undefined) {
-                return PLAYER_VARIABLES_MAX_TTL;
-            } else {
-                return Math.min(ttl, PLAYER_VARIABLES_MAX_TTL);
-            }
-        }
-
-        return ttl;
+        return this.save(this.roomVariables, this.roomKey, key, value, isPublic, ttl, persist, context);
     }
 
     public async saveWorldVariable(
@@ -114,31 +85,49 @@ export class PlayerVariables {
         isPublic: boolean,
         ttl: number | undefined,
         persist: boolean,
+        context: WriteContext = { author: true, now: Date.now() },
     ): Promise<void> {
         if (this.worldKey === undefined || this.worldVariables === undefined) {
             // We are not part of a world. We shall fallback to the room.
-            return this.saveRoomVariable(key, value, isPublic, ttl, persist);
+            return this.saveRoomVariable(key, value, isPublic, ttl, persist, context);
         }
 
-        ttl = this.restrictTtlAccordingToLimits(ttl);
+        return this.save(this.worldVariables, this.worldKey, key, value, isPublic, ttl, persist, context);
+    }
 
-        const expire = ttl === undefined ? undefined : new Date().getTime() + ttl * 1000;
+    private async save(
+        variables: Map<string, VariableWithScope>,
+        hash: string,
+        key: string,
+        value: string,
+        isPublic: boolean,
+        ttl: number | undefined,
+        persist: boolean,
+        { author, now }: WriteContext,
+    ): Promise<void> {
+        // Keep the previous visibility until a write resolves the two scopes.
+        const other = variables === this.roomVariables ? this.worldVariables : this.roomVariables;
+        const deadline = other?.get(key)?.expiresAt;
+        if (deadline !== undefined && deadline <= now) other?.delete(key);
 
-        this.worldVariables.set(key, {
-            value,
-            isPublic,
-        });
+        const expiresAt = persist && this.isLogged ? this.expiration(ttl, now) : undefined;
+        if (value === "") {
+            variables.delete(key);
+        } else {
+            variables.set(key, { value, isPublic, expiresAt });
+        }
         this.allVariables = undefined;
-        if (persist && this.isLogged) {
-            if (this.maxExpireWorld !== undefined) {
-                if (expire === undefined) {
-                    this.maxExpireWorld = undefined;
-                } else {
-                    this.maxExpireWorld = Math.max(this.maxExpireWorld, expire);
-                }
-            }
-
-            await this.repository.saveVariable(this.worldKey, key, value, isPublic, expire, this.maxExpireWorld);
+        if (author && persist && this.isLogged) {
+            await this.repository.saveVariable(hash, key, value, isPublic, expiresAt);
         }
+    }
+
+    private expiration(ttl: number | undefined, now: number): number | undefined {
+        if (PLAYER_VARIABLES_MAX_TTL >= 0) {
+            ttl = Math.min(ttl ?? PLAYER_VARIABLES_MAX_TTL, PLAYER_VARIABLES_MAX_TTL);
+        }
+        return ttl === undefined
+            ? undefined
+            : Math.min(Number.MAX_SAFE_INTEGER, now + Math.floor(Math.max(0, ttl) * 1000));
     }
 }

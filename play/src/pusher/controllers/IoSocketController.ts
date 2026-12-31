@@ -456,7 +456,6 @@ export class IoSocketController {
                         joinSpacesPromise: new Map<SpaceName, Promise<void>>(),
                         chatID,
                         world: userData.world,
-                        currentChatRoomArea: [],
                         roomName,
                         microphoneState,
                         cameraState,

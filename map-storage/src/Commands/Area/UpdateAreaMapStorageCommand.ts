@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "util";
 import type { AreaData, AtLeast, WamFile } from "@workadventure/map-editor";
-import { AreaDataProperty, UpdateAreaCommand } from "@workadventure/map-editor";
+import { AreaDataProperties, UpdateAreaCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
 import type { HookManager } from "../../Modules/HookManager";
+import { keepAssignedChatRooms } from "../../Services/keepAssignedChatRooms";
 
 const limit = pLimit(10);
 
@@ -19,8 +20,13 @@ export class UpdateAreaMapStorageCommand extends UpdateAreaCommand {
     }
 
     public async execute(): Promise<void> {
+        if (this.newConfig.properties === undefined) {
+            return super.execute();
+        }
         const oldProperties = this.oldConfig.properties ?? [];
-        const newProperties = this.newConfig.properties ?? [];
+        AreaDataProperties.parse(this.newConfig.properties);
+        keepAssignedChatRooms(oldProperties, this.newConfig.properties);
+        const newProperties = AreaDataProperties.parse(this.newConfig.properties);
 
         const oldById = new Map(oldProperties.map((property) => [property.id, property]));
         const newById = new Map(newProperties.map((property) => [property.id, property]));
@@ -31,15 +37,9 @@ export class UpdateAreaMapStorageCommand extends UpdateAreaCommand {
             const oldProperty = oldById.get(newProperty.id);
 
             if (!oldProperty) {
-                const value = AreaDataProperty.safeParse(newProperty);
-
-                if (!value.success) {
-                    continue;
-                }
-
                 promises.push(
                     limit(async () => {
-                        await this.hookManager.fireAreaPropertyAdd(this.newConfig, value.data, this.hostname);
+                        await this.hookManager.fireAreaPropertyAdd(this.newConfig, newProperty, this.hostname);
                     }),
                 );
 

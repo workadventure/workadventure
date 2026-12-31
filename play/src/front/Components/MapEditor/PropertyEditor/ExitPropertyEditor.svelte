@@ -5,6 +5,7 @@
     import { WAMFileFormat } from "@workadventure/map-editor";
     import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
     import axios from "axios";
+    import { encodeMapPath } from "../../../../common/encodeMapPath";
     import { onboarding } from "../../../Onboarding/OnboardingAnchors";
     import { LL } from "../../../../i18n/i18n-svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -20,72 +21,85 @@
 
     let { property = $bindable(), onchange, onclose }: Props = $props();
 
-    // Key: room URL
-    let mapsUrl = $state(
-        new Map<
-            string,
-            {
-                name: string;
-                wamUrl: string | undefined;
-            }
-        >(),
-    );
+    const mapsUrl = new SvelteMap<string, { name: string; wamUrl?: string }>();
     let startAreas: string[] = $state([]);
-    function onValueChange() {
+
+    function selectedMapUrl(): string {
+        const url = property.url;
+        if (!url?.startsWith("/~/") || mapsUrl.has(url)) {
+            return url;
+        }
+        // Older local exits stored raw file names. Match the storage path without rewriting the saved URL.
+        const encoded = encodeMapPath(url);
+        return mapsUrl.has(encoded) ? encoded : url;
+    }
+
+    function selectMap(url: unknown) {
+        if (typeof url !== "string" || url === selectedMapUrl()) {
+            return;
+        }
+        property.url = url;
+        property.areaName = "";
         onchange?.();
     }
 
-    const connection = gameManager.getCurrentGameScene().connection;
-
-    async function fetchMaps(): Promise<void> {
-        const response = await gameManager.getCurrentGameScene().connection?.queryRoomsFromSameWorld();
-
-        if (response) {
-            const nextMapsUrl = new SvelteMap(mapsUrl);
-            for (const room of response) {
-                //const url = new URL(room.url);
-                nextMapsUrl.set(room.roomUrl, {
-                    name: room.name,
-                    wamUrl: room.wamUrl,
-                });
-            }
-            mapsUrl = nextMapsUrl;
-        }
-    }
-
-    async function fetchStartAreasName(): Promise<void> {
-        if (property.url == undefined || property.url == "") {
-            // Find the first map in the mapsUrl map
-            const firstMap = mapsUrl.entries().next().value;
-            if (firstMap) {
-                property.url = firstMap[0];
-                onValueChange();
-            }
-        }
-
-        if (connection) {
-            const wamUrl = mapsUrl.get(property.url)?.wamUrl;
-
-            if (!wamUrl) {
-                return;
-            }
-
-            const response = await axios.get(wamUrl);
-            const result = WAMFileFormat.safeParse(wamFileMigration.migrate(response.data));
-            if (result.success && result.data && result.data.areas) {
-                startAreas = result.data.areas
-                    .filter((area) => area.properties.find((property) => property.type === "start"))
-                    .map((area) => area.name);
-            }
+    function selectStartArea(name: unknown) {
+        if (typeof name === "string" && name !== property.areaName) {
+            property.areaName = name;
+            onchange?.();
         }
     }
 
     onMount(() => {
-        fetchMaps()
-            .then(() => {
-                return fetchStartAreasName();
+        let disposed = false;
+        const connection = gameManager.getCurrentGameScene().connection;
+        connection
+            ?.queryRoomsFromSameWorld()
+            .then((rooms) => {
+                if (disposed) {
+                    return;
+                }
+                for (const room of rooms) {
+                    mapsUrl.set(room.roomUrl, room);
+                }
+                if (!property.url && rooms.length) {
+                    property.url = rooms[0].roomUrl;
+                    onchange?.();
+                }
             })
-            .catch((e) => console.error(e));
+            .catch((error) => console.error(error));
+        return () => {
+            disposed = true;
+        };
+    });
+
+    $effect(() => {
+        const wamUrl = mapsUrl.get(selectedMapUrl())?.wamUrl;
+        startAreas = [];
+        if (!wamUrl) {
+            return;
+        }
+        const controller = new AbortController();
+        const { signal } = controller;
+        axios
+            .get(wamUrl, { signal })
+            .then((response) => {
+                if (signal.aborted) {
+                    return;
+                }
+                const result = WAMFileFormat.safeParse(wamFileMigration.migrate(response.data));
+                if (result.success) {
+                    startAreas = result.data.areas
+                        .filter((area) => area.properties.some((property) => property.type === "start"))
+                        .map((area) => area.name);
+                }
+            })
+            .catch((error) => {
+                if (!signal.aborted) {
+                    console.error(error);
+                }
+            });
+        return () => controller.abort();
     });
 </script>
 
@@ -107,19 +121,10 @@
                     id="exitMapSelector"
                     {@attach onboarding("mapEditor.exit.map")}
                     label={$LL.mapEditor.properties.exit.exitMap()}
-                    bind:value={property.url}
-                    onchange={(value: unknown) => {
-                        property.areaName = "";
-                        onValueChange();
-                        fetchStartAreasName().catch((e) => console.error(e));
-                    }}
-                    onblur={() => {
-                        onValueChange();
-                        fetchStartAreasName().catch((e) => console.error(e));
-                    }}
+                    bind:value={selectedMapUrl, selectMap}
                 >
                     {#each [...mapsUrl.entries()] as map (map[0])}
-                        <option value={map[0]} selected={map[0] === property.url}>{map[1].name}</option>
+                        <option value={map[0]}>{map[1].name}</option>
                     {/each}
                 </Select>
             </div>
@@ -129,15 +134,7 @@
                         id="startAreaNameSelector"
                         {@attach onboarding("mapEditor.exit.startArea")}
                         label={$LL.mapEditor.properties.exit.defaultStartArea()}
-                        bind:value={property.areaName}
-                        onchange={() => {
-                            onValueChange();
-                            fetchStartAreasName().catch((e) => console.error(e));
-                        }}
-                        onblur={() => {
-                            onValueChange();
-                            fetchStartAreasName().catch((e) => console.error(e));
-                        }}
+                        bind:value={() => property.areaName, selectStartArea}
                     >
                         <option value="" selected={!property.areaName}
                             >{$LL.mapEditor.properties.exit.defaultStartArea()}</option

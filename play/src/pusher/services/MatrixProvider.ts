@@ -10,11 +10,13 @@ import {
     MATRIX_ADMIN_USER,
     MATRIX_API_URI,
     MATRIX_DOMAIN,
+    REDIS_HOST,
 } from "../enums/EnvironmentVariable";
 import type { RedisClient } from "./RedisClient";
+import { SharedMatrixAreas } from "./SharedMatrixAreas";
+import { SERVER_CHAT_ID, UnconfirmedInvitationError, updateAreaRoom } from "./MatrixAreaRooms";
 import { getRedisClient } from "./RedisClient";
 
-const ADMIN_CHAT_ID = `@${MATRIX_ADMIN_USER}:${MATRIX_DOMAIN}`;
 const ACCESS_TOKEN_REDIS_KEY = `matrix-admin-access-token:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
 const ACCESS_TOKEN_LOCK_REDIS_KEY = `matrix-admin-access-token-lock:${MATRIX_DOMAIN}:${MATRIX_ADMIN_USER}`;
 const ACCESS_TOKEN_LOCK_TTL_SECONDS = 30;
@@ -34,7 +36,33 @@ type MatrixRequestConfig = InternalAxiosRequestConfig & {
     _matrixTokenRetried?: boolean;
 };
 
+/** Synapse did not apply the request. A lost or failed answer proves nothing. */
+function isRefusal(status: number | undefined): boolean {
+    return status !== undefined && status < 500 && status !== 408;
+}
+
+type PowerLevels = { users?: Record<string, number>; users_default?: number };
+
+/**
+ * One room as a URL path segment. An ID is `!` and an opaque part, which has no server name since room version 12.
+ * URL delimiters are refused even though they could be encoded: a proxy may decode them.
+ */
+function roomSegment(roomID: string): string {
+    if (!/^![^/\\?#%\p{Cc}]+$/u.test(roomID) || Buffer.byteLength(roomID) > 255) {
+        throw new Error("Invalid Matrix room ID");
+    }
+    return encodeURIComponent(roomID).replaceAll("%3A", ":");
+}
+
+function roomPath(roomID: string): string {
+    return `_matrix/client/r0/rooms/${roomSegment(roomID)}`;
+}
+
 class MatrixProvider {
+    readonly sharedAreas =
+        REDIS_HOST !== undefined && MATRIX_DOMAIN && MATRIX_API_URI
+            ? new SharedMatrixAreas(MATRIX_DOMAIN, this)
+            : undefined;
     private accessToken: string | undefined;
     private accessTokenPromise: Promise<string> | undefined;
     private roomAreaFolderName = slugify("current visited room");
@@ -277,7 +305,7 @@ class MatrixProvider {
     async kickUserFromRoom(userID: string, roomID: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_matrix/client/r0/rooms/${roomID}/kick`, {
+        const response = await axiosInstance.post(`${roomPath(roomID)}/kick`, {
             reason: "kick",
             user_id: userID,
         });
@@ -288,52 +316,102 @@ class MatrixProvider {
         }
     }
 
-    async promoteUserToModerator(userID: string, roomID: string): Promise<void> {
-        await this.ensureAdminRateLimitOverridden();
-        const axiosInstance = await this.getAxios();
-        const actualPowerLevelsResponse = await axiosInstance.get(
-            `_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`,
-        );
-
-        if (actualPowerLevelsResponse.status !== 200) {
-            throw new Error("Failed get actual powerLevels " + actualPowerLevelsResponse.status);
+    private async readLevels(client: AxiosInstance, path: string): Promise<PowerLevels> {
+        const { data } = await client.get<PowerLevels>(path);
+        if (
+            !data ||
+            typeof data !== "object" ||
+            Array.isArray(data) ||
+            (data.users != null && (typeof data.users !== "object" || Array.isArray(data.users)))
+        ) {
+            throw new Error("Invalid Matrix power levels");
         }
+        return data;
+    }
 
-        const response = await axiosInstance.put(`_matrix/client/r0/rooms/${roomID}/state/m.room.power_levels`, {
-            ...(actualPowerLevelsResponse.data ?? {}),
-            users: {
-                ...(actualPowerLevelsResponse.data.users ?? {}),
-                [userID]: 50,
+    async preparePromotion(userID: string, roomID: string) {
+        await this.ensureAdminRateLimitOverridden();
+        const path = `${roomPath(roomID)}/state/m.room.power_levels`;
+        const client = await this.getAxios();
+        const data = await this.readLevels(client, path);
+        const previous = data.users?.[userID] ?? null;
+        if ((previous ?? data.users_default ?? 0) >= 50) return undefined;
+        return {
+            previous,
+            apply: async () => {
+                try {
+                    await client.put(path, { ...data, users: { ...data.users, [userID]: 50 } });
+                } catch (error) {
+                    if (!axios.isAxiosError(error)) throw error;
+                    if (isRefusal(error.response?.status)) throw error;
+                    console.warn("Matrix promotion outcome unknown, retaining the previous power level");
+                }
             },
-        });
+        };
+    }
 
-        if (response.status === 200) {
-            return;
+    async promoteUserToModerator(userID: string, roomID: string): Promise<(() => Promise<void>) | undefined> {
+        const promotion = await this.preparePromotion(userID, roomID);
+        if (!promotion) return undefined;
+        await promotion.apply();
+        return () => this.restorePower(userID, roomID, promotion.previous);
+    }
+
+    async restorePower(userID: string, roomID: string, previous: number | null, check?: () => Promise<void>) {
+        await this.ensureAdminRateLimitOverridden();
+        const path = `${roomPath(roomID)}/state/m.room.power_levels`;
+        const client = await this.getAxios();
+        const levels = await this.readLevels(client, path);
+        if (levels.users?.[userID] !== 50) return;
+        const users = { ...levels.users };
+        if (previous === null) {
+            delete users[userID];
         } else {
-            throw new Error("Failed with status " + response.status);
+            users[userID] = previous;
+        }
+        await check?.();
+        await client.put(path, { ...levels, users });
+    }
+
+    async membershipState(userID: string, roomID: string) {
+        const client = await this.getAxios();
+        const path = `${roomPath(roomID)}/state/m.room.member/${encodeURIComponent(userID)}`;
+        try {
+            const member = await client.get<{ membership: string }>(path);
+            return member.data.membership;
+        } catch (error) {
+            // Without a membership event the user was never in the room.
+            if (axios.isAxiosError(error) && error.response?.status === 404) return "leave";
+            throw error;
         }
     }
+
     async inviteUserToRoom(userID: string, roomID: string): Promise<void> {
-        if (!roomID) {
-            console.error("roomID is undefined or null");
-            return;
-        }
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_matrix/client/r0/rooms/${roomID}/invite`, {
-            user_id: userID,
-        });
-        if (response.status === 200) {
-            return;
-        } else {
-            throw new Error("Failed with status " + response.status);
+        const room = roomPath(roomID);
+        const response = await axiosInstance
+            .post(
+                `${room}/invite`,
+                { user_id: userID },
+                { validateStatus: (status) => status === 200 || status === 403 },
+            )
+            .catch((error: unknown) => {
+                if (axios.isAxiosError(error) && isRefusal(error.response?.status)) throw error;
+                throw new UnconfirmedInvitationError("Matrix room invitation unconfirmed", { cause: error });
+            });
+        if (response.status === 403) {
+            // Another tab may already have joined. A refusal alone does not establish membership.
+            if ((await this.membershipState(userID, roomID)) !== "join") {
+                throw new Error("Matrix room invitation refused");
+            }
         }
     }
 
     async changeRoomName(roomID: string, name: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.put(`_matrix/client/r0/rooms/${roomID}/state/m.room.name`, {
+        const response = await axiosInstance.put(`${roomPath(roomID)}/state/m.room.name`, {
             name,
         });
         if (response.status === 200) {
@@ -384,7 +462,7 @@ class MatrixProvider {
 
     private async overrideRateLimitForAdminAccount() {
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_synapse/admin/v1/users/${ADMIN_CHAT_ID}/override_ratelimit`, {
+        const response = await axiosInstance.post(`_synapse/admin/v1/users/${SERVER_CHAT_ID}/override_ratelimit`, {
             message_per_second: 0,
             burst_count: 0,
         });
@@ -423,29 +501,27 @@ class MatrixProvider {
     }
 
     private async createChatFolderAreaAndSetID(): Promise<string> {
-        try {
-            const folderAreaID = await this.getChatFolderAreaID();
-            if (folderAreaID) {
-                return Promise.resolve(folderAreaID);
-            }
-        } catch (error) {
-            console.info(`Failed to get chat folder area ID, creating one ${error}`);
-        }
+        const existing = await this.getChatFolderAreaID();
+        if (existing) return existing;
 
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.post(`_matrix/client/r0/createRoom`, {
-            visibility: "public",
-            room_alias_name: this.roomAreaFolderName,
-            name: this.roomAreaFolderName,
-            creation_content: {
-                type: "m.space",
+        const response = await axiosInstance.post(
+            `_matrix/client/r0/createRoom`,
+            {
+                visibility: "public",
+                room_alias_name: this.roomAreaFolderName,
+                name: this.roomAreaFolderName,
+                creation_content: { type: "m.space" },
             },
-        });
+            { validateStatus: (status) => status === 200 || status === 400 || status === 409 },
+        );
         if (response.status === 200) {
             return response.data.room_id;
-        } else {
-            throw new Error("Failed with status " + response.status);
         }
+        // Synapse can return 400 when another server just registered the alias.
+        const winner = await this.getChatFolderAreaID();
+        if (winner) return winner;
+        throw new Error("Failed to create Matrix folder with status " + response.status);
     }
 
     private async getRoomAreaFolderID(): Promise<string> {
@@ -472,11 +548,28 @@ class MatrixProvider {
         const axiosInstance = await this.getAxios();
         const response = await axiosInstance.get(
             `_matrix/client/r0/directory/room/%23${this.roomAreaFolderName}:${MATRIX_DOMAIN}`,
+            { validateStatus: (status) => status === 200 || status === 404 },
         );
-        if (response.status === 200) {
-            return Promise.resolve(response.data.room_id);
-        } else {
-            return Promise.resolve(undefined);
+        if (response.status === 404) return undefined;
+        const id = response.data?.room_id;
+        if (typeof id !== "string" || !id) throw new Error("Missing Matrix folder ID");
+        return id;
+    }
+
+    /** A stored room ID needs a current link from the server account in the area folder. */
+    async requireAreaRoom(roomID: string): Promise<void> {
+        const child = roomSegment(roomID);
+        await this.ensureAdminRateLimitOverridden();
+        const folder = this.roomAreaFolderID ?? (await this.getChatFolderAreaID());
+        if (!folder) throw new Error("Missing Matrix area folder");
+        this.roomAreaFolderID = folder;
+        const client = await this.getAxios();
+        const { data } = await client.get<{ sender?: string; content?: { via?: unknown } }>(
+            `${roomPath(folder)}/state/m.space.child/${child}?format=event`,
+        );
+        const via = data?.content?.via;
+        if (!MATRIX_DOMAIN || data?.sender !== SERVER_CHAT_ID || !Array.isArray(via) || !via.includes(MATRIX_DOMAIN)) {
+            throw new Error("Missing Matrix area room registration");
         }
     }
 
@@ -494,7 +587,7 @@ class MatrixProvider {
 
         const axiosInstance = await this.getAxios();
         const response = await axiosInstance.put(
-            `_matrix/client/r0/rooms/${roomAreaFolderID}/state/m.space.child/${roomID}`,
+            `${roomPath(roomAreaFolderID)}/state/m.space.child/${roomSegment(roomID)}`,
             roomLinkContent,
         );
         if (response.status === 200) {
@@ -505,35 +598,34 @@ class MatrixProvider {
     }
 
     async deleteRoom(roomID: string): Promise<void> {
-        await this.kickAllUsersFromRoom(roomID);
-        return this.kickUserFromRoom(ADMIN_CHAT_ID, roomID);
+        const remove = async () => {
+            await this.kickAllUsersFromRoom(roomID);
+            await this.kickUserFromRoom(SERVER_CHAT_ID, roomID);
+        };
+        if (this.sharedAreas) return this.sharedAreas.deleteRoom(roomID, remove);
+        await updateAreaRoom(roomID, async (members) => {
+            await remove();
+            members.clear();
+        });
     }
 
     async kickAllUsersFromRoom(roomID: string): Promise<void> {
         await this.ensureAdminRateLimitOverridden();
         const axiosInstance = await this.getAxios();
-        const response = await axiosInstance.get(`_matrix/client/r0/rooms/${roomID}/members`);
+        const response = await axiosInstance.get(`${roomPath(roomID)}/members`);
 
         if (response.status !== 200) {
             throw new Error(`Failed to fetch members for room: ${roomID}`);
         }
 
-        const kickMembersPromises = response.data.chunk.reduce(
-            (acc: Promise<void>[], currentMember: { state_key: string; content: { membership: string } }) => {
-                if (currentMember.state_key !== ADMIN_CHAT_ID && currentMember.content.membership !== "join") {
-                    acc.push(limit(() => this.kickUserFromRoom(currentMember.state_key, roomID)));
-                }
-                return acc;
-            },
-            [],
-        );
-        try {
-            await Promise.all(kickMembersPromises);
-            return;
-        } catch (e) {
-            console.error("Failed to kick all user", e);
-            return;
-        }
+        const active = new Set(["join", "invite", "knock"]);
+        const members: { state_key: string; content: { membership: string } }[] = response.data.chunk;
+        const removals = members
+            .filter((member) => member.state_key !== SERVER_CHAT_ID && active.has(member.content.membership))
+            .map((member) => limit(() => this.kickUserFromRoom(member.state_key, roomID)));
+        const results = await Promise.allSettled(removals);
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) throw failure.reason;
     }
 }
 

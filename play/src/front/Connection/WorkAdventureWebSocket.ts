@@ -107,10 +107,11 @@ export class WorkAdventureWebSocket {
         this.reconnectAttempted = false;
         this.reconnectAttempt = 0;
         this.reconnectStartedAt = undefined;
+        // Actions can be queued while the first handshake or a replacement is in progress.
+        for (const { payload } of this.outgoingMessagesStore.getAll()) {
+            this.socket.send(payload);
+        }
         if (isReconnection) {
-            for (const { payload } of this.outgoingMessagesStore.getAll()) {
-                this.socket.send(payload);
-            }
             this._reconnectingStream.next(false);
             analyticsClient.trackAdminEvent("websocket.reconnected");
         }

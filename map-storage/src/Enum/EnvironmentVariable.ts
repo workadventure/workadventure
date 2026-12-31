@@ -1,6 +1,6 @@
-import { EnvironmentVariables } from "./EnvironmentVariableValidator";
+import { ValidatedEnvironmentVariables } from "./EnvironmentVariableValidator";
 
-const envChecking = EnvironmentVariables.safeParse(process.env);
+const envChecking = ValidatedEnvironmentVariables.safeParse(process.env);
 
 // Will break the process if an error happens
 if (!envChecking.success) {

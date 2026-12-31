@@ -1,4 +1,5 @@
 import fs from "fs";
+import type { ServerResponse } from "node:http";
 import type { Application } from "express";
 import express from "express";
 import Mustache from "mustache";
@@ -95,49 +96,25 @@ export class LocalFrontAssets implements FrontAssets {
                 ".odf",
             ],
             etag: true,
-            maxAge: "15d",
+            setHeaders(res: ServerResponse, _path: string, stat: fs.Stats) {
+                const headers = res.req.headers;
+                const validator = headers["if-range"];
+                if (headers.range && validator !== undefined && validator !== stat.mtime.toUTCString()) {
+                    // send accepts weak ETags and later dates. Mark a mismatch stale before it evaluates If-Range.
+                    headers["if-range"] = "invalid";
+                }
+            },
         };
 
-        app.use(
-            "/assets",
-            express.static(this.publicPath + "/assets", {
-                ...staticOptions,
-                // Vite content-hashes everything under /assets, so the CDN edge may keep it forever.
-                maxAge: "1y",
-                immutable: true,
-            }),
-        );
+        const files = (mount: string, maxAge: string, immutable = false) =>
+            express.static(this.publicPath + mount, { ...staticOptions, maxAge, immutable });
 
-        app.use(
-            "/resources",
-            express.static(this.publicPath + "/resources", {
-                ...staticOptions,
-                maxAge: "1d",
-            }),
-        );
-
-        app.use(
-            "/static",
-            express.static(this.publicPath + "/static", {
-                ...staticOptions,
-                maxAge: "1d",
-            }),
-        );
-
-        app.use(
-            "/collections",
-            express.static(this.publicPath + "/collections", {
-                ...staticOptions,
-                maxAge: "1d",
-            }),
-        );
-
-        app.use(
-            express.static(this.publicPath, {
-                ...staticOptions,
-                maxAge: "1h",
-            }),
-        );
+        // Vite hashes files under /assets, so the CDN can keep them for a year.
+        app.use("/assets", files("/assets", "1y", true));
+        for (const mount of ["/resources", "/static", "/collections"]) {
+            app.use(mount, files(mount, "1d"));
+        }
+        app.use(files("", "1h"));
     }
 }
 

@@ -69,14 +69,9 @@ export class PusherRoomSocketController {
 
     public constructor(private readonly app: TemplatedApp) {}
 
-    private getOrCreateWrapper(rawSocket: RawSocket): PusherWebSocket {
-        const existingWrapper = this.wrappersBySocket.get(rawSocket);
-        if (existingWrapper) {
-            return existingWrapper;
-        }
-        const wrapper = new PusherWebSocket(rawSocket);
-        this.wrappersBySocket.set(rawSocket, wrapper);
-        return wrapper;
+    private currentWrapper(rawSocket: RawSocket): PusherWebSocket | undefined {
+        const wrapper = this.wrappersBySocket.get(rawSocket);
+        return wrapper?.isCurrentTransport(rawSocket) && !wrapper.isDisconnecting() ? wrapper : undefined;
     }
 
     private internalErrorData(details: string): UpgradeFailedData {
@@ -310,7 +305,8 @@ export class PusherRoomSocketController {
                         return;
                     }
 
-                    const socket = this.getOrCreateWrapper(rawSocket);
+                    const socket = new PusherWebSocket(rawSocket);
+                    this.wrappersBySocket.set(rawSocket, socket);
                     if (connectionId !== undefined) {
                         this.clearRetentionTimeout(connectionId);
                         this.retainedByConnectionId.set(connectionId, socket);
@@ -328,7 +324,10 @@ export class PusherRoomSocketController {
                 }
 
                 const rawSocket = ws as unknown as RawSocket;
-                const socket = this.getOrCreateWrapper(rawSocket);
+                const socket = this.currentWrapper(rawSocket);
+                if (!socket) {
+                    return;
+                }
 
                 let message;
                 try {
@@ -352,11 +351,7 @@ export class PusherRoomSocketController {
                 }
 
                 const rawSocket = ws as unknown as RawSocket;
-                const socket = this.getOrCreateWrapper(rawSocket);
-                if (!socket.isCurrentTransport(rawSocket)) {
-                    return;
-                }
-                socket.handleDrain();
+                this.currentWrapper(rawSocket)?.handleDrain();
             },
             close: (ws, code, message) => {
                 const socketData = ws.getUserData();

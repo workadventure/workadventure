@@ -6,21 +6,48 @@ Expand the name of the chart.
 {{- end }}
 
 {{/*
-Create a default fully qualified app name.
-We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
-If release name contains chart name it will be used as a full name.
+Reserve eleven characters for the -mapstorage and -moderation Service suffixes.
+Keep distinct releases with a common prefix separate after shortening.
 */}}
 {{- define "workadventure.fullname" -}}
-{{- if .Values.fullnameOverride }}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
-{{- else }}
 {{- $name := default .Chart.Name .Values.nameOverride }}
-{{- if contains $name .Release.Name }}
-{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- $full := .Release.Name }}
+{{- if not (contains $name $full) }}
+{{- $full = printf "%s-%s" $full $name }}
+{{- end }}
+{{- $full = default $full .Values.fullnameOverride | trimSuffix "-" }}
+{{- if gt (len $full) 52 }}
+{{- printf "%s-%s" (trunc 43 $full | trimSuffix "-") (sha256sum $full | trunc 8) }}
 {{- else }}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- $full }}
 {{- end }}
 {{- end }}
+
+{{- /* Ingress NGINX uses regex locations for every path on a host with rewrites. */ -}}
+{{- define "workadventure.nginxRegex" -}}
+{{- $ingress := .Values.ingress -}}
+{{- $annotations := $ingress.annotationsPath | default dict -}}
+{{- if and (not $ingress.traefikStripPrefix) (ne $ingress.className "traefik")
+    (or (get $annotations "nginx.ingress.kubernetes.io/rewrite-target")
+        (eq (toString (get $annotations "nginx.ingress.kubernetes.io/use-regex")) "true")) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{- define "workadventure.preservedPathAnnotations" -}}
+{{- omit (.Values.ingress.annotationsPath | default dict) "nginx.ingress.kubernetes.io/use-regex" "nginx.ingress.kubernetes.io/rewrite-target" | toYaml -}}
+{{- end }}
+
+{{- define "workadventure.pathAnnotations" -}}
+{{- if .Values.ingress.traefikStripPrefix -}}
+{{- $annotations := include "workadventure.preservedPathAnnotations" . | fromYaml -}}
+{{- $key := "traefik.ingress.kubernetes.io/router.middlewares" -}}
+{{- $strip := printf "%s-%s-strip@kubernetescrd" .Release.Namespace (include "workadventure.fullname" .) -}}
+{{- $_ := set $annotations $key (join "," (compact (list (get $annotations $key) $strip))) -}}
+{{- toYaml $annotations -}}
+{{- else -}}
+{{- .Values.ingress.annotationsPath | default dict | toYaml -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -208,4 +235,79 @@ https://{{ .Values.domainName }}/maps
 {{- with .Values.imageCredentials }}
 {{- printf "{\"auths\":{\"%s\":{\"username\":\"%s\",\"password\":\"%s\",\"email\":\"%s\",\"auth\":\"%s\"}}}" (required "imageCredentials.registry is required when imageCredentials.enabled = true" .registry) (required "imageCredentials.username is required when imageCredentials.enabled = true" .username) (required "imageCredentials.password is required when imageCredentials.enabled = true" .password) (required "imageCredentials.email is required when imageCredentials.enabled = true" .email) (printf "%s:%s" .username  (required "imageCredentials.password is required when imageCredentials.enabled = true" .password) | b64enc) | b64enc }}
 {{- end }}
+{{- end }}
+
+{{- define "workadventure.livekitEnv" -}}
+{{- if .Values.livekit.enabled -}}
+{{- $env := merge (dict) .Values.commonEnv .Values.back.env .Values.commonSecretEnv .Values.back.secretEnv -}}
+{{- if .Values.server.enabled -}}
+{{- $env = merge $env .Values.play.env .Values.play.secretEnv .Values.mapstorage.env .Values.mapstorage.secretEnv -}}
+{{- end -}}
+{{- range $key := list "LIVEKIT_API_KEY" "LIVEKIT_API_SECRET" }}
+{{- if not (hasKey $env $key) }}
+- name: {{ $key }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "workadventure.livekitCredentialsSecretName" $ }}
+      key: {{ $key }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "workadventure.mapStorageInit" -}}
+initContainers:
+  - name: mapstorage-init
+    image: busybox
+    securityContext:
+      {{- toYaml .Values.mapstorage.securityContext | nindent 6 }}
+    command: ["/bin/sh", "-c"]
+    args:
+      - |
+        chown -R 1000:1000 /maps
+    volumeMounts:
+      - name: mapstorage
+        mountPath: /maps
+{{- end }}
+
+{{- /* The entries of one list setting (field) for the play pod. With server.enabled that pod replaces the back and
+map-storage ones, so it takes their entries too. Kubernetes requires a distinct key: entries that share it must be equal. */ -}}
+{{- define "workadventure.playPodEntries" -}}
+{{- $values := .context.Values -}}
+{{- $entries := dict -}}
+{{- $order := list -}}
+{{- range $component := ternary (list $values.back $values.mapstorage $values.play) (list $values.play) $values.server.enabled -}}
+{{- range $entry := include "common.tplvalues.render" (dict "value" (get $component $.field) "context" $.context) | fromYamlArray -}}
+{{- $id := get $entry $.key -}}
+{{- if not (hasKey $entries $id) -}}
+{{- $_ := set $entries $id $entry -}}
+{{- $order = append $order $entry -}}
+{{- else if not (deepEqual $entry (get $entries $id)) -}}
+{{- fail (printf "Two different %s entries of the play pod have the %s %s. With server.enabled it also takes the back and mapstorage entries." $.field $.key $id) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $order -}}
+{{- end }}
+
+{{- /* The Rust server image contains no front. Settings in an external ConfigMap or Secret cannot be checked here. */ -}}
+{{- define "workadventure.requireFrontSource" -}}
+{{- $sources := list "ASSETS_INTERNAL_URL" "ASSETS_URL" "FRONT_ASSETS_DIRECTORY" -}}
+{{- $found := .Values.front.enabled -}}
+{{- $settings := list .Values.commonEnv .Values.commonSecretEnv -}}
+{{- range $component := list .Values.back .Values.mapstorage .Values.play -}}
+{{- $found = or $found $component.externalConfigMapName $component.externalSecretName -}}
+{{- $settings = concat $settings (list $component.env $component.secretEnv) -}}
+{{- range $entry := include "common.tplvalues.render" (dict "value" $component.extraEnvVars "context" $) | fromYamlArray -}}
+{{- $found = or $found (has $entry.name $sources) -}}
+{{- end -}}
+{{- end -}}
+{{- range $env := $settings -}}
+{{- range $source := $sources -}}
+{{- $found = or $found (get ($env | default dict) $source) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $found -}}
+{{- fail "server.enabled requires a front source: set front.enabled, or ASSETS_INTERNAL_URL in play.env" -}}
+{{- end -}}
 {{- end }}

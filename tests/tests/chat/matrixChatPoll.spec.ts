@@ -3,47 +3,31 @@ import { resetWamMaps } from "../utils/map-editor/uploader";
 import Map from "../utils/map";
 import { oidcMatrixUserLogin, oidcMemberTagLogin } from "../utils/oidc";
 import { getPage } from "../utils/auth";
-import { matrix_domain } from "../utils/urls";
 import ChatUtils from "./chatUtils";
 
 test.setTimeout(120000);
 
-const MEMBER1_MATRIX_USER_ID = `@alice.doe:${matrix_domain}`;
-
-async function openFreshMatrixRoom(page: Page, roomName: string, invitedUsers: string[] = []) {
+async function openFreshMatrixRoom(page: Page, roomName: string, invitee?: string) {
     await ChatUtils.openChat(page);
     await ChatUtils.openCreateRoomDialog(page);
     await page.getByTestId("createRoomName").fill(roomName);
 
-    const usersInput = page.getByPlaceholder("Search for people…");
-    if (invitedUsers.length === 0) {
-        await usersInput.click();
-        await usersInput.press("Enter");
-    } else {
-        for (const invitedUser of invitedUsers) {
-            await usersInput.fill(invitedUser);
-            await usersInput.press("Enter");
-        }
+    if (invitee) {
+        const form = page.getByTestId("createRoomView");
+        await form.getByPlaceholder("Search for people…").fill(invitee);
+        await form.getByText(`(${invitee})`).click();
     }
 
     await page.getByTestId("createRoomButton").click();
-    await page.getByText(roomName).click();
+    await expect(page.getByTestId("roomName")).toHaveText(roomName);
 }
 
-async function openExistingMatrixRoom(page: Page, roomName: string) {
-    await ChatUtils.openChat(page);
-
-    const invitedRoom = page.getByTestId("userInvitation").filter({ hasText: roomName });
-    const joinedRoom = page.getByTestId(roomName);
-
-    if (await invitedRoom.isVisible({ timeout: 60_000 }).catch(() => false)) {
-        await invitedRoom.getByTestId("acceptInvitationButton").click();
-    } else {
-        await expect(joinedRoom).toBeVisible({ timeout: 60_000 });
-        await joinedRoom.click();
-    }
-
-    await expect(page.getByTestId("roomName")).toHaveText(roomName, { timeout: 60_000 });
+async function expectMessageDelivery(sender: Page, recipient: Page, message: string) {
+    const timeline = sender.getByTestId("roomTimeline");
+    await timeline.getByTestId("messageInput").fill(message);
+    await timeline.getByTestId("sendMessageButton").click();
+    const received = recipient.getByTestId("roomTimeline").locator("li[data-event-id]", { hasText: message });
+    await expect(received).toBeVisible({ timeout: 60_000 });
 }
 
 async function createPoll(
@@ -169,13 +153,6 @@ test.describe("Matrix chat polls @oidc @matrix @nowebkit", () => {
     });
 
     test("should synchronize poll votes between two participants", async ({ browser }) => {
-        test.fixme(
-            true,
-            "Flaky on heavily-loaded CI shards since the matrix-js-sdk 41 upgrade: the m.poll.start " +
-                "event is not delivered to the joining participant's /sync within the timeout under load " +
-                "(passes locally and on lighter shards, e.g. mobilechromium). Client-side poll handling is " +
-                "correct; this is a sync-delivery latency issue. Quarantined and tracked separately.",
-        );
         await using alicePage = await getPage(browser, "Alice", Map.url("empty"));
         await oidcMatrixUserLogin(alicePage);
         await moveAwayFromProximityChat(alicePage, 0, 0);
@@ -184,9 +161,19 @@ test.describe("Matrix chat polls @oidc @matrix @nowebkit", () => {
         await oidcMemberTagLogin(bobPage);
         await moveAwayFromProximityChat(bobPage, 8 * 32, 8 * 32);
 
+        await ChatUtils.openChat(bobPage);
+        const bobId = await bobPage.waitForFunction(() => localStorage.getItem("matrixUserId") ?? "");
         const roomName = ChatUtils.getRandomName();
-        await openFreshMatrixRoom(alicePage, roomName, [MEMBER1_MATRIX_USER_ID]);
-        await openExistingMatrixRoom(bobPage, roomName);
+        await openFreshMatrixRoom(alicePage, roomName, await bobId.jsonValue());
+
+        const invitation = bobPage.getByTestId("userInvitation").filter({ hasText: roomName });
+        const accept = invitation.getByTestId("acceptInvitationButton");
+        await accept.or(bobPage.getByTestId(roomName)).click({ timeout: 60_000 });
+        await expect(bobPage.getByTestId("roomName")).toHaveText(roomName, { timeout: 60_000 });
+
+        // A room header can appear before the joining client receives live events. Check both timelines.
+        await expectMessageDelivery(bobPage, alicePage, "Are we ready to vote?");
+        await expectMessageDelivery(alicePage, bobPage, "Ready to vote.");
 
         await createPoll(alicePage, {
             question: "Which day works best?",
@@ -198,6 +185,8 @@ test.describe("Matrix chat polls @oidc @matrix @nowebkit", () => {
         await voteForAnswer(alicePage, "Monday");
         await expectParticipantsCount(alicePage, 1);
         await expectPollResult(alicePage, "Monday", 1, 100);
+        await expectParticipantsCount(bobPage, 1);
+        await expect(bobPage.getByTestId("pollCard")).not.toContainText("1 (100%)");
 
         await voteForAnswer(bobPage, "Tuesday");
         await expectParticipantsCount(bobPage, 2);

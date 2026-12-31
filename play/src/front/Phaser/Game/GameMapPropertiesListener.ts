@@ -3,7 +3,6 @@ import * as Sentry from "@sentry/svelte";
 import type { ITiledMapLayer, ITiledMapObject } from "@workadventure/tiled-map-type-guard";
 import type { AreaData, AreaDataProperties } from "@workadventure/map-editor";
 import { GameMapProperties } from "@workadventure/map-editor";
-import { Jitsi } from "@workadventure/shared-utils";
 import { getSpeakerMegaphoneAreaName } from "@workadventure/map-editor/src/Utils";
 import { z } from "zod";
 import { scriptUtils } from "../../Api/ScriptUtils";
@@ -13,8 +12,6 @@ import { ON_ACTION_TRIGGER_BUTTON, ON_ACTION_TRIGGER_ENTER, ON_ICON_TRIGGER_BUTT
 import type { CoWebsite } from "../../WebRtc/CoWebsite/CoWebsite";
 import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
 import { bbbFactory } from "../../WebRtc/BBBFactory";
-import { JITSI_PRIVATE_MODE, JITSI_URL } from "../../Enum/EnvironmentVariable";
-import { JitsiCoWebsite } from "../../WebRtc/CoWebsite/JitsiCoWebsite";
 import {
     audioManagerFileStore,
     audioManagerVisibilityStore,
@@ -23,13 +20,11 @@ import {
 import { iframeListener } from "../../Api/IframeListener";
 import { Room } from "../../Connection/Room";
 import { LL } from "../../../i18n/i18n-svelte";
-import { inBbbStore, inJitsiStore, inOpenWebsite, isSpeakerStore, silentStore } from "../../Stores/MediaStore";
-import { jitsiMeetingEnded, jitsiMeetingStarted } from "../../WebRtc/JitsiMeetingAnalytics";
+import { inOpenWebsite, isSpeakerStore, silentStore } from "../../Stores/MediaStore";
 import { currentLiveStreamingSpaceStore } from "../../Stores/MegaphoneStore";
 
 import type { Area } from "../Entity/Area";
 import { popupStore } from "../../Stores/PopupStore";
-import PopUpJitsi from "../../Components/PopUp/PopUpJitsi.svelte";
 import PopUpTab from "../../Components/PopUp/PopUpTab.svelte";
 import PopUpCowebsite from "../../Components/PopUp/PopupCowebsite.svelte";
 import { touchScreenManager } from "../../Touch/TouchScreenManager";
@@ -49,6 +44,7 @@ export interface OpenCoWebsite {
 export type ITiledPlace = Omit<ITiledMapLayer | ITiledMapObject, "id"> & { id?: string | number };
 
 export class GameMapPropertiesListener {
+    private bbbJoin?: AbortController;
     private areasPropertiesListener: AreasPropertiesListener;
 
     /**
@@ -147,183 +143,41 @@ export class GameMapPropertiesListener {
             }
         });
 
-        // Jitsi room
         this.gameMapFrontWrapper.onPropertyChange(GameMapProperties.JITSI_ROOM, (newValue, oldValue, allProps) => {
+            const handler = this.scene.jitsiRoomHandler;
             if (newValue === undefined || newValue !== oldValue) {
-                popupStore.removePopup("jitsi");
-                // TODO: this is the old new way of doing popups
-                /*this.scene.CurrentPlayer.destroyText("jitsi");
-                const callback = this.actionTriggerCallback.get("jitsi");
-                if (callback) {
-                    this.scene.userInputManager.removeSpaceEventListener(callback);
-                    this.actionTriggerCallback.delete("jitsi");
-                }*/
-                /**
-                 * @DEPRECATED - This is the old way to show trigger message
-                layoutManagerActionStore.removeAction("jitsi");
-                */
-                coWebsites.keepOnly((coWebsite) => !(coWebsite instanceof JitsiCoWebsite));
-                inJitsiStore.set(false);
-                jitsiMeetingEnded();
-                if (newValue === undefined) {
-                    return;
-                }
+                handler.onLeave();
             }
-            const openJitsiRoomFunction = async () => {
-                const roomName = Jitsi.slugifyJitsiRoomName(
-                    newValue.toString(),
-                    this.scene.roomUrl,
-                    allProps.has(GameMapProperties.JITSI_NO_PREFIX),
-                );
-                const isJitsiUrl = z.string().optional().safeParse(allProps.get(GameMapProperties.JITSI_URL));
-                let jitsiUrl = isJitsiUrl.success ? isJitsiUrl.data : undefined;
-
-                const isJitsiWidth = z
-                    .number()
-                    .min(1)
-                    .max(100)
-                    .default(50)
-                    .optional()
-                    .safeParse(allProps.get(GameMapProperties.JITSI_WIDTH));
-                const jitsiWidth = isJitsiWidth.success ? isJitsiWidth.data : 50;
-
-                let jwt: string | undefined;
-                if (JITSI_PRIVATE_MODE && !jitsiUrl) {
-                    if (!this.scene.connection) {
-                        console.info("Cannot connect to Jitsi. No connection to Pusher server.");
-                        return;
-                    }
-                    const answer = await this.scene.connection.queryJitsiJwtToken(roomName);
-                    jwt = answer.jwt;
-                    jitsiUrl = answer.url;
-                }
-
-                let domain = jitsiUrl || JITSI_URL;
-                if (domain === undefined) {
-                    throw new Error("Missing JITSI_URL environment variable or jitsiUrl parameter in the map.");
-                }
-                if (!domain.startsWith("http")) {
-                    domain = "https://" + domain;
-                }
-
-                inJitsiStore.set(true);
-                jitsiMeetingStarted(roomName);
-
-                const isJitsiConfig = z.string().optional().safeParse(allProps.get(GameMapProperties.JITSI_CONFIG));
-                const isJitsiInterfaceConfig = z
-                    .string()
-                    .optional()
-                    .safeParse(allProps.get(GameMapProperties.JITSI_INTERFACE_CONFIG));
-
-                const jitsiConfig = this.safeParseJSONstring(
-                    isJitsiConfig.success ? isJitsiConfig.data : undefined,
-                    GameMapProperties.JITSI_CONFIG,
-                );
-
-                const jitsiInterfaceConfig = this.safeParseJSONstring(
-                    isJitsiInterfaceConfig.success ? isJitsiInterfaceConfig.data : undefined,
-                    GameMapProperties.JITSI_INTERFACE_CONFIG,
-                );
-
-                const isJitsiClosable = z
-                    .boolean()
-                    .optional()
-                    .safeParse(allProps.get(GameMapProperties.JITSI_CLOSABLE));
-                const jitsiClosable = isJitsiClosable.success ? isJitsiClosable.data : true;
-
-                const isJitsiRoomAdminTag = z.string().safeParse(allProps.get(GameMapProperties.JITSI_ADMIN_ROOM_TAG));
-
-                const jitsiRoomAdminTag = isJitsiRoomAdminTag.success ? isJitsiRoomAdminTag.data : null;
-
-                const coWebsite = new JitsiCoWebsite(
-                    new URL(domain),
-                    jitsiWidth,
-                    jitsiClosable,
-                    roomName,
-                    gameManager.getPlayerName() ?? "unknown",
-                    jwt,
-                    jitsiConfig,
-                    jitsiInterfaceConfig,
-                    jitsiRoomAdminTag,
-                );
-
-                coWebsites.add(coWebsite);
-
-                // coWebsiteManager.loadCoWebsite(coWebsite);
-
-                // .catch((err) => {
-                //     console.error(err);
-                // });
-
-                analyticsClient.trackAdminEvent("meeting.area_entered", {
-                    roomId: this.scene.roomUrl,
-                    meetingProvider: "jitsi",
-                });
-
-                popupStore.removePopup("jitsi");
-                // TODO: this is the old new way of doing popups
-                /*this.scene.CurrentPlayer.destroyText("jitsi");
-                const callback = this.actionTriggerCallback.get("jitsi");
-                if (callback) {
-                    this.scene.userInputManager.removeSpaceEventListener(callback);
-                    this.actionTriggerCallback.delete("jitsi");
-                }*/
-                /**
-                 * @DEPRECATED - This is the old way to show trigger message
-                layoutManagerActionStore.removeAction("jitsi");
-                */
+            if (newValue === undefined) {
+                return;
+            }
+            const text = (key: GameMapProperties) => {
+                const value = allProps.get(key);
+                return typeof value === "string" ? value : undefined;
             };
-
-            const jitsiTriggerValue = allProps.get(GameMapProperties.JITSI_TRIGGER);
-            const forceTrigger = localUserStore.getForceCowebsiteTrigger();
-            if (forceTrigger || jitsiTriggerValue === ON_ACTION_TRIGGER_BUTTON) {
-                let message = allProps.get(GameMapProperties.JITSI_TRIGGER_MESSAGE);
-                if (message === undefined) {
-                    message = touchScreenManager.detectPrimaryTouchDevice()
-                        ? get(LL).trigger.mobile.jitsiRoom()
-                        : get(LL).trigger.jitsiRoom();
-                }
-
-                popupStore.addPopup(
-                    PopUpJitsi,
-                    {
-                        message: message,
-                        click: () => {
-                            openJitsiRoomFunction().catch((e) => console.error(e));
-                        },
-                        userInputManager: this.scene.userInputManager,
-                    },
-                    "jitsi",
-                );
-                // TODO: this is the old new way of doing popups
-                // Create callback and play text message
-                /*const callback = () => {
-                    openJitsiRoomFunction().catch((e) => console.error(e));
-                    this.scene.CurrentPlayer.destroyText("jitsi");
-                    this.scene.userInputManager.removeSpaceEventListener(callback);
-                    this.actionTriggerCallback.delete("jitsi");
-                };
-                this.scene.CurrentPlayer.playText("jitsi", `${message}`, -1, callback);
-                this.scene.userInputManager?.addSpaceEventListener(callback);
-                this.actionTriggerCallback.set("jitsi", callback);*/
-
-                /**
-                 * @DEPRECATED - This is the old way to show trigger message
-                layoutManagerActionStore.addAction({
-                    uuid: "jitsi",
-                    type: "message",
-                        message: message,
-                        click: () => {
-                            openJitsiRoomFunction().catch((e) => console.error(e));
-                        },
-                        userInputManager: this.scene.userInputManager,
-                    },
-                    "jitsi"
-                );
-                 */
-            } else {
-                openJitsiRoomFunction().catch((e) => console.error(e));
-            }
+            const width = z.number().min(1).max(100).optional().safeParse(allProps.get(GameMapProperties.JITSI_WIDTH));
+            const closable = allProps.get(GameMapProperties.JITSI_CLOSABLE);
+            handler.onEnter({
+                roomName: newValue.toString(),
+                noPrefix: allProps.has(GameMapProperties.JITSI_NO_PREFIX),
+                jitsiUrl: text(GameMapProperties.JITSI_URL),
+                width: width.success ? width.data : 50,
+                closable: typeof closable === "boolean" ? closable : undefined,
+                jitsiRoomAdminTag: text(GameMapProperties.JITSI_ADMIN_ROOM_TAG),
+                jitsiRoomConfig: this.safeParseJSONstring(
+                    text(GameMapProperties.JITSI_CONFIG),
+                    GameMapProperties.JITSI_CONFIG,
+                ),
+                jitsiInterfaceConfig: this.safeParseJSONstring(
+                    text(GameMapProperties.JITSI_INTERFACE_CONFIG),
+                    GameMapProperties.JITSI_INTERFACE_CONFIG,
+                ),
+                trigger:
+                    allProps.get(GameMapProperties.JITSI_TRIGGER) === ON_ACTION_TRIGGER_BUTTON
+                        ? ON_ACTION_TRIGGER_BUTTON
+                        : undefined,
+                triggerMessage: text(GameMapProperties.JITSI_TRIGGER_MESSAGE),
+            });
         });
 
         this.gameMapFrontWrapper.onPropertyChange(GameMapProperties.BBB_MEETING, (newValue, oldValue, allProps) => {
@@ -340,27 +194,20 @@ export class GameMapPropertiesListener {
                  * @DEPRECATED - This is the old way to show trigger message
                 layoutManagerActionStore.removeAction("bbbMeeting");
                 */
-                inBbbStore.set(false);
-                bbbFactory.setStopped(true);
-                bbbFactory.stop();
-                if (newValue === undefined) {
-                    return;
-                }
             }
-            inBbbStore.set(true);
-            bbbFactory.setStopped(false);
+            this.bbbJoin?.abort();
+            if (typeof newValue !== "string" || !newValue) return;
+            this.bbbJoin = new AbortController();
+            const properties = new Map(allProps);
             bbbFactory
-                .parametrizeMeetingId(newValue as string)
-                .then((hashedMeetingId) => {
-                    if (this.scene.connection === undefined) {
-                        throw new Error("No more connection to open BBB");
-                    }
-                    return this.scene.connection.queryBBBMeetingUrl(hashedMeetingId, allProps);
-                })
-
-                .then((bbbAnswer) => {
-                    bbbFactory.start(bbbAnswer.clientURL);
-                })
+                .join(
+                    newValue,
+                    (id) => {
+                        if (!this.scene.connection) throw new Error("No more connection to open BBB");
+                        return this.scene.connection.queryBBBMeetingUrl(id, properties);
+                    },
+                    this.bbbJoin.signal,
+                )
                 .catch((e) => console.error(e));
         });
 
@@ -654,7 +501,7 @@ export class GameMapPropertiesListener {
             // Check URl and get the correct one
             let urlStr = openWebsiteProperty ?? "";
             try {
-                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "");
+                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "", "iframe");
             } catch (e) {
                 console.error("Error on getWebsiteUrl: ", e);
             }
@@ -732,7 +579,7 @@ export class GameMapPropertiesListener {
             // Check URl and get the correct one
             let urlStr = openWebsiteProperty ?? "";
             try {
-                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "");
+                urlStr = scriptUtils.getWebsiteUrl(openWebsiteProperty ?? "", "iframe");
             } catch (e) {
                 console.error("Error on getWebsiteUrl: ", e);
             }
@@ -988,6 +835,8 @@ export class GameMapPropertiesListener {
      * Must be called when the GameMapPropertiesListener is no longer needed to prevent memory leaks.
      */
     public destroy(): void {
+        this.scene.jitsiRoomHandler.cancelPendingJoin();
+        this.bbbJoin?.abort();
         // Destroy the areas properties listener
         this.areasPropertiesListener.destroy();
 

@@ -1,33 +1,51 @@
 import { coWebsites } from "../Stores/CoWebsiteStore";
+import { inBbbStore } from "../Stores/MediaStore";
 import { BBBCoWebsite } from "./CoWebsite/BBBCoWebsite";
 
 class BBBFactory {
-    private stopped = false;
+    private current?: symbol;
 
-    public start(clientURL: string) {
-        // Check if the meeting was stopped before we received the event
-        if (this.isStopped()) {
-            return;
+    public async join(
+        meetingId: string,
+        query: (id: string) => Promise<{ clientURL: string }>,
+        signal: AbortSignal,
+    ): Promise<void> {
+        if (signal.aborted) return;
+        const attempt = Symbol();
+        this.current = attempt;
+        const clearAvailability = () => {
+            if (this.current !== attempt) return;
+            this.current = undefined;
+            inBbbStore.set(false);
+        };
+        const leave = () => {
+            if (this.current !== attempt) return;
+            clearAvailability();
+            coWebsites.keepOnly((site) => !(site instanceof BBBCoWebsite));
+        };
+        signal.addEventListener("abort", leave, { once: true });
+        inBbbStore.set(true);
+        try {
+            const id = await this.parametrizeMeetingId(meetingId);
+            if (this.current !== attempt) return;
+            const { clientURL } = await query(id);
+            if (this.current !== attempt) return;
+            this.open(clientURL, clearAvailability);
+        } catch (error) {
+            if (this.current !== attempt) return;
+            leave();
+            throw error;
         }
+    }
 
+    private open(clientURL: string, onRemoved: () => void) {
         const coWebsite = new BBBCoWebsite(
             new URL(clientURL),
             false,
             "microphone *; camera *; display-capture *; clipboard-read *; clipboard-write *; screen-wake-lock *;  fullscreen *; geolocation *; speaker-selection *;",
         );
+        coWebsite.onRemoved = onRemoved;
         coWebsites.add(coWebsite);
-    }
-
-    public stop() {
-        coWebsites.keepOnly((coWebsite) => !(coWebsite instanceof BBBCoWebsite));
-    }
-
-    public isStopped(): boolean {
-        return this.stopped;
-    }
-
-    public setStopped(stopped: boolean) {
-        this.stopped = stopped;
     }
 
     /* Hashes a string with domain, instance and meetingId to get a unique

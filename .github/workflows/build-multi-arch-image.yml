@@ -33,6 +33,19 @@ on:
         required: false
         type: string
         default: ""
+      # Optional, for images built from a stage, with build arguments or extra named contexts (the server rewrites).
+      target:
+        required: false
+        type: string
+        default: ""
+      build-args:
+        required: false
+        type: string
+        default: ""
+      build-contexts:
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build-amd-image:
@@ -46,6 +59,9 @@ jobs:
       context: ${{ inputs.context }}
       short_name: ${{ inputs.short_name }}
       sentry_project: ${{ inputs.sentry_project }}
+      target: ${{ inputs.target }}
+      build-args: ${{ inputs.build-args }}
+      build-contexts: ${{ inputs.build-contexts }}
       push-to-registry: ${{ inputs.push-to-registry }}
       final_build: ${{ inputs.final_build }}
 
@@ -61,6 +77,9 @@ jobs:
       context: ${{ inputs.context }}
       short_name: ${{ inputs.short_name }}
       sentry_project: ${{ inputs.sentry_project }}
+      target: ${{ inputs.target }}
+      build-args: ${{ inputs.build-args }}
+      build-contexts: ${{ inputs.build-contexts }}
       push-to-registry: ${{ inputs.push-to-registry }}
       final_build: ${{ inputs.final_build }}
 
@@ -69,7 +88,7 @@ jobs:
     needs:
       - build-amd-image
       - build-arm-image
-    if: ${{ inputs.final_build == true }}
+    if: ${{ inputs.final_build && inputs.push-to-registry }}
     steps:
       - name: Login to DockerHub
         uses: docker/login-action@v3
@@ -90,30 +109,41 @@ jobs:
 
       - uses: rlespinasse/github-slug-action@4.2.3
 
-      - name: Create and push manifest
+      - name: Create and push the multi-arch manifest for this commit
+        id: manifest
+        env:
+          SOURCE: ${{ inputs.ghcr-dev-build-image-name }}
+          AMD64: ${{ needs.build-amd-image.outputs.digest }}
+          ARM64: ${{ needs.build-arm-image.outputs.digest }}
         run: |
-          docker manifest create ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} \
-            ${{ inputs.ghcr-dev-build-image-name }}:amd64-${{ github.sha }} \
-            ${{ inputs.ghcr-dev-build-image-name }}:arm64-${{ github.sha }}
-          docker manifest push ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
+          set -eo pipefail
+          for digest in "$AMD64" "$ARM64"; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          done
+          docker manifest create "$SOURCE:sha-$GITHUB_SHA" "$SOURCE@$AMD64" "$SOURCE@$ARM64"
+          digest=$(docker manifest push "$SOURCE:sha-$GITHUB_SHA" | tail -n 1)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Install regctl
         uses: regclient/actions/regctl-installer@main
         with:
           release: 'v0.8.1'
 
-      # Copy the image to GHCR
-      - name: Copy image to GHCR
+      - name: Publish the same manifest under commit and legacy tags
+        env:
+          SOURCE: ${{ inputs.ghcr-dev-build-image-name }}
+          MANIFEST_DIGEST: ${{ steps.manifest.outputs.digest }}
+          GHCR: ${{ inputs.ghcr-image-name }}
+          DOCKERHUB: ${{ inputs.dockerio-image-name }}
+          REF_TAG: ${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
         run: |
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.ghcr-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
-
-      # Copy the image to DockerHub
-      - name: Copy image to DockerHub
-        run: |
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.dockerio-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }}
-
-      - name: Special tag for master branch
-        if: ${{ github.ref == 'refs/heads/master' }}
-        run: |
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.dockerio-image-name }}:master-${{ github.sha }}
-          regctl image copy ${{ inputs.ghcr-dev-build-image-name }}:${{ github.event_name == 'pull_request' && env.GITHUB_HEAD_REF_SLUG || env.GITHUB_REF_SLUG }} ${{ inputs.ghcr-image-name }}:master-${{ github.sha }}
+          manifest="$SOURCE@$MANIFEST_DIGEST"
+          regctl image copy "$manifest" "$SOURCE:$REF_TAG"
+          for image in "$GHCR" "$DOCKERHUB"; do
+            regctl image copy "$manifest" "$image:sha-$GITHUB_SHA"
+            regctl image copy "$manifest" "$image:$REF_TAG"
+            if [[ "$GITHUB_REF" == refs/heads/master ]]; then
+              regctl image copy "$manifest" "$image:master-$GITHUB_SHA"
+            fi
+          done

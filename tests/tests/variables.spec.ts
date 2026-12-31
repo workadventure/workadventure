@@ -1,18 +1,19 @@
+import { randomUUID } from "crypto";
 import fs from "fs";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import {
+    composeContainerId,
+    readStoredRoomVariable,
     rebootBack,
     rebootPlay,
-    resetRedis,
     startRedis,
     startTraefik,
     stopRedis,
     stopTraefik,
 } from "./utils/containers";
-import { getBackDump, getPusherDump, getPusherRooms } from "./utils/debug";
-import { assertLogMessage, startRecordLogs } from "./utils/log";
-import { maps_domain, maps_test_url, play_url, publicTestMapUrl } from "./utils/urls";
+import { getPusherDump, getPusherRooms } from "./utils/debug";
+import { maps_test_url, play_url, publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
 import { isMobileViewport } from "./utils/isMobile";
 import { evaluateScript } from "./utils/scripting";
@@ -34,16 +35,42 @@ async function setVariable(page: Page, value: string) {
     );
 }
 
+async function readVariable(page: Page, name = "textField") {
+    return evaluateScript(
+        page,
+        async (key) => {
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-ignore
+            await WA.onInit();
+            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+            // @ts-ignore
+            return WA.state[key];
+        },
+        name,
+    );
+}
+
 async function expectVariableToBe(page: Page, value: string) {
-    const variable = await evaluateScript(page, async () => {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        await WA.onInit();
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-ignore
-        return WA.state.textField;
-    });
-    expect(variable).toBe(value);
+    await expect.poll(() => readVariable(page), { timeout: 30_000 }).toBe(value);
+}
+
+async function expectStored(room: string, value: string) {
+    await expect(() => {
+        expect(readStoredRoomVariable(room, "textField")).toBe(JSON.stringify(value));
+    }).toPass({ timeout: 60_000 });
+}
+
+async function expectRoom(request: APIRequestContext, room: string, present: boolean) {
+    await expect(async () => {
+        // The process can answer /ping before it has the template needed to reopen the room.
+        const ready = await request.get(new URL("/ready", play_url).href, { timeout: 5_000 });
+        expect(ready.ok()).toBe(true);
+        const response = await getPusherRooms(request);
+        expect(response.ok()).toBe(true);
+        const rooms: Record<string, number> = await response.json();
+        expect(room in rooms).toBe(present);
+        expect((await getPusherDump()).includes(room)).toBe(present);
+    }).toPass({ timeout: 60_000 });
 }
 
 test.setTimeout(360000);
@@ -53,188 +80,112 @@ test.describe("Variables @nomobile", () => {
         test.skip(isMobileViewport(viewport), "Skip on mobile devices");
     });
 
-    // WARNING: Since this test restarts Traefik and other components, it might fail when run against the vite dev server.
-    // when running with --headed you can manually reload the page to avoid this issue.
-    // Or, if you want to reproduce exactly the CI experience, add the following env variables:
-    //     ADMIN_API_TOKEN=123
-    //     OVERRIDE_DOCKER_COMPOSE=docker-compose.livekit.yaml -f docker-compose.e2e.yml
+    // Run against the isolated Compose stack. This test stops its reverse proxy and Redis.
     test("storage works @docker", async ({ browser, request }) => {
-        await resetRedis();
+        // A fresh room isolates the default value without clearing other rooms in Redis.
+        const url = publicTestMapUrl("tests/Variables/empty_with_variable.json", `variables-${randomUUID()}`);
+        const room = new URL(url);
+        room.search = "";
+        room.hash = "";
+        const roomId = room.href;
+        expect(readStoredRoomVariable(roomId, "textField")).toBe("");
+        await using page = await getPage(browser, "Alice", url + "&somerandomparam=1");
+        const openRoom = async (expected: string) => {
+            await page.goto(url);
+            await expect(page.getByTestId("camera-button")).toBeVisible({ timeout: 50_000 });
+            await expectVariableToBe(page, expected);
+        };
 
-        await Promise.all([rebootBack(), rebootPlay(request)]);
-
-        await using page = await getPage(
-            browser,
-            "Alice",
-            publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables") + "&somerandomparam=1",
-        );
-
-        //    const textField = page.locator('iframe[title="Cowebsite"]').contentFrame().locator('#textField');
-
+        await expectRoom(request, roomId, true);
         await expectVariableToBe(page, "default value");
-
         await setVariable(page, "new value");
+        await expectStored(roomId, "new value");
+        await openRoom("new value");
 
-        await page.goto(publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-        await expect(page.getByTestId("camera-button")).toBeVisible({
-            timeout: 50000,
-        });
-        await expectVariableToBe(page, "new value");
-
-        const reconnectingIndicator = page
+        const reconnecting = page
             .getByTestId("websocket-reconnecting-toast")
             .or(page.getByTestId("reconnecting-error-screen"));
-
-        // Let's simulate a browser disconnection
         stopTraefik();
-        await expect(reconnectingIndicator).toBeVisible();
-        startTraefik();
-
         try {
-            await expect(reconnectingIndicator).toBeHidden();
-        } catch (e) {
-            console.error("Error waiting for the reconnecting toast to be hidden", e);
+            await expect(reconnecting).toBeVisible();
+        } finally {
+            startTraefik();
         }
-
-        // Now, let's kill the reverse proxy to cut the connexion
-        /*console.log('Rebooting traefik');
-    rebootTraefik();
-    console.log('Rebooting done');*/
-
-        // Maybe we should:
-        // 1: stop Traefik
-        // 2: detect reconnecting screen
-        // 3: start Traefik again
-        await expect(page.getByTestId("camera-button")).toBeVisible({
-            timeout: 50000,
-        });
-
+        await expect(reconnecting).toBeHidden({ timeout: 50_000 });
+        await expect(page.getByTestId("camera-button")).toBeVisible({ timeout: 50_000 });
         await expectVariableToBe(page, "new value");
 
+        // A second client confirms the server processed the write during the outage.
+        await using observer = await getPage(browser, "Bob", url);
+        await expectVariableToBe(observer, "new value");
+        const offlineValue = "value set while Redis stopped";
         stopRedis();
-
-        await setVariable(page, "value set while Redis stopped");
-
-        startRedis();
-        await page.goto(maps_test_url);
-
-        const backDump = await getBackDump();
-        //console.log('backDump', backDump);
-        for (const room of backDump) {
-            // eslint-disable-next-line playwright/no-conditional-in-test
-            if (
-                room.roomUrl ===
-                new URL(`/_/global/${maps_domain}/tests/Variables/empty_with_variable.json`, play_url).toString()
-            ) {
-                throw new Error("Room still found in back");
-            }
+        try {
+            await setVariable(page, offlineValue);
+            await expectVariableToBe(observer, offlineValue);
+        } finally {
+            startRedis();
         }
+        await expectStored(roomId, offlineValue);
+        await Promise.all([page.goto(maps_test_url), observer.goto(maps_test_url)]);
+        await expectRoom(request, roomId, false);
+        await openRoom(offlineValue);
 
-        const pusherDump = await getPusherDump();
-        //console.log('pusherDump', pusherDump);
-        expect(
-            pusherDump[
-                new URL(`/_/global/${maps_domain}/tests/Variables/empty_with_variable.json`, play_url).toString()
-            ],
-        ).toBe(undefined);
-
-        await page.goto(publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-
-        await expect(page.getByTestId("camera-button")).toBeVisible({
-            timeout: 50000,
-        });
-
-        // Redis will reconnect automatically and will store the variable on reconnect!
-        // So we should see the new value.
-        // FIXME: we should wait for potential variable changes if Redis did not reconnect yet
-        await expectVariableToBe(page, "value set while Redis stopped");
-
-        // Now, let's try to kill / reboot the back
+        // CI runs the back and pusher in play. Leave before each recreation so
+        // the old transport cannot repopulate the room before the cold read.
+        await page.goto(maps_test_url);
+        const previousBack = composeContainerId("back");
         await rebootBack();
-        await page.goto(publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-        /*await gotoWait200(
-        page,
-      publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables")
-    );*/
-        await expectVariableToBe(page, "value set while Redis stopped");
+        expect(composeContainerId("back")).not.toBe(previousBack);
+        await expectRoom(request, roomId, false);
+        await openRoom(offlineValue);
 
-        await setVariable(page, "value set after back restart");
+        const afterBack = "value set after back restart";
+        await setVariable(page, afterBack);
+        await expectStored(roomId, afterBack);
+        await openRoom(afterBack);
+        await page.goto(maps_test_url);
+        const previousPlay = composeContainerId("play");
+        rebootPlay();
+        expect(composeContainerId("play")).not.toBe(previousPlay);
+        await expectRoom(request, roomId, false);
+        await openRoom(afterBack);
 
-        await page.goto(publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-        // Redis will reconnect automatically and will store the variable on reconnect!
-        // So we should see the new value.
-        await expectVariableToBe(page, "value set after back restart");
-
-        // Now, let's try to kill / reboot the back
-        await rebootPlay(request);
-
-        await page.goto(publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-        //await gotoWait200(page, publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-
-        await expect(page.getByTestId("camera-button")).toBeVisible({
-            timeout: 50000,
-        });
-
-        await expectVariableToBe(page, "value set after back restart");
-
-        await setVariable(page, "value set after pusher restart");
-
-        await page.goto(publicTestMapUrl("tests/Variables/empty_with_variable.json", "variables"));
-        // Redis will reconnect automatically and will store the variable on reconnect!
-        // So we should see the new value.
-        await expectVariableToBe(page, "value set after pusher restart");
+        const afterPlay = "value set after pusher restart";
+        await setVariable(page, afterPlay);
+        await expectStored(roomId, afterPlay);
+        await openRoom(afterPlay);
     });
 
-    test("cache doesnt prevent setting a variable in case the map changes @local @nowebkit", async ({
+    test("a new map variable reaches a client that joined before the map changed @local @nowebkit", async ({
         browser,
         request,
     }) => {
-        // Let's start by visiting a map that DOES not have the variable.
-        fs.copyFileSync(
-            "../maps/tests/Variables/Cache/variables_cache_1.json",
-            "../maps/tests/Variables/Cache/variables_tmp.json",
-        );
-        await using page = await getPage(
-            browser,
-            "Alice",
-            publicTestMapUrl("tests/Variables/Cache/variables_tmp.json", "variables"),
-        );
+        const path = `tests/Variables/Cache/variables_${randomUUID()}.json`;
+        const file = `../maps/${path}`;
+        const url = publicTestMapUrl(path, "variables");
+        const room = new URL(url);
+        room.search = "";
+        fs.copyFileSync("../maps/tests/Variables/Cache/variables_cache_1.json", file);
+        try {
+            await using alice = await getPage(browser, "Alice", url);
+            expect(await readVariable(alice, "myvar")).toBeUndefined();
+            fs.copyFileSync("../maps/tests/Variables/Cache/variables_cache_2.json", file);
 
-        // Let's REPLACE the map by a map that has a new variable
-        // At this point, the back server contains a cache of the old map (with no variables)
-        fs.copyFileSync(
-            "../maps/tests/Variables/Cache/variables_cache_2.json",
-            "../maps/tests/Variables/Cache/variables_tmp.json",
-        );
-
-        // We need to wait 10 seconds, because if the same map is queried twice in a 10 seconds time-spawn, the back will
-        // consider this to be an error. See GameRoom::setVariable in back/src/Model/GameRoom.ts
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(10000);
-
-        await using page2 = await getPage(
-            browser,
-            "Bob",
-            publicTestMapUrl("tests/Variables/Cache/variables_tmp.json", "variables"),
-            { pageCreatedHook: (page2) => startRecordLogs(page2) },
-        );
-
-        // Let's check we successfully manage to save the variable value.
-        await assertLogMessage(page2, "SUCCESS!");
-
-        // Let's check the pusher getRooms endpoint returns 2 users on the map
-        await expect
-            .poll(async () => {
-                const rooms = await getPusherRooms(request);
-                const json = await rooms.json();
-                const users =
-                    json[`${play_url}/_/variables/${maps_domain}/tests/Variables/Cache/variables_tmp.json`] ?? 0;
-                return users;
-            })
-            .toBe(2);
+            // Both servers throttle unknown-variable reloads for ten seconds after loading a map.
+            await alice.waitForTimeout(10_000);
+            await using bob = await getPage(browser, "Bob", url);
+            await expect.poll(() => readVariable(alice, "myvar")).toEqual({ foo: "bar" });
+            await expect.poll(() => readVariable(bob, "myvar")).toEqual({ foo: "bar" });
+            await expect
+                .poll(async () => {
+                    const response = await getPusherRooms(request);
+                    const rooms: Record<string, number> = await response.json();
+                    return rooms[room.href];
+                })
+                .toBe(2);
+        } finally {
+            fs.rmSync(file, { force: true });
+        }
     });
 });
-
-/*function timeout(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}*/

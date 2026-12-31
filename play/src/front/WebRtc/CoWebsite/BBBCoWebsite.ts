@@ -5,18 +5,14 @@ import meetingIcon from "../../Components/images/meeting.svg";
 import { SimpleCoWebsite } from "./SimpleCoWebsite";
 
 export class BBBCoWebsite extends SimpleCoWebsite {
-    constructor(
-        url: URL,
-        allowApi?: boolean,
-        allowPolicy?: string,
-        widthPercent?: number,
-        closable?: boolean,
-        hideUrl?: boolean,
-    ) {
+    public onRemoved?: () => void;
+
+    constructor(url: URL, allowApi?: boolean, allowPolicy?: string, widthPercent?: number, closable?: boolean) {
         // Remove all other BBB coWebsites
         coWebsites.keepOnly((coWebsite) => !(coWebsite instanceof BBBCoWebsite));
 
-        super(url, allowApi, allowPolicy, widthPercent, closable, hideUrl);
+        // The signed join URL is personal. Keep it out of the tab and its sharing controls.
+        super(url, allowApi, allowPolicy, widthPercent, closable, true);
         this.id = "bbb-meeting-" + this.id;
     }
 

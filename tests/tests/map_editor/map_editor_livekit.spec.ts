@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
+import { slugifyJitsiRoomName } from "../../../libs/shared-utils/src/Jitsi/slugify";
+import { playingVideoTracks } from "../utils/map-editor/cameraTracks";
 import Map from "../utils/map";
 import AreaEditor from "../utils/map-editor/areaEditor";
 import { resetWamMaps } from "../utils/map-editor/uploader";
 import MapEditor from "../utils/mapeditor";
 import Menu from "../utils/menu";
 import { evaluateScript } from "../utils/scripting";
-import { local_world, map_storage_url } from "../utils/urls";
+import { closeSpaceConnection } from "../utils/debug";
+import { map_storage_url } from "../utils/urls";
 import { getPage } from "../utils/auth";
 import { dismissNoMicrophoneSoundToastWhenShown } from "../utils/noMicrophoneSoundToast";
 import { isMobile } from "../utils/isMobile";
@@ -85,18 +88,21 @@ test.describe("Map editor @oidc @nomobile @nowebkit", () => {
         await expect(page.locator("#cameras-container").getByText("You")).toBeVisible({ timeout: 30_000 });
         await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible({ timeout: 30_000 });
 
-        // Delete space connection in the backend
-        // This simulates a backend restart, as the space connection will be closed
-        const result = await request.post(
-            `http://api.workadventure.localhost/debug/close-space-connection?spaceName=${encodeURIComponent(`${local_world}.5w0szy-foobar`)}&token=123`,
-        );
+        const bobVideo = page.locator("#cameras-container .video-media-box", { hasText: "Bob" }).locator("video");
+        const playingTracks = () => playingVideoTracks(bobVideo);
+        await expect.poll(playingTracks, { timeout: 30_000 }).toHaveLength(1);
+        const before = await playingTracks();
+        expect(before).toHaveLength(1);
+
+        const room = new URL(Map.url("empty"));
+        const space = slugifyJitsiRoomName("foobar", room.origin + room.pathname);
+        const result = await closeSpaceConnection(request, space);
         expect(result.status()).toBe(200);
 
-        // After a short disconnect, we should be reconnected and see the other user again
-        // Extremely short wait to be sure the pusher has the time to send the disconnect event
-        // eslint-disable-next-line playwright/no-wait-for-timeout
-        await page.waitForTimeout(500);
-        await expect(page.locator("#cameras-container").getByText("Bob")).toBeVisible();
+        // A stale camera tile can stay visible while the space is disconnected.
+        await expect
+            .poll(async () => (await playingTracks()).filter((id) => !before.includes(id)), { timeout: 30_000 })
+            .toHaveLength(1);
 
         // Let's move out of the room and back again
         await Map.teleportToPosition(page2, 4 * 32, 8 * 32);

@@ -11,7 +11,7 @@
     import { requestedCameraState, requestedMicrophoneState } from "../../Stores/MediaStore";
     import { currentPlayerWokaStore } from "../../Stores/CurrentPlayerWokaStore";
     import { jitsiParticipantsCountStore, userIsJitsiDominantSpeakerStore } from "../../Stores/GameStore";
-    import { inExternalServiceStore } from "../../Stores/MyMediaStore";
+    import { enterExternalService } from "../../Stores/MyMediaStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { coWebsites } from "../../Stores/CoWebsiteStore";
 
@@ -28,7 +28,8 @@
     let playerName = gameManager.getPlayerName();
     let jwt: string | undefined = $derived(actualCowebsite.jwt);
     let jitsiApi: JitsiApi;
-    let screenWakeRelease: (() => Promise<void>) | undefined;
+    let cancelled = false;
+    let wakeLock: ReturnType<typeof screenWakeLock.requestWakeLock> | undefined;
     let jitsiMeetLoadedPromise: CancelablePromise<void> | undefined;
 
     // Event handlers as named functions to enable proper cleanup
@@ -39,10 +40,10 @@
             enabled: window.navigator.userAgent.toLowerCase().indexOf("firefox") === -1,
         });
 
-        screenWakeLock
-            .requestWakeLock()
-            .then((release) => (screenWakeRelease = release))
-            .catch((error) => console.error(error));
+        wakeLock ??= screenWakeLock.requestWakeLock().catch((error) => {
+            console.error(error);
+            return undefined;
+        });
 
         updateParticipantsCountStore();
     };
@@ -125,13 +126,15 @@
         return;
     }
 
-    onMount(() => {
-        let cancelled = false;
-        inExternalServiceStore.set(true);
+    onMount(enterExternalService);
 
+    onMount(() => {
         jitsiExternalApiFactory
             .loadJitsiScript(domain)
             .then(() => {
+                if (cancelled) {
+                    return;
+                }
                 const userConnectedTags = gameManager.getCurrentGameScene().connection?.getAllTags() ?? [];
 
                 const mergedConfig = mergeConfig(actualCowebsite.jitsiConfig);
@@ -165,7 +168,7 @@
                         resolve();
                     };
 
-                    jitsiApi = new window.JitsiMeetExternalAPI(new URL(domain).host, options);
+                    jitsiApi = new window.JitsiMeetExternalAPI(actualCowebsite.getJitsiApiDomain(), options);
 
                     jitsiApi.addListener("videoConferenceJoined", onVideoConferenceJoined);
 
@@ -203,6 +206,7 @@
     });
 
     onDestroy(() => {
+        cancelled = true;
         jitsiMeetLoadedPromise?.cancel();
 
         if (jitsiApi) {
@@ -219,10 +223,7 @@
             jitsiApi.dispose();
         }
 
-        if (screenWakeRelease) {
-            screenWakeRelease().catch((e) => console.error(e));
-        }
-        inExternalServiceStore.set(false);
+        wakeLock?.then((release) => release?.()).catch((e) => console.error(e));
     });
 </script>
 

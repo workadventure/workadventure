@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { oidcLogin, oidcLogout } from "./utils/oidc";
+import { oidcLogin, oidcLogout, openOidcLoginFromScript } from "./utils/oidc";
 import { evaluateScript } from "./utils/scripting";
 import { publicTestMapUrl } from "./utils/urls";
 import { getPage } from "./utils/auth";
@@ -53,13 +53,6 @@ test.describe("OpenID connect @oidc @nomobile", () => {
     test("can login with scripting API @nomobile @nowebkit", async ({ browser }) => {
         await using page = await getPage(browser, "Alice", publicTestMapUrl("tests/E2E/empty.json", "oidc"));
 
-        // Let's try to login using the scripting API
-        await evaluateScript(page, async () => {
-            await WA.onInit();
-            await WA.nav.goToLogin();
-        });
-
-        // Check that evaluateScript function is working and the logi oidc provider page is loaded
-        await expect(page.locator("#Input_Username")).toBeVisible({ timeout: 10_000 });
+        await openOidcLoginFromScript(page);
     });
 });

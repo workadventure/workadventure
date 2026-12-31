@@ -51,7 +51,7 @@ export class WebRTCState implements ICommunicationState {
         return true;
     }
 
-    dispatchStream(mediaStream: MediaStream): void {
+    dispatchStream(mediaStream: MediaStream | undefined): void {
         this._peer.dispatchStream(mediaStream);
     }
 

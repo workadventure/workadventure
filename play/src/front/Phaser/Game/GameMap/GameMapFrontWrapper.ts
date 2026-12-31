@@ -1206,8 +1206,12 @@ export class GameMapFrontWrapper {
     }
 
     public listenAreaDeletion(areaData: AreaData | undefined) {
-        if (areaData === undefined || this.position === undefined) {
-            console.error('Area with id "' + areaData?.id + '" does not exist, this not supposed to happen');
+        // During replay the WAM already reflects the deletion. The player and area manager are created later.
+        if (this.position === undefined) {
+            return;
+        }
+        if (areaData === undefined) {
+            console.error("Cannot process an area deletion without its previous data.");
             return;
         }
 

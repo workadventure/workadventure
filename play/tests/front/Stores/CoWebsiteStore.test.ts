@@ -7,6 +7,7 @@ vi.mock("@workadventure/messages", () => ({}));
 vi.mock("../../../src/front/Stores/MediaStore", async () => {
     const { writable } = await import("svelte/store");
     return {
+        inBbbStore: writable(false),
         inJitsiStore: writable(false),
         requestedCameraState: writable(true),
         requestedMicrophoneState: writable(true),
@@ -19,13 +20,35 @@ vi.mock("../../../src/front/WebRtc/JitsiMeetingAnalytics", () => ({
 
 import { analyticsClient } from "../../../src/front/Administration/AnalyticsClient";
 import type { CoWebsite } from "../../../src/front/WebRtc/CoWebsite/CoWebsite";
-import { createCoWebsiteStore } from "../../../src/front/Stores/CoWebsiteStore";
-import { inJitsiStore } from "../../../src/front/Stores/MediaStore";
+import { coWebsites, createCoWebsiteStore } from "../../../src/front/Stores/CoWebsiteStore";
+import { inBbbStore, inJitsiStore } from "../../../src/front/Stores/MediaStore";
+import { bbbFactory } from "../../../src/front/WebRtc/BBBFactory";
 import { JitsiCoWebsite } from "../../../src/front/WebRtc/CoWebsite/JitsiCoWebsite";
 import { SimpleCoWebsite } from "../../../src/front/WebRtc/CoWebsite/SimpleCoWebsite";
 import { jitsiMeetingEnded } from "../../../src/front/WebRtc/JitsiMeetingAnalytics";
 
 const makeSender = () => vi.fn();
+
+it("restores availability when closing a BBB tab inside the meeting area", async () => {
+    const area = new AbortController();
+    const hash = vi.spyOn(bbbFactory, "parametrizeMeetingId").mockResolvedValue("meeting");
+    try {
+        const clientURL = "https://bbb.example/join?checksum=example";
+        const join = () => Promise.resolve({ clientURL });
+        await bbbFactory.join("board", join, area.signal);
+        await bbbFactory.join("replacement", join, area.signal);
+        expect(get(coWebsites)).toHaveLength(1);
+        const [meeting] = get(coWebsites);
+        expect(meeting.getUrl().href).toBe(clientURL);
+        expect(meeting.getHideUrl()).toBe(true);
+        expect(get(inBbbStore)).toBe(true);
+        coWebsites.remove(meeting);
+        expect(get(inBbbStore)).toBe(false);
+    } finally {
+        area.abort();
+        hash.mockRestore();
+    }
+});
 
 function fakeCoWebsite(id: string, url = `https://${id}.example`): CoWebsite {
     return {
@@ -176,6 +199,22 @@ function makeJitsiCoWebsite(roomName = "test-room"): JitsiCoWebsite {
         null,
     );
 }
+
+describe("Jitsi meeting links", () => {
+    it.each([
+        ["", ""],
+        ["/", ""],
+        ["/team", "/team"],
+        ["/team/", "/team"],
+    ])("preserves the deployment prefix %s for both the iframe and the share link", (path, prefix) => {
+        const url = new URL(`https://meet.example.org:8443${path}?unused=1#fragment`);
+        const meeting = new JitsiCoWebsite(url, 50, true, "board", "Alice", "private-jwt", undefined, undefined, null);
+        expect(meeting.getUrl().href).toBe(`https://meet.example.org:8443${prefix}/board`);
+        expect(meeting.getJitsiApiDomain()).toBe(`meet.example.org:8443${prefix}`);
+        expect(meeting.roomName).toBe("board");
+        expect(meeting.jwt).toBe("private-jwt");
+    });
+});
 
 describe("CoWebsiteStore Jitsi lifecycle", () => {
     beforeEach(() => {

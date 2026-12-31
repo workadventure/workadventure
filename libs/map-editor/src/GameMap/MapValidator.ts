@@ -4,6 +4,7 @@ import { z } from "zod";
 import { EntityData, WAMFileFormat } from "../types";
 import type { Failure, Result } from "../FunctionalTypes/Result";
 import { wamFileMigration } from "../Migrations/WamFileMigration";
+import { flattenGroupLayersMap } from "./LayersFlattener";
 import type { FileFetcherInterface } from "./Validator/FileFetcherInterface";
 
 export type MapValidation = Result<ITiledMap, Partial<OrganizedErrors>>;
@@ -251,8 +252,22 @@ export class MapValidator {
                 link: "https://workadventu.re/map-building/wa-maps.md#workadventure-maps-rules",
             });
         }
-        //test of start layer existence : Warnings
-        if (!map.layers.find((layer) => layer.name === "start")) {
+        if (this.logLevel === this.toLogNumber("error")) {
+            return errors;
+        }
+
+        const layers = flattenGroupLayersMap(map);
+        const hasStart = layers.some(
+            (layer) =>
+                layer.type === "tilelayer" &&
+                (layer.name === "start" ||
+                    layer.name.endsWith("/start") ||
+                    layer.properties?.some(
+                        (property) =>
+                            ["start", "startlayer"].includes(property.name.toLowerCase()) && property.value === true,
+                    )),
+        );
+        if (!hasStart) {
             errors.push({
                 type: "warning",
                 message: 'Could not find a layer whose name is "start".',
@@ -261,122 +276,50 @@ export class MapValidator {
                 link: "https://workadventu.re/map-building/entry-exit#defining-a-default-entry-point",
             });
         }
-        //test of layers properties : Warnings
-        for (const layer of map.layers) {
-            if (!(layer.properties == undefined)) {
-                for (const property of layer.properties) {
-                    //exitUrl property or openWebsite property or playAudio
-                    switch (property.name) {
-                        case "exitUrl":
-                            if (property.type === "string") {
-                                if (property.value === "") {
-                                    errors.push({
-                                        type: "warning",
-                                        message: 'Property "exitUrl" of layer "' + layer.name + '" is empty.',
-                                        details: "",
-                                        link: "https://workadventu.re/map-building/entry-exit#defining-exits",
-                                    });
-                                }
-                            } else {
-                                errors.push({
-                                    type: "warning",
-                                    message:
-                                        'The layer named "' +
-                                        layer.name +
-                                        ' has a property "' +
-                                        property.name +
-                                        '" of a different type than "string". The property "' +
-                                        property.name +
-                                        '" should be of type "string".',
-                                    details: "",
-                                    link: "https://workadventu.re/map-building/entry-exit#defining-exits",
-                                });
-                            }
-                            break;
-                        case "openWebsite":
-                            if (property.type === "string") {
-                                if (property.value === "") {
-                                    errors.push({
-                                        type: "warning",
-                                        message: 'Property "openWebsite" of layer "' + layer.name + '" is empty.',
-                                        details: "",
-                                        link: "https://workadventu.re/map-building/special-zones#opening-a-website-when-walking-on-the-map",
-                                    });
-                                }
-                            } else {
-                                errors.push({
-                                    type: "warning",
-                                    message:
-                                        'The layer named "' +
-                                        layer.name +
-                                        ' has a property "' +
-                                        property.name +
-                                        '" of a different type than "string". The property "' +
-                                        property.name +
-                                        '" should be of type "string".',
-                                    details: "",
-                                    link: "https://workadventu.re/map-building/special-zones#opening-a-website-when-walking-on-the-map",
-                                });
-                            }
-                            break;
-                        case "playAudio":
-                            if (property.type === "string" && property.value) {
-                                //eslint-disable-next-line no-await-in-loop
-                                if (!(await this.fileFetcher.fileExists(property.value))) {
-                                    errors.push({
-                                        type: "warning",
-                                        message: `The layer named "${layer.name}" has a property "${
-                                            property.name
-                                        }" that has a wrong url: ${property.value ?? "undefined"}`,
-                                        details: "",
-                                        link: "https://workadventu.re/map-building/special-zones#playing-sounds",
-                                    });
-                                }
-                            } else {
-                                errors.push({
-                                    type: "warning",
-                                    message:
-                                        'The layer named "' +
-                                        layer.name +
-                                        ' has a property "' +
-                                        property.name +
-                                        '" of a different type than "string". The property "' +
-                                        property.name +
-                                        '" should be of type "string".',
-                                    details: "",
-                                    link: "https://workadventu.re/map-building/special-zones#playing-sounds",
-                                });
-                            }
-                            break;
-                        case "exitInstance":
-                        case "exitSceneUrl":
-                            errors.push({
-                                type: "warning",
-                                message:
-                                    'The layer named "' +
-                                    layer.name +
-                                    '" has a property named "' +
-                                    property.name +
-                                    '". That property is no longer supported. The property named that you need to use is : "exitUrl".',
-                                details: "",
-                                link: "https://workadventu.re/map-building/entry-exit#defining-exits",
-                            });
-                            break;
-                        case "playAudioLoop":
-                            errors.push({
-                                type: "warning",
-                                message:
-                                    'The layer named "' +
-                                    layer.name +
-                                    '" has a property named "' +
-                                    property.name +
-                                    '". That property is no longer supported. The property named that you need to use is : "audioLoop".',
-                                details: "",
-                                link: "https://workadventu.re/map-building/special-zones#playing-sounds",
-                            });
-                            break;
-                    }
+        for (const layer of layers) {
+            for (const property of layer.properties ?? []) {
+                const key = property.name;
+                let link: string;
+                switch (key) {
+                    case "exitUrl":
+                    case "exitSceneUrl":
+                    case "exitInstance":
+                        link = "entry-exit#defining-exits";
+                        break;
+                    case "openWebsite":
+                        link = "special-zones#opening-a-website-when-walking-on-the-map";
+                        break;
+                    case "playAudio":
+                    case "playAudioLoop":
+                        link = "special-zones#playing-sounds";
+                        break;
+                    default:
+                        continue;
                 }
+
+                let message: string;
+                if (key === "exitInstance" || key === "exitSceneUrl" || key === "playAudioLoop") {
+                    const replacement = key === "playAudioLoop" ? "audioLoop" : "exitUrl";
+                    message = `The layer named "${layer.name}" has a property named "${key}". That property is no longer supported. The property named that you need to use is : "${replacement}".`;
+                } else if (property.type !== "string") {
+                    message = `The layer named "${layer.name}" has a property "${key}" of a different type than "string". The property "${key}" should be of type "string".`;
+                } else if (!property.value) {
+                    message = `Property "${key}" of layer "${layer.name}" is empty.`;
+                } else if (key === "playAudio") {
+                    // eslint-disable-next-line no-await-in-loop
+                    if (await this.fileFetcher.fileExists(property.value)) {
+                        continue;
+                    }
+                    message = `The layer named "${layer.name}" has a property "${key}" that has a wrong url: ${property.value}`;
+                } else {
+                    continue;
+                }
+                errors.push({
+                    type: "warning",
+                    message,
+                    details: "",
+                    link: `https://workadventu.re/map-building/${link}`,
+                });
             }
         }
 

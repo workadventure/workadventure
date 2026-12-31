@@ -11,8 +11,8 @@ export class UploadFileFrontCommand extends UploadFileCommand implements FrontCo
         super(uploadFileMessage);
     }
 
-    emitEvent(roomConnection: RoomConnection): void {
-        roomConnection.emitMapEditorUploadFile(this.commandId, this.uploadFileMessage);
+    emitEvent(roomConnection: RoomConnection, commandId = this.commandId): void {
+        roomConnection.emitMapEditorUploadFile(commandId, this.uploadFileMessage);
     }
 
     execute(): Promise<void> {

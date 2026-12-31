@@ -289,31 +289,6 @@
                     />
                     {$LL.chat.userList.teleport()}</span
                 >
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <span
-                    class="invite wa-dropdown-item text-nowrap flex gap-2 items-center hover:bg-white/10 m-0 p-2 w-full text-sm rounded-[10px]"
-                    data-testid="user-list-invite"
-                    onclick={(event) => {
-                        event.stopPropagation();
-                        if (user.uuid) {
-                            const scene = gameManager.getCurrentGameScene();
-                            const sent = scene.inviteManager?.requestMeetingInvitation(user.uuid);
-                            if (sent) {
-                                try {
-                                    scene.playSound("meeting-in", 0.15);
-                                } catch (error) {
-                                    console.error("Failed to play sound: ", error);
-                                    Sentry.captureException(error);
-                                }
-                            }
-                        }
-                        closeChatUserMenu();
-                    }}
-                >
-                    <IconUserPlus class="w-4" />
-                    {$LL.chat.userList.invite()}
-                </span>
             {/if}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->

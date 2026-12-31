@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { RecordingWebhookPhase } from "@workadventure/messages";
-import type { EgressInfo } from "livekit-server-sdk";
-import type { DirectFileOutput } from "livekit-server-sdk";
+import type { DirectFileOutput, EgressInfo, EncodedOutputs } from "livekit-server-sdk";
 import { EgressStatus, S3Upload, TrackSource } from "livekit-server-sdk";
 import type { LivekitWebhookError } from "../src/Model/Services/LivekitService";
 import { LiveKitService } from "../src/Model/Services/LivekitService";
@@ -18,16 +17,13 @@ function createService(stopEgress = vi.fn(), startRoomCompositeEgress = vi.fn(),
                 listRooms: vi.fn(),
                 createRoom: vi.fn(),
                 deleteRoom: vi.fn(),
-            } as never),
+            }) as never,
         () =>
             ({
                 stopEgress,
                 startRoomCompositeEgress,
-            } as never),
-        () =>
-            ({
-                receive,
-            } as never)
+            }) as never,
+        () => ({ receive }),
     );
 }
 
@@ -101,7 +97,7 @@ describe("LiveKitService", () => {
         trackRecording(service, { egressId: "egress-2", status: EgressStatus.EGRESS_ACTIVE });
 
         await expect(service.stopRecording()).rejects.toThrow(
-            "Multiple active recordings found; egressId is required to stop a specific recording"
+            "Multiple active recordings found; egressId is required to stop a specific recording",
         );
         expect(stopEgress).not.toHaveBeenCalled();
     });
@@ -113,6 +109,7 @@ describe("LiveKitService", () => {
         });
         const service = createService(vi.fn(), startRoomCompositeEgress);
 
+        const sessionId = "07ac97fb-68cf-44fe-810d-c1ad5b274de9";
         const result = await service.startRecording(
             "test-space",
             {
@@ -121,13 +118,18 @@ describe("LiveKitService", () => {
                 name: "User 1",
             } as never,
             "folder-name",
-            "session-1"
+            sessionId,
         );
 
         expect(result).toEqual({
             egressId: "egress-1",
             roomName: "test-space",
         });
+        const outputs = startRoomCompositeEgress.mock.calls[0][1] as EncodedOutputs;
+        const stamp = outputs.file?.filepath.slice("folder-name/recording-".length);
+        expect(stamp?.slice(19)).toBe(`-${sessionId}`);
+        expect(outputs.file?.filepath).toBe(`folder-name/recording-${stamp}`);
+        expect(outputs.images?.filenamePrefix).toBe(`folder-name/thumbnail-${stamp}`);
         expect(startRoomCompositeEgress).toHaveBeenCalledWith(
             "test-space",
             expect.any(Object),
@@ -135,11 +137,11 @@ describe("LiveKitService", () => {
                 layout: "grid",
                 webhooks: [
                     expect.objectContaining({
-                        url: "https://play.local/livekit/egress/webhook?space=test-space&recordingSessionId=session-1",
+                        url: `https://play.local/livekit/egress/webhook?space=test-space&recordingSessionId=${sessionId}`,
                         signingKey: "api-key",
                     }),
                 ],
-            })
+            }),
         );
         expect(getTrackedRecordings(service).has("egress-1")).toBe(true);
     });
@@ -217,7 +219,7 @@ describe("LiveKitService", () => {
         const service = createService(vi.fn(), vi.fn(), receive);
 
         await expect(
-            service.handleLivekitWebhook(Buffer.from("{}"), "jwt-token", "space-name", "session-1")
+            service.handleLivekitWebhook(Buffer.from("{}"), "jwt-token", "space-name", "session-1"),
         ).resolves.toBe("ignored");
     });
 
@@ -226,7 +228,7 @@ describe("LiveKitService", () => {
         const service = createService(vi.fn(), vi.fn(), receive);
 
         await expect(
-            service.handleLivekitWebhook(Buffer.from("{}"), "jwt-token", "space-name", "session-1")
+            service.handleLivekitWebhook(Buffer.from("{}"), "jwt-token", "space-name", "session-1"),
         ).rejects.toMatchObject({
             kind: "unauthorized",
         } satisfies Partial<LivekitWebhookError>);
@@ -236,7 +238,7 @@ describe("LiveKitService", () => {
 describe("LiveKitService track egress", () => {
     function createTrackEgressService(tracks: { sid: string; source: TrackSource }[]) {
         const startTrackEgress = vi.fn((_roomName: string, _output: DirectFileOutput, _trackId: string) =>
-            Promise.resolve({ egressId: "EG_track" })
+            Promise.resolve({ egressId: "EG_track" }),
         );
         const service = new LiveKitService(
             "http://livekit.local",
@@ -244,9 +246,9 @@ describe("LiveKitService track egress", () => {
             "api-secret",
             "ws://livekit.local",
             "https://play.local",
-            () => ({ getParticipant: vi.fn().mockResolvedValue({ tracks }) } as never),
-            () => ({ startTrackEgress } as never),
-            () => ({ receive: vi.fn() })
+            () => ({ getParticipant: vi.fn().mockResolvedValue({ tracks }) }) as never,
+            () => ({ startTrackEgress }) as never,
+            () => ({ receive: vi.fn() }),
         );
         return { service, startTrackEgress };
     }
@@ -257,7 +259,13 @@ describe("LiveKitService track egress", () => {
         ]);
 
         await expect(
-            service.startTrackEgress("space", "user-1", "TR_mic", "folder/speaker.ogg", new S3Upload({ bucket: "audio" }))
+            service.startTrackEgress(
+                "space",
+                "user-1",
+                "TR_mic",
+                "folder/speaker.ogg",
+                new S3Upload({ bucket: "audio" }),
+            ),
         ).resolves.toBe("EG_track");
 
         const [roomName, output, trackId] = startTrackEgress.mock.calls[0];
@@ -273,7 +281,7 @@ describe("LiveKitService track egress", () => {
         ]);
 
         await expect(
-            service.startTrackEgress("space", "user-1", "TR_camera", "folder/speaker.ogg", new S3Upload({}))
+            service.startTrackEgress("space", "user-1", "TR_camera", "folder/speaker.ogg", new S3Upload({})),
         ).rejects.toThrow("is not the microphone");
         expect(startTrackEgress).not.toHaveBeenCalled();
     });
@@ -287,9 +295,9 @@ describe("LiveKitService egress times", () => {
             "api-secret",
             "ws://livekit.local",
             "https://play.local",
-            () => ({} as never),
-            () => ({ listEgress: vi.fn().mockResolvedValue(egresses) } as never),
-            () => ({ receive: vi.fn() })
+            () => ({}) as never,
+            () => ({ listEgress: vi.fn().mockResolvedValue(egresses) }) as never,
+            () => ({ receive: vi.fn() }),
         );
     }
 
@@ -299,7 +307,9 @@ describe("LiveKitService egress times", () => {
                 startedAt: 1_000_000_000_000n,
                 endedAt: 1_049_000_000_000n,
                 // The file's startedAt comes seconds after its first sample: not the one to align on
-                fileResults: [{ startedAt: 1_003_000_000_000n, endedAt: 1_049_000_000_000n, duration: 46_000_000_000n }],
+                fileResults: [
+                    { startedAt: 1_003_000_000_000n, endedAt: 1_049_000_000_000n, duration: 46_000_000_000n },
+                ],
             },
         ]);
 

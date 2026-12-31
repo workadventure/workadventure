@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <script data-login-url="{{AUTOLOGIN_URL}}">
+        const play = new URL(window.location.href);
+        const login = new URL(document.currentScript.dataset.loginUrl, play);
+        login.searchParams.set("token", play.searchParams.get("access_key"));
+        play.searchParams.delete("access_key");
+        login.searchParams.set("playUri", play.href);
+        window.location.replace(login.href);
+    </script>
+</head>
+<body>
+</body>
+</html>

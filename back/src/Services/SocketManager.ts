@@ -22,7 +22,6 @@ import type {
     JoinRoomMessage,
     KickOffMessage,
     LockGroupPromptMessage,
-    PlayerDetailsUpdatedMessage,
     QueryMessage,
     RoomDescription,
     RoomsList,
@@ -55,6 +54,7 @@ import type {
 } from "@workadventure/messages";
 import {
     AnswerMessage,
+    PlayerDetailsUpdatedMessage,
     RoomJoinedMessage,
     UserJoinedZoneMessage,
     FilterType,
@@ -66,8 +66,10 @@ import Debug from "debug";
 import * as Sentry from "@sentry/node";
 import { z } from "zod";
 import type { ServiceError } from "@grpc/grpc-js";
+import type { OpensChatRoomQuery } from "@workadventure/messages/src/ts-proto-generated/services";
 import { asError } from "catch-unknown";
 import type { Movable } from "@workadventure/shared-utils";
+import { roomInWorld } from "@workadventure/shared-utils/src/WorldRooms";
 import { GameRoom } from "../Model/GameRoom";
 import type { UserSocket } from "../Model/User";
 import { User } from "../Model/User";
@@ -413,15 +415,30 @@ export class SocketManager {
 
     private onZoneEnter(thing: Movable, currentZone: ZonePosition, fromZone: Zone | null, listener: RoomSocket) {
         if (thing instanceof User) {
-            const subMessage = SocketManager.toUserJoinedZoneMessage(thing, currentZone, fromZone);
-            emitZoneMessage(subMessage, listener);
-            //listener.emitInBatch(subMessage);
+            listener.write({ payload: SocketManager.zoneEntry(thing, currentZone, fromZone) });
         } else if (thing instanceof Group) {
             this.emitCreateUpdateGroupEvent(listener, currentZone, fromZone, thing);
         } else {
             console.error("Unexpected type for Movable.");
             Sentry.captureException("Unexpected type for Movable.");
         }
+    }
+
+    private static zoneEntry(user: User, zone: ZonePosition, fromZone?: Zone | null): SubToPusherRoomMessage[] {
+        const payload = [SocketManager.toUserJoinedZoneMessage(user, zone, fromZone)];
+        // The join resets speech on the client. Restore it in the same batch.
+        if (user.isSpeaking) {
+            payload.push(
+                SocketManager.toZoneMessage(zone, {
+                    $case: "playerDetailsUpdatedMessage",
+                    playerDetailsUpdatedMessage: PlayerDetailsUpdatedMessage.fromPartial({
+                        userId: user.id,
+                        details: { showVoiceIndicator: true },
+                    }),
+                }),
+            );
+        }
+        return payload;
     }
 
     private static toUserJoinedZoneMessage(
@@ -921,8 +938,7 @@ export class SocketManager {
 
         for (const thing of things) {
             if (thing instanceof User) {
-                const subMessage = SocketManager.toUserJoinedZoneMessage(thing, { x, y });
-                batchMessage.payload.push(subMessage);
+                batchMessage.payload.push(...SocketManager.zoneEntry(thing, { x, y }));
             } else if (thing instanceof Group) {
                 const position = thing.getPosition();
                 batchMessage.payload.push(
@@ -1008,24 +1024,28 @@ export class SocketManager {
         room.removeRoomListener(call);
     }
 
-    async addVariableListener(call: VariableSocket) {
+    private async subscribeToRoom(
+        call: VariableSocket | EventSocket,
+        subscribe: (room: GameRoom) => () => void,
+    ): Promise<() => void> {
         const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addVariableListener, could not find room with id '" + call.request.room + "'");
+        if (this.resolvedRooms.get(room.roomUrl) !== room) {
+            throw new Error("Room was removed during subscription");
         }
-
-        room.addVariableListener(call);
+        const remove = subscribe(room);
+        const destruction = room.destroyRoomStream.subscribe(() => call.end());
+        return () => {
+            destruction.unsubscribe();
+            remove();
+            if (this.resolvedRooms.get(room.roomUrl) === room) this.cleanupRoomIfEmpty(room);
+        };
     }
 
-    async removeVariableListener(call: VariableSocket) {
-        const room = await this.roomsPromises.get(call.request.room);
-        if (!room) {
-            throw new Error("In removeVariableListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.removeVariableListener(call);
-
-        this.cleanupRoomIfEmpty(room);
+    addVariableListener(call: VariableSocket): Promise<() => void> {
+        return this.subscribeToRoom(call, (room) => {
+            room.addVariableListener(call);
+            return () => room.removeVariableListener(call);
+        });
     }
 
     public async handleJoinAdminRoom(admin: Admin, roomId: string): Promise<GameRoom> {
@@ -1213,48 +1233,36 @@ export class SocketManager {
         });
     }
 
-    handleFollowRequestMessage(room: GameRoom, user: User, message: FollowRequestMessage) {
-        room.sendToOthersInGroupIncludingUser(user, {
-            message: {
+    handleFollowRequestMessage(user: User, { forceFollow }: FollowRequestMessage) {
+        const recipients = user.group?.getUsers().filter((member) => member !== user) ?? [];
+        for (const recipient of recipients) {
+            recipient.write({
                 $case: "followRequestMessage",
-                followRequestMessage: message,
-            },
-        });
+                followRequestMessage: { leader: user.id, forceFollow },
+            });
+        }
+        if (!forceFollow) {
+            user.write({
+                $case: "followRequestSentMessage",
+                followRequestSentMessage: { userIds: recipients.map((member) => member.id) },
+            });
+        }
     }
 
     handleFollowConfirmationMessage(room: GameRoom, user: User, message: FollowConfirmationMessage) {
         const leader = room.getUserById(message.leader);
-        if (!leader) {
-            const message = `Could not follow user "{message.getLeader()}" in room "{room.roomUrl}".`;
-            console.info(message, "Maybe the user just left.");
-            return;
-        }
-
-        // By security, we look at the group leader. If the group leader is NOT the leader in the message,
-        // everybody should stop following the group leader (to avoid having 2 group leaders)
-        if (user?.group?.leader && user?.group?.leader !== leader) {
-            user?.group?.leader?.stopLeading();
-        }
-
-        leader.addFollower(user);
+        if (leader) room.confirmFollow(user, leader);
     }
 
     handleFollowAbortMessage(room: GameRoom, user: User, message: FollowAbortMessage) {
         const leader = room.getUserById(message.leader);
-        if (user.id === message.leader) {
-            // Leader is aborting: notify confirmed followers
-            leader?.stopLeading();
-
-            // Also broadcast to the group to notify users who received the request but haven't accepted yet
-            room.sendToOthersInGroupIncludingUser(user, {
-                message: {
-                    $case: "followAbortMessage",
-                    followAbortMessage: message,
-                },
-            });
-        } else {
-            // Follower is aborting: forward message to leader
-            leader?.delFollower(user);
+        if (!leader) return;
+        // Snapshot unanswered invitations before confirmed followers are released.
+        const pending =
+            user === leader ? user.group?.getUsers().filter((member) => member !== user && !member.following) : [];
+        room.abortFollow(user, leader);
+        for (const member of pending ?? []) {
+            member.write({ $case: "followAbortMessage", followAbortMessage: message });
         }
     }
 
@@ -1288,10 +1296,17 @@ export class SocketManager {
         );
     }
 
+    /** Only a live room answers: the user is connected to it. */
+    async opensChatRoom({ roomUrl, chatRoomId, tags, canEdit }: OpensChatRoomQuery): Promise<boolean> {
+        const room = await this.roomsPromises.get(roomUrl);
+        return room !== undefined && room.opensChatRoom(chatRoomId, tags, canEdit);
+    }
+
     getWorldUsers(world: string): WorldUsersAnswer {
         const users: WorldUser[] = [];
+        const belongs = roomInWorld(world);
         for (const room of this.resolvedRooms.values()) {
-            if (!room.roomUrl.startsWith(world)) {
+            if (!belongs(room.roomUrl)) {
                 continue;
             }
             for (const user of room.getUsers().values()) {
@@ -1318,45 +1333,21 @@ export class SocketManager {
         };
     }
 
-    handleAskPositionMessage(room: GameRoom, user: User, askPositionMessage: AskPositionMessage) {
-        if (room) {
-            // Get user by uuid, is obligatory. If userId is provided, use it to get the user.
-            let userToJoin = room.getUserByUuid(askPositionMessage.userIdentifier);
-            if (userToJoin === undefined) {
-                return;
-            }
-            if (askPositionMessage.userId !== undefined) {
-                // Try to get user by id, if it exists.
-                // Improve multi user connected management.
-                // If the user is connected twice, have the same uuid.
-                // In this case, we could apply an ask poition message to the user by id to be more efficient.
-                const userToJoinById = room.getUserById(askPositionMessage.userId);
-                if (userToJoinById !== undefined) {
-                    userToJoin = userToJoinById;
-                }
-            }
-            const position = userToJoin?.getPosition();
-            if (position && askPositionMessage.askType === AskPositionMessage_AskType.MOVE) {
-                user.write({
-                    $case: "moveToPositionMessage",
-                    moveToPositionMessage: {
-                        position: ProtobufUtils.toPositionMessage(position),
-                    },
-                });
-            } else if (userToJoin && position && askPositionMessage.askType === AskPositionMessage_AskType.LOCATE) {
-                user.write({
-                    $case: "locatePositionMessage",
-                    locatePositionMessage: {
-                        position: ProtobufUtils.toPositionMessage(position),
-                        userId: userToJoin.id,
-                        userUuid: userToJoin.uuid,
-                    },
-                });
-            }
+    handleAskPositionMessage(room: GameRoom, user: User, { userIdentifier, userId, askType }: AskPositionMessage) {
+        const tab = userId === undefined ? undefined : room.getUserById(userId);
+        const target = tab?.uuid === userIdentifier ? tab : room.getUserByUuid(userIdentifier);
+        if (target) this.sendPosition(user, target, askType);
+    }
 
-            if (room.isEmpty()) {
-                // TODO delete room;
-            }
+    private sendPosition(user: User, target: User, action: AskPositionMessage_AskType): void {
+        const position = ProtobufUtils.toPositionMessage(target.getPosition());
+        if (action === AskPositionMessage_AskType.MOVE) {
+            user.write({ $case: "moveToPositionMessage", moveToPositionMessage: { position } });
+        } else if (action === AskPositionMessage_AskType.LOCATE) {
+            user.write({
+                $case: "locatePositionMessage",
+                locatePositionMessage: { position, userId: target.id, userUuid: target.uuid },
+            });
         }
     }
 
@@ -1365,19 +1356,16 @@ export class SocketManager {
         sender: User,
         message: MeetingInvitationRequestMessage,
     ): void {
-        const isAdmin = sender.tags.includes("admin");
-        if (!isAdmin && room.isMeetingInvitationRequestTooHigh(sender.uuid, message.receiverUserUuid)) {
+        const invitees = room.getUsersByUuid(message.receiverUserUuid);
+        if (invitees.size === 0 || (invitees.size === 1 && invitees.has(sender))) {
+            return;
+        }
+        const invitationId = room.meetingInvitations.create(sender, message.receiverUserUuid, invitees);
+        if (!invitationId) {
             sender.write({
                 $case: "meetingInvitationRequestTooHighMessage",
                 meetingInvitationRequestTooHighMessage: {},
             });
-            return;
-        }
-        if (!isAdmin) {
-            room.logMeetingInvitationRequest(sender.uuid, message.receiverUserUuid);
-        }
-        const invitees = room.getUsersByUuid(message.receiverUserUuid);
-        if (invitees.size === 0) {
             return;
         }
         for (const invitee of invitees) {
@@ -1387,6 +1375,7 @@ export class SocketManager {
             invitee.write({
                 $case: "meetingInvitationRequestReceivedMessage",
                 meetingInvitationRequestReceivedMessage: {
+                    invitationId,
                     senderUserUuid: sender.uuid,
                     senderPlayUri: room.roomUrl,
                     senderName: sender.name,
@@ -1402,12 +1391,17 @@ export class SocketManager {
         message: MeetingInvitationResponseMessage,
     ): void {
         const requesters = room.getUsersByUuid(message.requestSenderUserUuid);
-        if (requesters.size === 0) {
+        const invitation = room.meetingInvitations.respond(responder, requesters, message);
+        if (!invitation) {
             return;
         }
+        const { id: invitationId, senderId } = invitation;
         for (const requester of requesters) {
             if (requester.id === responder.id) {
                 continue;
+            }
+            if (message.accept && message.invitationId !== undefined && requester.id === senderId) {
+                this.sendPosition(responder, requester, AskPositionMessage_AskType.MOVE);
             }
             requester.write({
                 $case: "meetingInvitationResponseReceivedMessage",
@@ -1418,23 +1412,11 @@ export class SocketManager {
             });
         }
 
-        // When the invitee accepts, reset the sender's antispam counter
-        if (message.accept) {
-            room.clearMeetingInvitationRequestLog(message.requestSenderUserUuid);
-        }
-
-        // Clear the invitation if the user accepts or declines the invitation
-        const responders = room.getUsersByUuid(responder.uuid);
-        if (responders.size === 0) {
-            return;
-        }
-        for (const responder_ of responders) {
-            if (responder_.id === responder.id) {
-                continue;
-            }
+        for (const responder_ of room.getUsersByUuid(responder.uuid)) {
+            if (!room.meetingInvitations.dismiss(responder_, invitationId)) continue;
             responder_.write({
                 $case: "meetingInvitationRequestClosedMessage",
-                meetingInvitationRequestClosedMessage: {},
+                meetingInvitationRequestClosedMessage: { invitationId },
             });
         }
     }
@@ -1655,24 +1637,11 @@ export class SocketManager {
         room.dispatchEvent(name, value, "RoomApi", targetUserIds);
     }
 
-    async addEventListener(call: EventSocket) {
-        const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addEventListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.addEventListener(call);
-    }
-
-    async removeEventListener(call: EventSocket) {
-        const room = await this.roomsPromises.get(call.request.room);
-        if (!room) {
-            throw new Error("In removeEventListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.removeEventListener(call);
-
-        this.cleanupRoomIfEmpty(room);
+    addEventListener(call: EventSocket): Promise<() => void> {
+        return this.subscribeToRoom(call, (room) => {
+            room.addEventListener(call);
+            return () => room.removeEventListener(call);
+        });
     }
 
     dispatchGlobalEvent(name: string, value: unknown) {

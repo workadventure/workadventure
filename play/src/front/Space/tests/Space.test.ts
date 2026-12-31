@@ -3,14 +3,15 @@ import * as Phaser from "phaser";
 globalThis.Phaser = Phaser;
 
 import { TimeoutError } from "@workadventure/shared-utils/src/Abort/TimeoutError";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, assert, beforeAll, describe, expect, it, vi } from "vitest";
 import { FilterType, type SpaceUser } from "@workadventure/messages";
 import type { SpaceState } from "@workadventure/shared-utils";
-import { emptySpaceState } from "@workadventure/shared-utils";
+import { Deferred, emptySpaceState } from "@workadventure/shared-utils";
 import { get, writable } from "svelte/store";
 import { Space } from "../Space";
 import { SpaceNameIsEmptyError } from "../Errors/SpaceError";
 import type { RoomConnection } from "../../Connection/RoomConnection";
+import { CharacterLayerManager } from "../../Phaser/Entity/CharacterLayerManager";
 import { recordingStore } from "../../Stores/RecordingStore";
 import { LOCAL_SCREEN_SHARING_STREAM_ID } from "../Streamable";
 import type { StreamCategory, Streamable } from "../Streamable";
@@ -32,10 +33,12 @@ vi.mock("../../Phaser/Game/GameManager", () => ({
 
 // Mock SimplePeer
 vi.mock("../../WebRtc/SimplePeer", () => ({
-    SimplePeer: vi.fn().mockImplementation(() => ({
-        closeAllConnections: vi.fn(),
-        destroy: vi.fn(),
-    })),
+    SimplePeer: class {
+        closeAllConnections = vi.fn();
+        shutdown = vi.fn();
+        dispatchStream = vi.fn();
+        destroy = vi.fn();
+    },
 }));
 
 vi.mock("../../Stores/ScreenSharingStore", () => {
@@ -103,6 +106,7 @@ const alterSpaceStateSpy = vi.fn().mockResolvedValue(undefined);
 
 const defaultRoomConnectionMock = {
     emitJoinSpace: vi.fn(),
+    emitUpdateSpaceUserMessage: vi.fn(),
     emitLeaveSpace: vi.fn(),
     emitAddSpaceFilter: vi.fn(),
     emitRemoveSpaceFilter: vi.fn(),
@@ -348,6 +352,57 @@ describe("Space test", () => {
 
         await userPromise;
     });
+    it("keeps the replacement peer for a hidden listener who later takes the stage", async () => {
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+        );
+        const subjects = getStreamableSubjects(space);
+        const previous = createStreamable("old", "viewer");
+        const replacement = createStreamable("new", "viewer");
+        const errors = vi.spyOn(console, "error");
+        try {
+            subjects.videoPeerAdded.next(previous);
+            subjects.videoPeerAdded.next(replacement);
+            subjects.videoPeerRemoved.next(previous);
+            expect(space.getVideoPeerVideoBox("viewer")).toBeUndefined();
+            space.addUser(createSpaceUser({ spaceUserId: "viewer", megaphoneState: true, cameraState: true }));
+            const box = space.getVideoPeerVideoBox("viewer");
+            assert.isDefined(box);
+            expect(get(box.streamable)).toBe(replacement);
+            expect(errors).not.toHaveBeenCalled();
+        } finally {
+            errors.mockRestore();
+            await space.destroy();
+        }
+    });
+
+    it.each(["before", "after"])("attaches screen sharing when the peer arrives %s promotion", async (order) => {
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+        );
+        const subjects = getStreamableSubjects(space);
+        const screen = createStreamable("screen", "viewer", "screenSharing");
+        if (order === "before") {
+            subjects.screenSharingPeerAdded.next(screen);
+        }
+        space.addUser(createSpaceUser({ spaceUserId: "viewer", megaphoneState: true, screenSharingState: true }));
+        if (order === "after") {
+            subjects.screenSharingPeerAdded.next(screen);
+        }
+        const box = space.getScreenSharingPeerVideoBox("viewer");
+        assert.isDefined(box);
+        expect(get(box.streamable)).toBe(screen);
+        await space.destroy();
+    });
+
     it("should promote a pending video streamable when the active video peer is removed", async () => {
         const space = await Space.create(
             "space-name",
@@ -459,6 +514,7 @@ describe("Space test", () => {
         subjects.screenSharingPeerAdded.next(activeStreamable);
         subjects.screenSharingPeerAdded.next(pendingStreamable);
         subjects.screenSharingPeerRemoved.next(activeStreamable);
+        expect(space.spacePeerManager.getScreenSharingForUser("alice-id")).toBe(pendingStreamable);
 
         const videoBox = space.getScreenSharingPeerVideoBox("alice-id");
         expect(videoBox).toBeDefined();
@@ -585,6 +641,56 @@ describe("Space test", () => {
         expect(showGenericInfoPopupSpy).not.toHaveBeenCalled();
     });
 
+    it("keeps the current peer on resubscription and releases stale peers on subsequent switches", async () => {
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS,
+            defaultRoomConnectionMock,
+            videoPropertiesToSync,
+            signal,
+        );
+        const announce = (strategy: string) =>
+            space.dispatchPrivateMessage({
+                spaceName: "stage",
+                receiverUserId: "current-user-id",
+                sender: createSpaceUser({ spaceUserId: "current-user-id" }),
+                spaceEvent: {
+                    event: { $case: "switchMessage", switchMessage: { strategy } },
+                },
+            });
+
+        announce("WEBRTC");
+        const peer = space.simplePeer;
+        assert.isDefined(peer);
+        const shutdown = vi.spyOn(peer, "shutdown");
+        const destroy = vi.spyOn(peer, "destroy");
+        announce("WEBRTC");
+        expect(space.simplePeer).toBe(peer);
+        expect(shutdown).not.toHaveBeenCalled();
+
+        const invitations = space.observePrivateEvent("livekitInvitationMessage");
+        announce("LIVEKIT");
+        expect(shutdown).toHaveBeenCalledTimes(1);
+        expect(destroy).not.toHaveBeenCalled();
+        expect(invitations.observed).toBe(true);
+
+        // Viewers can miss finalization while unsubscribed.
+        announce("WEBRTC");
+        expect(destroy).toHaveBeenCalledTimes(1);
+        expect(space.simplePeer).toBeDefined();
+        expect(space.simplePeer).not.toBe(peer);
+        space.dispatchPrivateMessage({
+            spaceName: "stage",
+            receiverUserId: "current-user-id",
+            sender: createSpaceUser({ spaceUserId: "current-user-id" }),
+            spaceEvent: {
+                event: { $case: "finalizeSwitchMessage", finalizeSwitchMessage: { strategy: "LIVEKIT" } },
+            },
+        });
+        expect(invitations.observed).toBe(false);
+        await space.destroy();
+    });
+
     it("should show a private notification when recording stops unexpectedly", async () => {
         const space = await Space.create(
             "space-name",
@@ -614,6 +720,43 @@ describe("Space test", () => {
         });
 
         expect(playNotificationSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not announce a saved recording after a failure in one of two spaces", async () => {
+        const recorder = "my-id";
+        const connection = {
+            ...defaultRoomConnectionMock,
+            emitJoinSpace: vi.fn().mockResolvedValue(recorder),
+        } as unknown as RoomConnection;
+        const discussion = await Space.create(
+            "discussion",
+            FilterType.ALL_USERS,
+            connection,
+            defaultPropertiesToSync,
+            signal,
+        );
+        const stage = await Space.create("stage", FilterType.ALL_USERS, connection, defaultPropertiesToSync, signal);
+        const completed = vi.spyOn(recordingStore, "showCompletedPopup");
+
+        for (const space of [discussion, stage]) {
+            receiveState(space, { recording: { recording: true, recorder, status: "recording" } });
+        }
+        receiveState(discussion, { recording: { recording: true, recorder, status: "stopping" } });
+        discussion.dispatchPrivateMessage({
+            spaceName: discussion.getName(),
+            receiverUserId: recorder,
+            sender: createSpaceUser({ spaceUserId: recorder }),
+            spaceEvent: {
+                event: { $case: "recordingUnexpectedlyStoppedMessage", recordingUnexpectedlyStoppedMessage: {} },
+            },
+        });
+        receiveState(discussion, {});
+
+        expect(completed).not.toHaveBeenCalled();
+        expect(get(recordingStore).recordingsBySpace.stage?.status).toBe("recording");
+        receiveState(stage, { recording: { recording: true, recorder, status: "stopping" } });
+        receiveState(stage, {});
+        expect(completed).toHaveBeenCalledOnce();
     });
 
     it("should send startRecording and stopRecording as space state queries", async () => {
@@ -796,6 +939,72 @@ describe("Space test", () => {
         const result = space.getMetadata();
 
         expect(result).toStrictEqual(newMetadata);
+    });
+
+    it("restores the current streaming roles after rejoining a disconnected space", async () => {
+        const update = vi.fn();
+        const connection = {
+            ...defaultRoomConnectionMock,
+            emitJoinSpace: vi.fn().mockResolvedValue("my-id"),
+            emitUpdateSpaceUserMessage: update,
+        };
+        const space = await Space.create(
+            "stage",
+            FilterType.LIVE_STREAMING_USERS_WITH_FEEDBACK,
+            connection as unknown as RoomConnection,
+            videoPropertiesToSync,
+            signal,
+            { metadata: new Map<string, unknown>() },
+        );
+        space.startStreaming();
+        space.startListenerStreaming();
+        update.mockClear();
+        space.onDisconnect();
+        await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+        expect(update).toHaveBeenCalledWith("stage", { megaphoneState: true, attendeesState: true });
+
+        space.onDisconnect();
+        space.stopStreaming();
+        update.mockClear();
+        await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+        expect(update).toHaveBeenCalledWith("stage", { megaphoneState: false, attendeesState: true });
+    });
+
+    it("replaces the avatar for existing subscribers even when the old picture finishes last", async () => {
+        const space = await Space.create("avatars", FilterType.ALL_USERS, defaultRoomConnectionMock, [], signal, {
+            metadata: new Map(),
+        });
+        const original = new Deferred<string>();
+        const replacement = new Deferred<string>();
+        const render = vi
+            .spyOn(CharacterLayerManager, "wokaBase64")
+            .mockReturnValueOnce(original.promise)
+            .mockReturnValueOnce(replacement.promise);
+        const spaceUserId = "alice";
+        const layers = [
+            { id: "body", url: "body.png" },
+            { id: "hat", url: "hat.png" },
+        ];
+        const avatar = [{ id: "robot", url: "robot.png" }];
+        const user = space.addUser(createSpaceUser({ spaceUserId, characterTextures: layers }));
+        const pictures: (string | undefined)[] = [];
+        const unsubscribe = user.pictureStore.subscribe((picture) => pictures.push(picture));
+        try {
+            space.updateUserData(createSpaceUser({ spaceUserId, name: "Alice" }), ["name"]);
+            expect(render).toHaveBeenCalledOnce();
+            space.updateUserData(createSpaceUser({ spaceUserId, characterTextures: avatar }), ["characterTextures"]);
+            expect(user.characterTextures).toEqual(avatar);
+            expect(get(user.reactiveUser.characterTextures)).toEqual(avatar);
+            expect(render).toHaveBeenLastCalledWith(avatar);
+            replacement.resolve("robot");
+            await replacement.promise;
+            original.resolve("old");
+            await original.promise;
+            expect(pictures).toEqual([undefined, "robot"]);
+        } finally {
+            unsubscribe();
+            render.mockRestore();
+        }
     });
 
     it("should report a remote speaker on air, on the edges only", async () => {

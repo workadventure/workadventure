@@ -3,7 +3,6 @@
     import { onMount } from "svelte";
 
     let playUrl = $state("");
-    let mapStorageUrl = $state("");
 
     let responsePromise = $state<Promise<MapsCacheFileFormat> | null>(null);
 
@@ -13,7 +12,6 @@
             window.location.protocol +
             "//" +
             window.location.host.replace("map-storage.", "play.").replace("map-storage-", "play-");
-        mapStorageUrl = window.location.protocol + "//" + window.location.host;
 
         responsePromise = fetch("../maps", {
             redirect: "follow",
@@ -25,9 +23,16 @@
         });
     });
 
+    function mapLink(name: string, mapUrl: string) {
+        const wam = new URL("../" + name, document.baseURI);
+        const map = URL.parse(mapUrl, wam);
+        return map?.protocol === "https:" || map?.protocol === "http:" ? map.href : undefined;
+    }
+
     function addTmj() {
         if (!wamPath.endsWith(".wam")) {
             alert("The WAM path should be a valid non existing file name, ending with '.wam'. For instance: 'map.wam'");
+            return;
         }
 
         fetch("../" + wamPath, {
@@ -99,9 +104,9 @@
             <ul>
                 {#each Object.entries(json.maps) as [name, map] (name)}
                     <li>
-                        <a href={mapStorageUrl + "/" + name} target="_blank">{name}</a>
+                        <a href={"../" + name} target="_blank">{name}</a>
                         &rarr;
-                        <a href={map.mapUrl} target="_blank">{map.mapUrl}</a>
+                        <a href={mapLink(name, map.mapUrl)} target="_blank">{map.mapUrl}</a>
                     </li>
                 {/each}
             </ul>

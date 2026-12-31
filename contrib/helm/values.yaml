@@ -177,6 +177,40 @@ livekit-egress:
       db: 2
 
 # #########################################################
+# Single server (play/pusher, back and map storage)
+# #########################################################
+# Set play.image to the server image and front.enabled to true: the server image contains no front.
+# To use another front, set ASSETS_INTERNAL_URL in play.env instead.
+#
+# The play Deployment replaces the back and map-storage workloads. From back and mapstorage it takes
+# env, secretEnv, extraEnvVars, externalConfigMapName, externalSecretName, extraVolumes and
+# extraVolumeMounts. For the same variable, play wins over mapstorage and mapstorage over back, but
+# an empty mapstorage value is ignored. Resources, security contexts and scheduling come from play only.
+#
+# If mapstorage.persistence.enabled is true, it mounts the map claim at /maps and uses Recreate.
+# A persistentVolumeClaim in mapstorage.extraVolumes also selects Recreate. An explicit
+# play.extraVolumeMounts entry at /maps takes precedence over the map claim and leaves ownership and
+# rollout strategy to the operator.
+server:
+  enabled: false
+  mapStoragePort: 3002
+  # Rust only. Fixed play replicas, private port 50053, Recreate upgrades.
+  # Provide a Secret containing SERVER_MODERATION_TOKEN and encrypt pod traffic.
+  moderation:
+    enabled: false
+    existingSecret: ""
+    # Opt in separately to remote kicks and bans. Requires SERVER_MODERATION_BAN_TOKEN.
+    relayBans: false
+    # Requires a separate SERVER_ANNOUNCEMENT_TOKEN in existingSecret.
+    relayAnnouncements: false
+    # Room refresh, global events and external modules require SERVER_ADMIN_EVENT_TOKEN.
+    relayAdminEvents: false
+    # Shared map storage, one writer per map. Requires SERVER_MAP_CHANGE_TOKEN.
+    relayMapChanges: false
+    # Route room sockets to one owner. Requires SERVER_ROOM_ROUTING_TOKEN and encrypted pod traffic.
+    routeRooms: false
+
+# #########################################################
 # play service
 # #########################################################
 play:
@@ -329,7 +363,8 @@ play:
 # When enabled, the JS/CSS assets are served by a dedicated nginx container on their own domain
 # (assets.<domainName> by default) instead of the play container. The front can then be upgraded
 # alone (by changing front.image.tag), without restarting play and dropping everybody's connection.
-# Not supported in singleDomain mode.
+# In singleDomain mode this requires server.enabled. The Rust server proxies the private front Service.
+# With server.enabled, the front is required unless ASSETS_INTERNAL_URL points to another one.
 front:
   enabled: false
   replicaCount: 1
@@ -752,10 +787,13 @@ ingress:
   tls: false
   secretName: ""
   pathType: ImplementationSpecific
+  # Single-domain Traefik installations with the traefik.io Middleware CRD.
+  traefikStripPrefix: false
   # Annotations used in multi-domain mode for all routes (and in single-domain mode for "/ws" and "/" route).
   annotationsRoot:
     {}
-  # Annotations used only in single-domain mode for "/api", "/icon" and "/map-storage" paths (that are using the rewritePathSuffix).
+  # Single-domain API, icon, map storage and Room API routes. Rust map storage and
+  # native gRPC methods retain the full path and omit the NGINX rewrite annotations.
   annotationsPath:
     nginx.ingress.kubernetes.io/use-regex: "true"
     nginx.ingress.kubernetes.io/rewrite-target: /$2

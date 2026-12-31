@@ -15,7 +15,7 @@ import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { popupStore } from "../../Stores/PopupStore";
 import SayPopUp from "../../Components/PopUp/SayPopUp.svelte";
 import { isPopupJustClosed } from "../Game/Say/SayManager";
-import { followRoleStore, followStateStore, followUsersStore } from "../../Stores/FollowStore";
+import { followStateStore, followUsersStore } from "../../Stores/FollowStore";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import { isKeyFromInteractiveElement } from "../../Utils/isKeyFromInteractiveElement";
 import { findShortcutAction } from "../../Stores/ShortcutsStore";
@@ -260,20 +260,13 @@ export class GameSceneUserInputHandler implements UserInputHandlerInterface {
     private handleKeyF() {
         const state = get(followStateStore);
 
-        if (state === "off" && this.gameScene.groups.size > 0) {
-            this.sendFollowRequest();
+        if (state === "off") {
+            this.gameScene.sendFollowRequest();
         } else if (state === "active") {
             followStateStore.set("ending");
             this.gameScene.connection?.emitFollowAbort();
             followUsersStore.stopFollowing();
         }
-    }
-
-    public sendFollowRequest() {
-        analyticsClient.trackAdminEvent("user.follow_requested");
-        this.gameScene.connection?.emitFollowRequest();
-        followRoleStore.set("leader");
-        followStateStore.set("active");
     }
 
     private handleKeyC() {

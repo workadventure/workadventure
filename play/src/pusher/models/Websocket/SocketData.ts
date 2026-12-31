@@ -9,6 +9,7 @@ import type {
     CharacterTextureMessage,
     CompanionTextureMessage,
 } from "@workadventure/messages";
+import type { ChatRoomAreas } from "../../services/ChatRoomAreas";
 import type { PusherRoom } from "../PusherRoom";
 import type { ViewportInterface } from "./ViewportMessage";
 
@@ -51,8 +52,10 @@ export type ConnectingSocketData = {
     spaces: Set<SpaceName>;
     joinSpacesPromise: Map<SpaceName, Promise<void>>;
     chatID?: string;
+    // Presence updates must not change the account used for Matrix actions.
+    displayChatID?: string;
     world: string;
-    currentChatRoomArea: string[];
+    chatRoomAreas?: ChatRoomAreas;
     roomName: string;
     microphoneState: boolean;
     cameraState: boolean;
@@ -81,4 +84,5 @@ export type SocketData = ConnectingSocketData & {
     name: string;
     viewport: ViewportInterface;
     availabilityStatus: AvailabilityStatus;
+    showVoiceIndicator?: boolean;
 };

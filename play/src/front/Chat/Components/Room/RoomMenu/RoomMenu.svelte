@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import type { Readable } from "svelte/store";
+    import { readable } from "svelte/store";
     import { AskPositionMessage_AskType } from "@workadventure/messages";
     import { hasMatrixChatCapabilities } from "../../../Connection/ChatConnection";
     import type {
@@ -8,7 +8,6 @@
         ChatRoomMembershipManagement,
         ChatRoomModeration,
         ChatRoomNotificationControl,
-        ChatUser,
         MatrixChatConnectionLike,
     } from "../../../Connection/ChatConnection";
     import { isMatrixChatEnabledStore } from "../../../../Stores/ChatStore";
@@ -46,9 +45,7 @@
     let areNotificationsMuted = $derived(room.areNotificationsMuted);
     let roomMembers = $derived(room.members);
     let roomName = $derived(room.name);
-    let usersByRoomStore:
-        | Readable<Map<string | undefined, { roomName: string | undefined; users: ChatUser[] }>>
-        | undefined = $state(undefined);
+    let usersByRoomStore = $state<UserProviderMerger["usersByRoomStore"]>(readable(new Map()));
 
     const { connection } = gameManager.getCurrentGameScene();
 
@@ -96,29 +93,19 @@
         });
     }
 
-    let usersByRoomMap = $derived(usersByRoomStore && $usersByRoomStore ? $usersByRoomStore : new Map());
-
-    // Flatten usersByRoomMap into a list of users with playUri from their room
-    let usersWithRoomPlayUri = $derived(
-        (() => {
-            const usersList: (ChatUser & { playUri: string })[] = [];
-            for (const [playUri, roomData] of usersByRoomMap.entries()) {
-                for (const user of roomData.users) {
-                    usersList.push({
-                        ...user,
-                        playUri: playUri ?? user.playUri ?? "",
-                    });
-                }
-            }
-            return usersList;
-        })(),
-    );
-
     let matrixChatUser = $derived(
         $roomType === "direct" ? $roomMembers.find((u) => u.id !== localUserStore.getChatId()) : undefined,
     );
 
-    let chatUser = $derived(usersWithRoomPlayUri.find((u) => u.chatId === matrixChatUser?.id));
+    let chatUser = $derived.by(() => {
+        const peerId = matrixChatUser?.id;
+        if (!peerId) return undefined;
+        for (const room of $usersByRoomStore.values()) {
+            const peer = room.users.find((user) => user.chatId === peerId);
+            if (peer) return peer;
+        }
+        return undefined;
+    });
     let isInTheSameMap = $derived(chatUser?.playUri === gameManager.getCurrentGameScene().roomUrl);
 
     function locateUser() {
@@ -156,8 +143,8 @@
     }
 
     function inviteUserToMeeting() {
-        if (chatUser == undefined || chatUser.uuid == undefined) return;
-        connection?.emitMeetingInvitationRequest(chatUser.uuid);
+        if (!isInTheSameMap || !chatUser?.uuid) return;
+        gameManager.getCurrentGameScene().inviteManager?.requestMeetingInvitation(chatUser.uuid);
     }
 
     /** Reactive on `$isMatrixChatEnabledStore` so the connection appears when Matrix chat connects. */
@@ -206,7 +193,7 @@
             IconComponent={IconUserPlus}
             title={$LL.chat.userList.invite()}
             onclick={inviteUserToMeeting}
-            disabled={chatUser == undefined || chatUser.uuid == undefined}
+            disabled={!isInTheSameMap || !chatUser?.uuid}
         />
         {#if showMatrixPeerProfileDebug}
             <RoomOption

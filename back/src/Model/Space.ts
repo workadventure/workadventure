@@ -63,8 +63,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     private _nbPublishers = 0;
     // Number of users (number of users in this space)
     private _nbUsers = 0;
-    // If there is at least one publishers, nbWatchers = nbUsers. Otherwise nbWatchers = 0
-    private _nbWatchers = 0;
 
     constructor(
         name: string,
@@ -88,15 +86,15 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public addUser(sourceWatcher: SpacesWatcher, spaceUser: SpaceUser): void {
+        const usersList = this.usersList(sourceWatcher);
+        if (this.getUser(spaceUser.spaceUserId)) {
+            throw new Error("User is already a member of this space");
+        }
         try {
-            const usersList = this.usersList(sourceWatcher);
             usersList.set(spaceUser.spaceUserId, spaceUser);
             this._nbUsers++;
             if (this.isPublishing(spaceUser)) {
                 this._nbPublishers++;
-            }
-            if (this._nbPublishers > 0) {
-                this._nbWatchers = this._nbUsers;
             }
             this._spaceUpdatedSubject.next(this);
 
@@ -123,8 +121,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             console.error("Error while adding user", e);
             Sentry.captureException(e);
             debug("Error while adding user", e);
-            // If we have an error, it means that the user list is not initialized
-            // So we need to remove user from the source watcher
             this.removeUser(sourceWatcher, spaceUser.spaceUserId);
             throw e;
         }
@@ -166,11 +162,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
             if (this.isPublishing(user)) {
                 this._nbPublishers++;
-            }
-            if (this._nbPublishers > 0) {
-                this._nbWatchers = this._nbUsers;
-            } else {
-                this._nbWatchers = 0;
             }
             this._spaceUpdatedSubject.next(this);
 
@@ -235,8 +226,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
             console.error("Error while updating user", e);
             Sentry.captureException(e);
             debug("Error while updating user", e);
-            // If we have an error, it means that the user list is not initialized
-            // So we need to remove user from the source watcher
             this.removeUser(sourceWatcher, spaceUser.spaceUserId);
         }
     }
@@ -263,11 +252,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 this._nbPublishers--;
             }
             this._nbUsers--;
-            if (this._nbPublishers > 0) {
-                this._nbWatchers = this._nbUsers;
-            } else {
-                this._nbWatchers = 0;
-            }
             this._spaceUpdatedSubject.next(this);
             debug(`${this.name} : user => removed ${spaceUserId}`);
         } catch (e) {
@@ -331,14 +315,8 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public addWatcher(watcher: SpacesWatcher) {
-        this.users.set(watcher, new Map<string, SpaceUser>());
-        this.usersToNotify.set(watcher, new Map<string, SpaceUser>());
-        debug(`Space ${this.name} => watcher added ${watcher.id}`);
-
-        const allSpaceUsers: SpaceUser[] = [];
-        for (const spaceUsers of this.users.values()) {
-            const filteredSpaceUsers = Array.from(spaceUsers.values()).filter((user) => this.filterOneUser(user));
-            allSpaceUsers.push(...filteredSpaceUsers);
+        if (this.users.has(watcher)) {
+            return;
         }
 
         const metadata: { [key: string]: unknown } = {};
@@ -352,12 +330,15 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                 $case: "initSpaceUsersMessage",
                 initSpaceUsersMessage: {
                     spaceName: this.name,
-                    users: allSpaceUsers,
+                    users: this.getUsersInFilter(),
                     metadata: JSON.stringify(metadata),
                     state: JSON.stringify(this.state),
                 },
             },
         });
+        this.users.set(watcher, new Map());
+        this.usersToNotify.set(watcher, new Map());
+        debug(`Space ${this.name} => watcher added ${watcher.id}`);
     }
 
     public removeWatcher(watcher: SpacesWatcher) {
@@ -366,6 +347,9 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
 
         this.users.delete(watcher);
         this.usersToNotify.delete(watcher);
+        if (spaceUsers?.size) {
+            this.refreshMembershipCounts();
+        }
 
         const impactedUserIds = new Set<string>([
             ...(spaceUsers ? Array.from(spaceUsers.keys()) : []),
@@ -449,12 +433,15 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     public removeUserFromNotify(watcher: SpacesWatcher, spaceUser: SpaceUser) {
         this.usersToNotify.delete(watcher);
     }
-    /**
-     * Notify all watchers expect the one that sent the message
-     */
     private notifyWatchers(message: BackToPusherSpaceMessage) {
-        for (const watcher_ of this.users.keys()) {
-            watcher_.write(message);
+        for (const watcher of this.users.keys()) {
+            try {
+                watcher.write(message);
+            } catch (error) {
+                // A disconnected pusher must not interrupt delivery to the other pushers.
+                console.error("Error notifying space watcher", watcher.id, error);
+                Sentry.captureException(error);
+            }
         }
     }
 
@@ -614,7 +601,24 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     public syncUsersFromPusher(watcher: SpacesWatcher, users: SpaceUser[]) {
-        this.users.set(watcher, new Map<string, SpaceUser>(users.map((user) => [user.spaceUserId, user])));
+        const members = this.usersList(watcher);
+        members.clear();
+        for (const user of users) {
+            members.set(user.spaceUserId, user);
+        }
+        this.refreshMembershipCounts();
+    }
+
+    private refreshMembershipCounts(): void {
+        this._nbUsers = 0;
+        this._nbPublishers = 0;
+        for (const members of this.users.values()) {
+            this._nbUsers += members.size;
+            for (const user of members.values()) {
+                if (this.isPublishing(user)) this._nbPublishers++;
+            }
+        }
+        this._spaceUpdatedSubject.next(this);
     }
 
     public async handleQuery(
@@ -639,7 +643,6 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
                     }
 
                     this.addUser(watcher, spaceQueryMessage.query.addSpaceUserQuery.user);
-                    this._spaceUpdatedSubject.next(this);
                     return {
                         answer: {
                             $case: "addSpaceUserAnswer",
@@ -872,7 +875,7 @@ export class Space implements CustomJsonReplacerInterface, ICommunicationSpace {
     }
 
     get nbWatchers(): number {
-        return this._nbWatchers;
+        return this._nbPublishers > 0 ? this._nbUsers : 0;
     }
     get nbUsers(): number {
         return this._nbUsers;

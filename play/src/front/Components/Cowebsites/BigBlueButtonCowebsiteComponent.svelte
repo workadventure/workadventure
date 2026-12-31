@@ -1,8 +1,8 @@
 <script lang="ts">
-    import { onMount, onDestroy } from "svelte";
+    import { onMount } from "svelte";
     import type { BBBCoWebsite } from "../../WebRtc/CoWebsite/BBBCoWebsite";
     import { screenWakeLock } from "../../Utils/ScreenWakeLock";
-    import { inExternalServiceStore } from "../../Stores/MyMediaStore";
+    import { enterExternalService } from "../../Stores/MyMediaStore";
 
     interface Props {
         actualCowebsite: BBBCoWebsite;
@@ -10,31 +10,17 @@
     }
 
     let { actualCowebsite, visible }: Props = $props();
-    let screenWakeRelease: (() => Promise<void>) | undefined;
 
-    onMount(async () => {
-        try {
-            await screenWakeLock
-                .requestWakeLock()
-                .then((release) => (screenWakeRelease = release))
-                .catch((error) => console.error(error));
-            inExternalServiceStore.set(true);
-        } catch (e) {
-            console.error("Error with Screen Wake Lock :", e);
-        }
-    });
+    onMount(enterExternalService);
 
-    onDestroy(async () => {
-        try {
-            if (screenWakeRelease) {
-                await screenWakeRelease();
-                // eslint-disable-next-line require-atomic-updates
-                screenWakeRelease = undefined;
-            }
-            inExternalServiceStore.set(false);
-        } catch (e) {
-            console.error("Screen Wake off not successfully!", e);
-        }
+    onMount(() => {
+        const wakeLock = screenWakeLock.requestWakeLock().catch((error) => {
+            console.error(error);
+            return undefined;
+        });
+        return () => {
+            wakeLock.then((release) => release?.()).catch((error) => console.error(error));
+        };
     });
 </script>
 

@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { publicTestMapUrl } from "./utils/urls";
 import Menu from "./utils/menu";
+import { closeOnboardingWhenShown } from "./utils/auth";
 
 declare global {
     interface Window {
@@ -46,10 +47,6 @@ test.describe("Media devices @nomobile @nowebkit", () => {
 
     test("should fallback from the last microphone until no microphone remains", async ({ browser, browserName }) => {
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
-        test.skip(
-            browserName === "firefox",
-            "Firefox does not trigger devicechange event when a device is disconnected",
-        );
 
         const url = publicTestMapUrl("tests/E2E/empty.json", "microphone-device-fallback");
         const context = await createContextWithMockedMediaDevices(browser, {
@@ -58,7 +55,7 @@ test.describe("Media devices @nomobile @nowebkit", () => {
         const page = await context.newPage();
 
         await loginWithMockedMediaDevices(page, url);
-        await openMediaSettings(page);
+        await Menu.openMediaSettings(page);
 
         await expect(page.getByRole("button", { name: "AirPods", exact: true })).toBeVisible();
         await expect(page.getByText("iPhone Microphone")).toBeVisible();
@@ -89,10 +86,6 @@ test.describe("Media devices @nomobile @nowebkit", () => {
 
     test("should fallback from the last camera until no camera remains", async ({ browser, browserName }) => {
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
-        test.skip(
-            browserName === "firefox",
-            "Firefox does not trigger devicechange event when a device is disconnected",
-        );
         const url = publicTestMapUrl("tests/E2E/empty.json", "camera-device-fallback");
         const context = await createContextWithMockedMediaDevices(browser, {
             preferredVideoInputDevice: "facetime-camera",
@@ -100,7 +93,7 @@ test.describe("Media devices @nomobile @nowebkit", () => {
         const page = await context.newPage();
 
         await loginWithMockedMediaDevices(page, url);
-        await openMediaSettings(page);
+        await Menu.openMediaSettings(page);
 
         await expect(page.getByText("iPhone Camera")).toBeVisible();
         await expect(page.getByText("FaceTime HD Camera")).toBeVisible();
@@ -123,10 +116,6 @@ test.describe("Media devices @nomobile @nowebkit", () => {
 
     test("should fallback from the last speaker until no speaker remains", async ({ browser, browserName }) => {
         test.skip(browserName === "webkit", "WebKit has issues with camera/microphone");
-        test.skip(
-            browserName === "firefox",
-            "Firefox does not trigger devicechange event when a device is disconnected",
-        );
         const url = publicTestMapUrl("tests/E2E/empty.json", "speaker-device-fallback");
         const context = await createContextWithMockedMediaDevices(browser, {
             speakerDeviceId: "macbook-speakers",
@@ -134,7 +123,7 @@ test.describe("Media devices @nomobile @nowebkit", () => {
         const page = await context.newPage();
 
         await loginWithMockedMediaDevices(page, url);
-        await openMediaSettings(page);
+        await Menu.openMediaSettings(page);
 
         await expect(page.getByText("AirPods Speaker")).toBeVisible();
         await expect(page.getByText("MacBook Speakers")).toBeVisible();
@@ -164,9 +153,8 @@ async function createContextWithMockedMediaDevices(
     browser: Browser,
     preferences: MockedMediaDevicePreferences = {},
 ): Promise<BrowserContext> {
-    const context = await browser.newContext({
-        permissions: ["microphone", "camera"],
-    });
+    // Use each project's permission settings. The fixture dispatches devicechange itself.
+    const context = await browser.newContext();
 
     await context.addInitScript((preferences: MockedMediaDevicePreferences) => {
         let devices: MediaDeviceInfo[] = [
@@ -348,6 +336,7 @@ async function createContextWithMockedMediaDevices(
 }
 
 async function loginWithMockedMediaDevices(page: Page, url: string): Promise<void> {
+    await closeOnboardingWhenShown(page);
     await page.goto(url);
 
     const loginName = page.getByTestId("loginSceneNameInput");
@@ -384,20 +373,6 @@ async function loginWithMockedMediaDevices(page: Page, url: string): Promise<voi
     }
 
     await waitForMapAfterOnboarding(page);
-}
-
-async function openMediaSettings(page: Page): Promise<void> {
-    if (
-        await page
-            .getByTestId("onboarding-modal")
-            .isVisible()
-            .catch(() => false)
-    ) {
-        await page.addStyleTag({ content: '[data-testid="onboarding-modal"] { display: none !important; }' });
-    }
-
-    await page.locator(".group\\/hardware").hover();
-    await page.locator(".group\\/hardware > div.absolute").click({ force: true });
 }
 
 async function waitForMapAfterOnboarding(page: Page): Promise<void> {

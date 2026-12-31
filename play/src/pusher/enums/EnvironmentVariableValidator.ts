@@ -5,6 +5,8 @@ import {
     BoolAsString,
     emptyStringToUndefined,
     PositiveIntAsString,
+    PublicMapStorageUrl,
+    SentryTracesSampleRate,
     toArray,
     toBool,
     toNumber,
@@ -90,11 +92,17 @@ export const EnvironmentVariables = z.object({
         .describe(
             "Maximum uWebSockets backpressure bytes accepted on admin websocket connections. Defaults to 1048576.",
         ),
-    // Use "*" to allow any domain
     ALLOWED_CORS_ORIGIN: z
         .string()
-        .url()
-        .or(z.literal("*"))
+        .transform((value, context) => {
+            if (value === "*") return value;
+            const url = URL.parse(value);
+            if (url && (url.protocol === "http:" || url.protocol === "https:") && url.href === url.origin + "/") {
+                return url.origin;
+            }
+            context.addIssue({ code: z.ZodIssueCode.custom, message: "Expected * or an HTTP or HTTPS origin" });
+            return z.NEVER;
+        })
         .optional()
         .describe("Allowed CORS origin for API requests. Use '*' to allow any domain"),
     PUSHER_URL: AbsoluteOrRelativeUrl.optional().describe("Public URL of the pusher service"),
@@ -123,12 +131,9 @@ export const EnvironmentVariables = z.object({
         .transform((val) => toNumber(val, 6379))
         .describe("Redis server port. Defaults to 6379"),
     REDIS_PASSWORD: z.string().optional().transform(emptyStringToUndefined).describe("Redis authentication password"),
-    PUBLIC_MAP_STORAGE_URL: z
-        .string()
-        .url()
-        .optional()
-        .transform(emptyStringToUndefined)
-        .describe('The public URL to the map-storage server (for instance: "https://map-storage.example.com")'),
+    PUBLIC_MAP_STORAGE_URL: PublicMapStorageUrl.describe(
+        'The public URL to the map-storage server (for instance: "https://map-storage.example.com")',
+    ),
     INTERNAL_MAP_STORAGE_URL: AbsoluteOrRelativeUrl.optional()
         .transform(emptyStringToUndefined)
         .describe('The internal URL to the map-storage server (for instance: "https://map-storage:3000")'),
@@ -470,11 +475,9 @@ export const EnvironmentVariables = z.object({
         .string()
         .optional()
         .describe("Sentry environment name (e.g., 'production', 'staging', 'development')"),
-    SENTRY_TRACES_SAMPLE_RATE: z
-        .string()
-        .optional()
-        .transform((val) => toNumber(val, 0.1))
-        .describe("The sampling rate for Sentry traces. Only used if SENTRY_DSN is configured. Defaults to 0.1"),
+    SENTRY_TRACES_SAMPLE_RATE: SentryTracesSampleRate.describe(
+        "The sampling rate for Sentry traces. Only used if SENTRY_DSN is configured. Defaults to 0.1",
+    ),
 
     // RoomAPI related environment variables
     ROOM_API_BIND_HOST: z.string().optional().describe("Bind host for the Room API gRPC server. Defaults to `[::]`."),

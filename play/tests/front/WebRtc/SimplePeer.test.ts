@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Subject } from "rxjs";
-import { writable } from "svelte/store";
+import type { Readable } from "svelte/store";
+import { get, writable } from "svelte/store";
+import type { LocalStreamStoreValue } from "../../../src/front/Stores/LocalStreamTypes";
 
 // A controllable RemotePeer double: records the onDestroy callback and the connectionId,
 // and faithfully replays destroy() -> onDestroy(intentionalClose) so the retry wiring is exercised.
@@ -25,10 +27,11 @@ const { RemotePeerMock, remotePeerInstances } = vi.hoisted(() => {
             this.onDestroy(this.intentionalClose);
         });
         public readonly on = vi.fn();
-        public readonly dispatchStream = vi.fn();
+        public readonly outgoing: Readable<LocalStreamStoreValue | undefined>;
 
         constructor(...args: unknown[]) {
             this.user = args[0];
+            this.outgoing = args[5] as Readable<LocalStreamStoreValue | undefined>;
             this.onDestroy = args[9] as (intentionalClose: boolean) => void;
             this.connectionId = args[10] as string;
             this.uniqueId = `peer-${instances.length}`;
@@ -161,7 +164,7 @@ describe("SimplePeer connectionId replacement", () => {
             writable(undefined),
             analyticsClient as never,
             { info: vi.fn() } as never,
-            writable(undefined) as never,
+            writable(undefined),
         );
 
         // First webRtcStart establishes the connection with connectionId "conn-1".
@@ -214,7 +217,7 @@ describe("SimplePeer restart request without answer", () => {
             writable(undefined),
             { trackAdminEvent: vi.fn() } as never,
             { info: vi.fn() } as never,
-            writable(undefined) as never,
+            writable(undefined),
         );
 
         emitWebRtcStart("conn-1", true);
@@ -250,7 +253,7 @@ describe("SimplePeer peer lifecycle", () => {
         vi.restoreAllMocks();
     });
 
-    function createSimplePeer(space: SpaceInterface) {
+    function createSimplePeer(space: SpaceInterface, local = writable<LocalStreamStoreValue | undefined>(undefined)) {
         return new SimplePeer(
             space,
             makeStreamableSubjects() as never,
@@ -258,9 +261,50 @@ describe("SimplePeer peer lifecycle", () => {
             writable(undefined),
             { trackAdminEvent: vi.fn() } as never,
             { info: vi.fn() } as never,
-            writable(undefined) as never,
+            local,
         );
     }
+
+    it("keeps scripted audio across camera updates and restores the latest microphone on stop", async () => {
+        class Stream {
+            constructor(private tracks: MediaStreamTrack[]) {}
+            getAudioTracks() {
+                return this.tracks.filter((track) => track.kind === "audio");
+            }
+            getVideoTracks() {
+                return this.tracks.filter((track) => track.kind === "video");
+            }
+        }
+        vi.stubGlobal("MediaStream", Stream);
+        try {
+            const { space, emitWebRtcStart } = makeSpace();
+            const local = writable<LocalStreamStoreValue | undefined>(undefined);
+            const peer = createSimplePeer(space, local);
+            const audio = { kind: "audio", id: "pcm" } as MediaStreamTrack;
+            const mic = { kind: "audio", id: "mic" } as MediaStreamTrack;
+            const camera = { kind: "video", id: "camera" } as MediaStreamTrack;
+            const source = new MediaStream([audio]);
+            peer.dispatchStream(source);
+            emitWebRtcStart("conn-1", true);
+            await vi.waitFor(() => expect(remotePeerInstances).toHaveLength(1));
+            const outgoing = () => {
+                const value = get(remotePeerInstances[0].outgoing);
+                return value?.type === "success" ? value.stream : undefined;
+            };
+            expect(outgoing()?.getAudioTracks()).toEqual([audio]);
+            local.set({ type: "success", stream: new MediaStream([camera]) });
+            expect(outgoing()?.getVideoTracks()).toEqual([camera]);
+            expect(outgoing()?.getAudioTracks()).toEqual([audio]);
+            local.set({ type: "success", stream: new MediaStream([mic]) });
+            expect(outgoing()?.getAudioTracks()).toEqual([audio]);
+            peer.dispatchStream(undefined);
+            expect(outgoing()?.getAudioTracks()).toEqual([mic]);
+            expect(source.getAudioTracks()).toEqual([audio]);
+            expect(source.getVideoTracks()).toEqual([]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 
     function spyOnRetryEntrypoint() {
         return vi.spyOn(

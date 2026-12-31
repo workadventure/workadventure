@@ -24,20 +24,7 @@ export const AuthTokenData = z.object({
 });
 export type AuthTokenData = z.infer<typeof AuthTokenData>;
 
-export const AccessTokenData = z.object({
-    tags: z
-        .preprocess((val) => {
-            if (typeof val === "string") {
-                try {
-                    return JSON.parse(val);
-                } catch {
-                    return [val];
-                }
-            }
-            return val;
-        }, z.string().array())
-        .optional(),
-});
+export const AccessTokenData = AuthTokenData.pick({ tags: true });
 export type AccessTokenData = z.infer<typeof AccessTokenData>;
 
 export const AdminSocketTokenData = z.object({

@@ -5,9 +5,31 @@ import {
     emptyStringToDefault,
     emptyStringToUndefined,
     PositiveIntAsString,
+    SentryTracesSampleRate,
     toBool,
     toNumber,
 } from "@workadventure/shared-utils/src/EnvironmentVariables/EnvironmentVariableUtils";
+
+function concurrencyLimit(fallback: number) {
+    return PositiveIntAsString.optional()
+        .transform((val) => toNumber(val, fallback))
+        .refine((value) => Number.isSafeInteger(value) && value > 0, "Expected a positive safe integer");
+}
+
+function parseJsonBodyLimit(value: string, ctx: z.RefinementCtx): number {
+    const match = /^\+?(\d+(?:\.\d*)?|\.\d+)\s*([kmgtp]?b)?$/i.exec(value.trim());
+    if (match) {
+        const unit = match[2]?.toLowerCase() ?? "b";
+        const exponent = ["b", "kb", "mb", "gb", "tb", "pb"].indexOf(unit);
+        const bytes = Math.floor(Number(match[1]) * 1024 ** exponent);
+        if (Number.isSafeInteger(bytes)) return bytes;
+    }
+    ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Expected a nonnegative size in bytes, KB, MB, GB, TB or PB within the safe integer range",
+    });
+    return z.NEVER;
+}
 
 export const EnvironmentVariables = z.object({
     API_URL: z.string().min(1).describe("The URI(s) of the back server"),
@@ -38,9 +60,9 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform(emptyStringToUndefined)
         .describe("URL of the S3 endpoint."),
-    S3_MAX_PARALLEL_REQUESTS: PositiveIntAsString.optional()
-        .transform((val) => toNumber(val, 50))
-        .describe("The maximum parallel number of requests done to the S3 bucket. Defaults to 50."),
+    S3_MAX_PARALLEL_REQUESTS: concurrencyLimit(50).describe(
+        "Maximum concurrent S3 requests. Must be a positive safe integer. Defaults to 50.",
+    ),
     S3_CONNECTION_TIMEOUT: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 5000))
         .describe("The timeout in milliseconds for the S3 connection in milliseconds. Defaults to 5000 (5 seconds)."),
@@ -48,9 +70,9 @@ export const EnvironmentVariables = z.object({
         .transform((val) => toNumber(val, 60000))
         .describe("The timeout in milliseconds for the S3 requests in milliseconds. Defaults to 60000 (60 seconds)."),
     //UPLOADER_AWS_SIGNED_URL_EXPIRATION: PositiveIntAsString.optional(),
-    S3_UPLOAD_CONCURRENCY_LIMIT: PositiveIntAsString.optional()
-        .transform((val) => toNumber(val, 100))
-        .describe("Maximum number of concurrent S3 upload operations. Defaults to 100"),
+    S3_UPLOAD_CONCURRENCY_LIMIT: concurrencyLimit(100).describe(
+        "Maximum concurrent S3 uploads. Must be a positive safe integer. Defaults to 100.",
+    ),
     MAX_UNCOMPRESSED_SIZE: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 1024 * 1024 * 1024))
         .describe(
@@ -65,7 +87,7 @@ export const EnvironmentVariables = z.object({
         .describe(
             "The prefix to strip if a reverse proxy is proxying calls to the map-storage from a path, e.g. /map-storage",
         )
-        .transform(emptyStringToUndefined),
+        .transform((value) => value?.replace(/\/+$/, "") || undefined),
     GRPC_BIND_HOST: z
         .string()
         .optional()
@@ -102,11 +124,9 @@ export const EnvironmentVariables = z.object({
             "The (optional) API token to use when calling the webhook. The token will be sent in the Authorization header of the POST request.",
         )
         .transform(emptyStringToUndefined),
-    MAX_SIMULTANEOUS_FS_READS: PositiveIntAsString.optional()
-        .transform((val) => toNumber(val, 100))
-        .describe(
-            "The maximum number of simultaneous file system (local or S3) reads when regenerating the cache file. Defaults to 100.",
-        ),
+    MAX_SIMULTANEOUS_FS_READS: concurrencyLimit(100).describe(
+        "Maximum concurrent local or S3 reads when rebuilding the cache. Must be a positive safe integer. Defaults to 100.",
+    ),
     SENTRY_DSN: z
         .string()
         .optional()
@@ -122,11 +142,9 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform(emptyStringToUndefined)
         .describe("The Sentry environment we target. Only used if SENTRY_DSN is configured."),
-    SENTRY_TRACES_SAMPLE_RATE: z
-        .string()
-        .optional()
-        .transform((val) => toNumber(val, 0.1))
-        .describe("The sampling rate for Sentry traces. Only used if SENTRY_DSN is configured. Defaults to 0.1"),
+    SENTRY_TRACES_SAMPLE_RATE: SentryTracesSampleRate.describe(
+        "The sampling rate for Sentry traces. Only used if SENTRY_DSN is configured. Defaults to 0.1",
+    ),
     AUTHENTICATION_STRATEGY: z
         .union([z.literal("Bearer"), z.literal("Basic"), z.literal("Digest"), z.literal("")])
         .optional()
@@ -173,18 +191,16 @@ export const EnvironmentVariables = z.object({
         .describe("Password for Basic or Digest authentication"),
     WAM_TEMPLATE_URL: z
         .string()
-        .url()
+        .refine((value) => httpUrl(value) !== undefined, "Expected an HTTP or HTTPS URL")
         .or(z.literal(""))
         .optional()
-        .describe("The URL to fetch an empty WAM template")
+        .describe("HTTP or HTTPS URL for the template used to create each missing WAM.")
         .transform(emptyStringToUndefined),
     ENTITY_COLLECTION_URLS: z
         .string()
-        .url()
-        .or(z.literal(""))
         .optional()
         .describe(
-            "A comma separated list of entity collection URLs to be used when a new TMJ map is uploaded. Note: ignored if WAM_TEMPLATE_URL is set.",
+            "Comma-separated HTTP or HTTPS collection URLs for new WAMs. Empty entries are skipped. WAM_TEMPLATE_URL takes precedence.",
         )
         .transform(emptyStringToUndefined),
     MAP_STORAGE_API_TOKEN: z.string().describe("API token to access the map-storage REST API"),
@@ -217,9 +233,37 @@ export const EnvironmentVariables = z.object({
         .string()
         .optional()
         .transform(emptyStringToDefault("100mb"))
+        .transform(parseJsonBodyLimit)
         .describe(
-            "The maximum size of JSON request bodies accepted by the body parser (used in PUT / PATCH HTTP requests). Defaults to 100mb. Examples: '50mb', '200mb', '1gb'",
+            "Maximum decoded JSON body size. Use bytes or binary units KB, MB, GB, TB or PB. Fractional sizes round down to whole bytes. Defaults to 100mb.",
         ),
 });
 
-export type EnvironmentVariables = z.infer<typeof EnvironmentVariables>;
+function httpUrl(value: string): string | undefined {
+    const url = URL.parse(value);
+    return url?.protocol === "http:" || url?.protocol === "https:" ? url.href : undefined;
+}
+
+// Keep the object schema available to the documentation generator.
+export const ValidatedEnvironmentVariables = EnvironmentVariables.transform((env, ctx) => {
+    const collections: string[] = [];
+    if (!env.WAM_TEMPLATE_URL) {
+        env.ENTITY_COLLECTION_URLS?.split(",").forEach((entry, index) => {
+            const value = entry.trim();
+            if (!value) return;
+            const url = httpUrl(value);
+            if (url) {
+                collections.push(url);
+            } else {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ["ENTITY_COLLECTION_URLS"],
+                    message: `Entry [${index}]: expected an HTTP or HTTPS URL`,
+                });
+            }
+        });
+    }
+    return { ...env, ENTITY_COLLECTION_URLS: collections };
+});
+
+export type EnvironmentVariables = z.infer<typeof ValidatedEnvironmentVariables>;

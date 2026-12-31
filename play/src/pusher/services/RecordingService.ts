@@ -8,6 +8,7 @@ import {
     type _Object,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import pLimit from "p-limit";
 import type { Recording } from "@workadventure/messages";
 import {
     LIVEKIT_RECORDING_S3_ENDPOINT,
@@ -27,7 +28,8 @@ export default class RecordingService {
     private static readonly MAX_THUMBNAILS_PER_RECORDING = 15;
     // The very first thumbnail is often captured before anything is rendered, so the list shows the second one.
     private static readonly POSTER_THUMBNAIL_INDEX = 1;
-    private static readonly BASE_FILENAME_REGEX = /^recording-(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})$/;
+    private static readonly STAMP_REGEX =
+        /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?$/i;
 
     public static async getRecords(userUuid: string): Promise<Recording[]> {
         let client: S3Client;
@@ -59,49 +61,42 @@ export default class RecordingService {
                       size: number | undefined;
                   }
                 | undefined;
-            thumbnailKeys: { key: string; sequenceNumber: number }[];
+            thumbnailKeys: { key: string; sequenceNumber: bigint }[];
         }
 
         const sessions = new Map<string, SessionData>();
 
         contents.forEach((item) => {
-            if (!item.Key) return;
-
-            const filename = item.Key.replace(`${userUuid}/`, "");
-            const timestampMatch = filename.match(/(recording|thumbnail)-(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/);
-
-            if (!timestampMatch) return;
-
-            const fileType = timestampMatch[1]; // "recording" or "thumbnail"
-            const timestamp = timestampMatch[2];
+            const file = this.recordingFile(userUuid, item.Key);
+            if (!file) return;
+            const { stamp, timestamp } = file;
 
             // Create the session if it doesn't exist
-            if (!sessions.has(timestamp)) {
-                sessions.set(timestamp, {
-                    timestamp: timestamp,
-                    baseFilename: `recording-${timestamp}`,
+            if (!sessions.has(stamp)) {
+                sessions.set(stamp, {
+                    timestamp,
+                    baseFilename: `recording-${stamp}`,
                     videoFile: undefined,
                     thumbnailKeys: [],
                 });
             }
 
-            const session = sessions.get(timestamp)!;
+            const session = sessions.get(stamp)!;
 
-            if (fileType === "recording") {
-                session.videoFile = {
-                    key: item.Key,
-                    filename: filename,
-                    size: item.Size !== undefined ? Number(item.Size) : undefined,
-                };
-            } else if (fileType === "thumbnail") {
-                session.thumbnailKeys.push({ key: item.Key, sequenceNumber: this.getSequenceNumber(filename) });
+            if (file.kind === "video") {
+                session.videoFile = { key: file.key, filename: file.filename, size: item.Size };
+            } else {
+                session.thumbnailKeys.push(file);
             }
         });
 
         // Filter and sort sessions
         const sortedSessions = Array.from(sessions.values())
             .filter((session) => session.videoFile !== undefined)
-            .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+            .sort((a, b) => {
+                if (a.baseFilename === b.baseFilename) return 0;
+                return a.baseFilename < b.baseFilename ? 1 : -1;
+            });
 
         // One signed URL per recording: the rest are fetched on demand, see getThumbnailUrls().
         return Promise.all(
@@ -124,8 +119,8 @@ export default class RecordingService {
      * MAX_THUMBNAILS_PER_RECORDING. Used by the hover preview, once the user asks for that recording.
      */
     public static async getThumbnailUrls(userUuid: string, baseFilename: string): Promise<string[]> {
-        const timestampMatch = baseFilename.match(this.BASE_FILENAME_REGEX);
-        if (!timestampMatch) {
+        const stamp = baseFilename.slice("recording-".length);
+        if (!baseFilename.startsWith("recording-") || !this.STAMP_REGEX.test(stamp)) {
             throw new Error("Invalid recording name");
         }
 
@@ -143,13 +138,14 @@ export default class RecordingService {
         }
 
         // The prefix keeps the listing inside the user's own folder, whatever the client asked for.
-        const prefix = `${userUuid}/thumbnail-${timestampMatch[1]}_`;
+        const prefix = `${userUuid}/thumbnail-${stamp}_`;
         const contents = await this.listAllObjects(client, LIVEKIT_RECORDING_S3_BUCKET, prefix);
 
         const sortedKeys = this.sortBySequenceNumber(
-            contents.flatMap((item) =>
-                item.Key ? [{ key: item.Key, sequenceNumber: this.getSequenceNumber(item.Key) }] : [],
-            ),
+            contents.flatMap((item) => {
+                const file = this.recordingFile(userUuid, item.Key);
+                return file?.kind === "frame" && file.stamp === stamp ? [file] : [];
+            }),
         );
 
         // Skip the pre-roll frame, like the poster does.
@@ -174,16 +170,26 @@ export default class RecordingService {
         return Array.from({ length: max }, (_, index) => items[Math.round(index * step)]);
     }
 
-    private static getSequenceNumber(filename: string): number {
-        const sequenceMatch = filename.match(/_(\d+)\./);
-        return sequenceMatch ? parseInt(sequenceMatch[1], 10) : 0;
+    private static recordingFile(userUuid: string, key: string | undefined) {
+        const prefix = `${userUuid}/`;
+        if (!key?.startsWith(prefix)) return undefined;
+        const filename = key.slice(prefix.length);
+        const video = filename.match(/^recording-(.+)\.mp4$/);
+        const frame = filename.match(/^thumbnail-(.+)_(\d+)\.jpe?g$/);
+        const stamp = video?.[1] ?? frame?.[1];
+        const timestamp = stamp?.match(this.STAMP_REGEX)?.[1];
+        if (!stamp || !timestamp) return undefined;
+        if (!frame) return { kind: "video" as const, stamp, timestamp, key, filename };
+        const sequenceNumber = BigInt(frame[2]);
+        if (sequenceNumber > 0xffffffffffffffffn) return undefined;
+        return { kind: "frame" as const, stamp, timestamp, key, sequenceNumber };
     }
 
     /**
      * Thumbnails are numbered _1.jpg.._360.jpg, so they must be ordered numerically, not alphabetically.
      */
-    private static sortBySequenceNumber<T extends { sequenceNumber: number }>(thumbnails: T[]): T[] {
-        return [...thumbnails].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
+    private static sortBySequenceNumber<T extends { sequenceNumber: bigint }>(thumbnails: T[]): T[] {
+        return [...thumbnails].sort((a, b) => Number(a.sequenceNumber - b.sequenceNumber));
     }
 
     /**
@@ -201,6 +207,8 @@ export default class RecordingService {
     }
 
     public static async deleteRecord(userUuid: string, recordingId: string): Promise<boolean> {
+        const video = this.recordingFile(userUuid, `${userUuid}/${recordingId}`);
+        if (video?.kind !== "video") return false;
         let client: S3Client;
         try {
             client = this.getS3Client();
@@ -217,38 +225,17 @@ export default class RecordingService {
         try {
             const contents = await this.listAllObjects(client, LIVEKIT_RECORDING_S3_BUCKET, `${userUuid}/`);
 
-            if (contents.length === 0) {
-                console.warn("No contents found in bucket");
-                return false;
-            }
-
-            const timestampBase = recordingId.replace("recording-", "").replace(".mp4", "");
-            const filesToDelete = contents
-                .filter((item) => {
-                    if (!item.Key) return false;
-
-                    const recordingPath = `${userUuid}/${recordingId}`; // Full path of the recording
-                    const thumbnailPrefix = `${userUuid}/thumbnail-${timestampBase}_`; // Prefix for the thumbnails
-
-                    return item.Key === recordingPath || item.Key.startsWith(thumbnailPrefix);
-                })
-                .map((item) => item.Key!);
-
-            if (filesToDelete.length === 0) {
-                console.warn("No files found to delete for timestamp:", timestampBase);
-                return false;
-            }
-
-            const deletePromises = filesToDelete.map(async (key) => {
-                const deleteCommand = new DeleteObjectCommand({
-                    Bucket: LIVEKIT_RECORDING_S3_BUCKET,
-                    Key: key,
-                });
-                return client.send(deleteCommand);
+            const frames = contents.flatMap((item) => {
+                const file = this.recordingFile(userUuid, item.Key);
+                return file?.kind === "frame" && file.stamp === video.stamp ? [file.key] : [];
             });
-
-            await Promise.all(deletePromises);
-
+            const remove = (key: string) =>
+                client.send(new DeleteObjectCommand({ Bucket: LIVEKIT_RECORDING_S3_BUCKET, Key: key }));
+            // Keep the video visible for retry until all previews have been removed.
+            const limit = pLimit(8);
+            await Promise.all(frames.map((key) => limit(() => remove(key))));
+            if (!contents.some((item) => item.Key === video.key)) return frames.length > 0;
+            await remove(video.key);
             return true;
         } catch (error) {
             console.error("Error deleting recording:", error);
@@ -265,10 +252,9 @@ export default class RecordingService {
      */
     private static async listAllObjects(client: S3Client, bucket: string, prefix: string): Promise<_Object[]> {
         const allContents: _Object[] = [];
-        let isTruncated = true;
-        let marker: string | undefined = undefined;
+        let marker: string | undefined;
 
-        while (isTruncated) {
+        while (true) {
             const command = new ListObjectsCommand({
                 Bucket: bucket,
                 Prefix: prefix,
@@ -282,14 +268,12 @@ export default class RecordingService {
                 allContents.push(...response.Contents);
             }
 
-            isTruncated = response.IsTruncated ?? false;
-            marker = response.NextMarker;
-
-            // If IsTruncated is true but NextMarker is not provided,
-            // use the last key as the marker for the next request
-            if (isTruncated && !marker && response.Contents && response.Contents.length > 0) {
-                marker = response.Contents[response.Contents.length - 1].Key;
+            if (!response.IsTruncated) break;
+            const next = response.NextMarker || response.Contents?.at(-1)?.Key;
+            if (!next || (marker && Buffer.compare(Buffer.from(next), Buffer.from(marker)) <= 0)) {
+                throw new Error("Truncated S3 listing did not advance the marker");
             }
+            marker = next;
         }
 
         return allContents;

@@ -1187,6 +1187,17 @@ class IframeListener {
         );
     }
 
+    // The originating script updates its state optimistically, before the room override is known.
+    correctPlayerVariable(source: MessageEventSource, key: string, value: unknown): void {
+        const message: IframeResponseEvent = { type: "setPlayerVariable", data: { key, value } };
+        for (const iframe of this.iframes.keys()) {
+            if (iframe.contentWindow === source) {
+                iframe.contentWindow.postMessage(message, "*");
+                return;
+            }
+        }
+    }
+
     dispatchPlayerVariableToOtherIframes(key: string, value: unknown, source: MessageEventSource | null) {
         // Let's dispatch the message to the other iframes
         this.postMessage(

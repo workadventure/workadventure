@@ -80,12 +80,14 @@ describe("mapPathUsingUrl", () => {
         expect(mapPathUsingUrl(url)).toBe(`${DOMAIN}/my-map.wam`);
     });
 
-    it("strips the path prefix when one is configured", () => {
-        env.PATH_PREFIX = "/prefix";
+    it.each(["/prefix", "/%70refix"])("strips only the complete mount %s", (prefix) => {
+        env.PATH_PREFIX = prefix;
         try {
             const url = new URL(`https://${DOMAIN}/prefix/My%20maps/my-map.wam`);
 
             expect(mapPathUsingUrl(url)).toBe(`${DOMAIN}/My maps/my-map.wam`);
+            const sibling = new URL(`https://${DOMAIN}/prefix-old/my-map.wam`);
+            expect(mapPathUsingUrl(sibling)).toBe(`${DOMAIN}/prefix-old/my-map.wam`);
         } finally {
             env.PATH_PREFIX = "";
         }
