@@ -39,12 +39,13 @@ function fakeAxiosInstance() {
     };
 }
 
-async function loadMatrixProvider(adminAccessToken: string | undefined) {
+async function loadMatrixProvider(adminAccessToken: string | undefined, env: Record<string, string> = {}) {
     vi.resetModules();
     vi.doMock("../../src/pusher/enums/EnvironmentVariable", async () => ({
         ...(await import("./mocks/pusherEnvironmentVariableMock")),
         MATRIX_API_URI: "http://matrix.test/",
         MATRIX_ADMIN_ACCESS_TOKEN: adminAccessToken,
+        ...env,
     }));
     const { matrixProvider } = await import("../../src/pusher/services/MatrixProvider");
     return matrixProvider;
@@ -55,6 +56,88 @@ function authorizationHeaders(): unknown[] {
         ([config]) => (config as { headers: { Authorization: string } }).headers.Authorization,
     );
 }
+
+describe("MatrixProvider.deleteRoom", () => {
+    const post = vi.fn();
+
+    beforeEach(() => {
+        errorHandlers = [];
+        post.mockReset().mockResolvedValue({ status: 200, data: {} });
+        const members = {
+            admin: "join",
+            joined: "join",
+            other: "join",
+            invited: "invite",
+            gone: "leave",
+            banned: "ban",
+        };
+        axiosMocks.create.mockReset().mockImplementation(() => ({
+            ...fakeAxiosInstance(),
+            post,
+            get: vi.fn().mockResolvedValue({
+                status: 200,
+                data: {
+                    chunk: Object.entries(members).map(([name, membership]) => ({
+                        state_key: `@${name}:matrix.test`,
+                        content: { membership },
+                    })),
+                },
+            }),
+        }));
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.doUnmock("../../src/pusher/enums/EnvironmentVariable");
+    });
+
+    function kickedUsers(): string[] {
+        return post.mock.calls
+            .filter(([url]) => url === "_matrix/client/r0/rooms/!room/kick")
+            .map(([, body]) => (body as { user_id: string }).user_id);
+    }
+
+    async function loadProvider() {
+        return loadMatrixProvider("configured-token", { MATRIX_ADMIN_USER: "admin", MATRIX_DOMAIN: "matrix.test" });
+    }
+
+    it("removes the joined and invited members, then the administrator", async () => {
+        const matrixProvider = await loadProvider();
+
+        await matrixProvider.deleteRoom("!room");
+
+        expect(kickedUsers()).toEqual([
+            "@joined:matrix.test",
+            "@other:matrix.test",
+            "@invited:matrix.test",
+            "@admin:matrix.test",
+        ]);
+    });
+
+    it("still removes the other members before the administrator when one cannot be removed", async () => {
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const matrixProvider = await loadProvider();
+        const removed: string[] = [];
+        post.mockImplementation(async (url: string, body: { user_id: string }) => {
+            if (!url.endsWith("/kick")) {
+                return { status: 200, data: {} };
+            }
+            if (body.user_id === "@joined:matrix.test") {
+                throw new Error("Forbidden");
+            }
+            await new Promise((resolve) => {
+                setTimeout(resolve, 5);
+            });
+            removed.push(body.user_id);
+            return { status: 200, data: {} };
+        });
+
+        await matrixProvider.deleteRoom("!room");
+
+        expect(removed).toEqual(["@other:matrix.test", "@invited:matrix.test", "@admin:matrix.test"]);
+        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("@joined:matrix.test"), expect.any(Error));
+    });
+});
 
 describe("MatrixProvider admin access token", () => {
     beforeEach(() => {

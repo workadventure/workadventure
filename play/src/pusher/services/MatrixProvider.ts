@@ -518,22 +518,19 @@ class MatrixProvider {
             throw new Error(`Failed to fetch members for room: ${roomID}`);
         }
 
-        const kickMembersPromises = response.data.chunk.reduce(
-            (acc: Promise<void>[], currentMember: { state_key: string; content: { membership: string } }) => {
-                if (currentMember.state_key !== ADMIN_CHAT_ID && currentMember.content.membership !== "join") {
-                    acc.push(limit(() => this.kickUserFromRoom(currentMember.state_key, roomID)));
-                }
-                return acc;
-            },
-            [],
+        const members = (response.data.chunk as { state_key: string; content: { membership: string } }[]).filter(
+            ({ state_key, content }) =>
+                state_key !== ADMIN_CHAT_ID && ["join", "invite", "knock"].includes(content.membership),
         );
-        try {
-            await Promise.all(kickMembersPromises);
-            return;
-        } catch (e) {
-            console.error("Failed to kick all user", e);
-            return;
-        }
+
+        // Wait for every kick, even after a failure: the caller then removes the administrator, who sends them.
+        await Promise.all(
+            members.map(({ state_key }) =>
+                limit(() => this.kickUserFromRoom(state_key, roomID)).catch((error) => {
+                    console.error(`Failed to remove ${state_key} from the Matrix room ${roomID}`, error);
+                }),
+            ),
+        );
     }
 }
 
