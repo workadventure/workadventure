@@ -55,7 +55,7 @@ function createWokaMenuStore() {
                 });
                 if (index == undefined || index === -1) return data;
 
-                data.actions = [...data.actions.splice(index, 1)];
+                data.actions.splice(index, 1);
                 return data;
             });
         },
