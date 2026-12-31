@@ -51,12 +51,6 @@ async function loadMatrixProvider(adminAccessToken: string | undefined, env: Rec
     return matrixProvider;
 }
 
-function authorizationHeaders(): unknown[] {
-    return axiosMocks.create.mock.calls.map(
-        ([config]) => (config as { headers: { Authorization: string } }).headers.Authorization,
-    );
-}
-
 describe("MatrixProvider.deleteRoom", () => {
     const post = vi.fn();
 
@@ -138,6 +132,12 @@ describe("MatrixProvider.deleteRoom", () => {
         expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("@joined:matrix.test"), expect.any(Error));
     });
 });
+
+function authorizationHeaders(): unknown[] {
+    return axiosMocks.create.mock.calls.map(
+        ([config]) => (config as { headers: { Authorization: string } }).headers.Authorization,
+    );
+}
 
 describe("MatrixProvider admin access token", () => {
     beforeEach(() => {
