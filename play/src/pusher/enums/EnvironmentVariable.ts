@@ -186,6 +186,11 @@ export const MATRIX_API_URI: string | undefined = env.MATRIX_API_URI
 export const MATRIX_ADMIN_USER: string | undefined = env.MATRIX_ADMIN_USER;
 export const MATRIX_ADMIN_PASSWORD: string | undefined = env.MATRIX_ADMIN_PASSWORD;
 export const MATRIX_ADMIN_ACCESS_TOKEN: string | undefined = env.MATRIX_ADMIN_ACCESS_TOKEN;
+export const MAS_ADMIN_API_URI: string | undefined = env.MAS_ADMIN_API_URI
+    ? env.MAS_ADMIN_API_URI.replace(/\/+$/, "") + "/"
+    : env.MAS_ADMIN_API_URI;
+export const MAS_ADMIN_CLIENT_ID: string | undefined = env.MAS_ADMIN_CLIENT_ID;
+export const MAS_ADMIN_CLIENT_SECRET: string | undefined = env.MAS_ADMIN_CLIENT_SECRET;
 export const MATRIX_DOMAIN: string | undefined = env.MATRIX_DOMAIN;
 
 export const ENABLE_SAY: boolean = env.ENABLE_SAY;

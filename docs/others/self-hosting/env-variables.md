@@ -138,7 +138,10 @@ Environment variables for the Play service (frontend and pusher).
 | `MATRIX_PUBLIC_URI` | No | Matrix homeserver public URI |
 | `MATRIX_ADMIN_USER` | No | Matrix administrator username |
 | `MATRIX_ADMIN_PASSWORD` | No | Matrix administrator password. Not used when MATRIX_ADMIN_ACCESS_TOKEN is set. |
-| `MATRIX_ADMIN_ACCESS_TOKEN` | No | Access token of the Matrix administrator. Takes precedence over MATRIX_ADMIN_PASSWORD: WorkAdventure uses it as is, without logging in. Required once Synapse delegates its authentication (MAS), where password login is not available. |
+| `MATRIX_ADMIN_ACCESS_TOKEN` | No | Access token of the Matrix administrator. Takes precedence over MATRIX_ADMIN_PASSWORD: WorkAdventure uses it as is, without logging in. Once Synapse delegates its authentication (MAS), password login is not available: set this token or MAS_ADMIN_API_URI. |
+| `MAS_ADMIN_API_URI` | No | URL of the Matrix Authentication Service (MAS) listener that serves the 'adminapi' and 'oauth' resources (internal). When set, WorkAdventure issues itself short-lived access tokens for MATRIX_ADMIN_USER, and uses neither MATRIX_ADMIN_ACCESS_TOKEN nor MATRIX_ADMIN_PASSWORD. |
+| `MAS_ADMIN_CLIENT_ID` | No | OAuth client of the MAS Admin API. Required when MAS_ADMIN_API_URI is set. |
+| `MAS_ADMIN_CLIENT_SECRET` | No | Secret of the OAuth client of the MAS Admin API. It allows acting as any Matrix account. Required when MAS_ADMIN_API_URI is set. |
 | `MATRIX_DOMAIN` | No | Matrix server domain |
 | `EMBEDLY_KEY` | No | Embedly API key for rich link previews |
 | `GRPC_MAX_MESSAGE_SIZE` | Yes | The maximum size of a gRPC message. Defaults to 20 MB. |

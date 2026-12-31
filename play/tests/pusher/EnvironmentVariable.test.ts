@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ValidatedEnvironmentVariables } from "../../src/pusher/enums/EnvironmentVariableValidator";
 
 describe("OIDC redirect URLs", () => {
     beforeEach(() => {
@@ -66,6 +67,42 @@ describe("Matrix API URI", () => {
 
         expect(MATRIX_API_URI).toBe(expectedMatrixApiUri);
     });
+});
+
+describe("MAS Admin API", () => {
+    const env = {
+        SECRET_KEY: "test-secret",
+        API_URL: "http://back:50051",
+        MAP_STORAGE_API_TOKEN: "test-token",
+        UPLOADER_URL: "https://uploader.example.org",
+        ICON_URL: "https://icon.example.org",
+        MATRIX_ADMIN_USER: "admin",
+        MAS_ADMIN_API_URI: "http://mas:8081",
+        MAS_ADMIN_CLIENT_ID: "client",
+        MAS_ADMIN_CLIENT_SECRET: "secret",
+    };
+
+    it("should accept a complete configuration, or none", () => {
+        expect(ValidatedEnvironmentVariables.safeParse(env).success).toBe(true);
+        expect(
+            ValidatedEnvironmentVariables.safeParse({
+                ...env,
+                MATRIX_ADMIN_USER: "",
+                MAS_ADMIN_API_URI: "",
+                MAS_ADMIN_CLIENT_ID: "",
+                MAS_ADMIN_CLIENT_SECRET: "",
+            }).success,
+        ).toBe(true);
+    });
+
+    it.each(["MATRIX_ADMIN_USER", "MAS_ADMIN_CLIENT_ID", "MAS_ADMIN_CLIENT_SECRET"])(
+        "should ask for %s when MAS_ADMIN_API_URI is set",
+        (name) => {
+            const result = ValidatedEnvironmentVariables.safeParse({ ...env, [name]: "" });
+
+            expect(result.error?.issues.map((issue) => issue.path)).toEqual([[name]]);
+        },
+    );
 });
 
 describe("Boolean feature flags defaulting to true", () => {

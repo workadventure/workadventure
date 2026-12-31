@@ -1,6 +1,6 @@
 #!/bin/sh
-# Creates the admin account used by the pusher and issues it a Synapse admin token (MAS has no password login here).
-# The token is written to /mas-token/token, where the play container reads it at startup.
+# Creates the admin account the pusher acts as, and issues it a Synapse admin token (MAS has no password login here).
+# The token is written to /mas-token/token, for the end-to-end tests: the pusher issues its own.
 set -e
 CONFIG=/mas/config.yaml
 until mas-cli manage list-admin-users --config "$CONFIG" >/dev/null 2>&1; do sleep 1; done

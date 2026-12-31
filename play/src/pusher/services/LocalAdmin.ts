@@ -55,6 +55,7 @@ import {
     MATRIX_API_URI,
     MATRIX_ADMIN_USER,
     MATRIX_ADMIN_PASSWORD,
+    MAS_ADMIN_API_URI,
     MATRIX_ADMIN_ACCESS_TOKEN,
     MATRIX_DOMAIN,
     ONBOARDING_URL,
@@ -329,7 +330,7 @@ class LocalAdmin implements AdminInterface {
                 MATRIX_PUBLIC_URI &&
                 MATRIX_API_URI &&
                 MATRIX_ADMIN_USER &&
-                (MATRIX_ADMIN_PASSWORD || MATRIX_ADMIN_ACCESS_TOKEN) &&
+                (MATRIX_ADMIN_PASSWORD || MATRIX_ADMIN_ACCESS_TOKEN || MAS_ADMIN_API_URI) &&
                 MATRIX_DOMAIN,
             ),
             defaultWokaName: DEFAULT_WOKA_NAME || undefined,

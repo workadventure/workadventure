@@ -110,6 +110,10 @@ MATRIX_ADMIN_USER=
 MATRIX_ADMIN_PASSWORD=
 # Optional: an access token of MATRIX_ADMIN_USER, used instead of the password (see below).
 #MATRIX_ADMIN_ACCESS_TOKEN=
+# Optional: access to the Admin API of the Matrix Authentication Service, used instead of the password (see below).
+#MAS_ADMIN_API_URI=
+#MAS_ADMIN_CLIENT_ID=
+#MAS_ADMIN_CLIENT_SECRET=
 ```
 
 #### With the Helm chart
@@ -130,10 +134,14 @@ play:
     MATRIX_DOMAIN: ""
     # A valid Matrix user that will be used to create rooms and invite users.
     MATRIX_ADMIN_USER: ""
+    # Optional: access to the Admin API of the Matrix Authentication Service, used instead of the password (see below).
+    # MAS_ADMIN_API_URI: ""
+    # MAS_ADMIN_CLIENT_ID: ""
   secretEnv:
     MATRIX_ADMIN_PASSWORD: ""
     # Optional: an access token of MATRIX_ADMIN_USER, used instead of the password (see below).
     # MATRIX_ADMIN_ACCESS_TOKEN: ""
+    # MAS_ADMIN_CLIENT_SECRET: ""
 ```
 
 #### Using an access token instead of a password
@@ -141,9 +149,10 @@ play:
 By default, WorkAdventure logs in as `MATRIX_ADMIN_USER` with `MATRIX_ADMIN_PASSWORD` and caches the token it gets.
 If you set `MATRIX_ADMIN_ACCESS_TOKEN`, WorkAdventure uses this token as is and never logs in. The password is then not needed.
 
-You need the token if your Synapse delegates its authentication to the
-[Matrix Authentication Service](https://element-hq.github.io/matrix-authentication-service/) (MAS):
-password login is no longer available to WorkAdventure in that case.
+If your Synapse delegates its authentication to the
+[Matrix Authentication Service](https://element-hq.github.io/matrix-authentication-service/) (MAS),
+password login is no longer available to WorkAdventure. Use such a token, or
+[let WorkAdventure issue its own tokens](#letting-workadventure-issue-its-own-tokens-with-mas).
 
 To issue a token:
 
@@ -160,6 +169,44 @@ To issue a token:
 
 If the token is revoked (for instance by logging out its device), WorkAdventure logs an error mentioning
 `MATRIX_ADMIN_ACCESS_TOKEN` and every Matrix call fails until you set a new token and restart.
+
+#### Letting WorkAdventure issue its own tokens with MAS
+
+With MAS, WorkAdventure can issue the tokens of `MATRIX_ADMIN_USER` itself, through the
+[MAS Admin API](https://element-hq.github.io/matrix-authentication-service/topics/admin-api.html). Each token lasts one
+day and WorkAdventure replaces it when it expires: there is no token to issue by hand or to renew.
+
+In the MAS configuration, serve the Admin API on a listener that WorkAdventure can reach, and declare a client that is
+allowed to use it. The client ID must be a [ULID](https://github.com/ulid/spec):
+
+```yaml
+http:
+  listeners:
+    # ... your public listener
+    - name: internal
+      resources:
+        - name: adminapi
+        # WorkAdventure also asks for its Admin API token here.
+        - name: oauth
+      binds:
+        - address: "[::]:8081"
+clients:
+  - client_id: 01KDM4SPVSHER0ADM1NAP10001
+    client_auth_method: client_secret_basic
+    client_secret: "<a long random string>"
+policy:
+  data:
+    admin_clients:
+      - 01KDM4SPVSHER0ADM1NAP10001
+```
+
+Then set `MAS_ADMIN_API_URI` (`http://<mas host>:8081` here), `MAS_ADMIN_CLIENT_ID` and `MAS_ADMIN_CLIENT_SECRET`. They
+take precedence over `MATRIX_ADMIN_ACCESS_TOKEN` and `MATRIX_ADMIN_PASSWORD`. The account `MATRIX_ADMIN_USER` must exist
+in MAS: `mas-cli manage register-user --yes <admin user>` creates it.
+
+> [!WARNING]
+> Whoever holds this client's secret can act as any Matrix account. Give it to the `play` container only, and do not
+> expose this listener to the internet.
 
 ## Custom Matrix homeservers (not the reference Synapse setup)
 

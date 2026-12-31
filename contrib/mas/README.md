@@ -18,9 +18,11 @@ What it changes:
   `synapse/homeserver-mas.db`, so the accounts of the default setup are left alone. Switching back is only a matter of
   starting without `docker-compose.mas.yaml`.
 - **The pusher** no longer logs in with `MATRIX_ADMIN_PASSWORD`, which MAS does not accept. The `mas-init` service
-  registers the `admin` account in MAS and issues it a Synapse admin token (`mas-cli manage issue-compatibility-token`),
-  which the `play` container passes to the pusher as `MATRIX_ADMIN_ACCESS_TOKEN`. To issue a new one, remove the
-  `mas-token` volume.
+  registers the `admin` account in MAS, and the pusher issues itself a token for that account through the MAS Admin API
+  (`MAS_ADMIN_*` in `docker-compose.mas.yaml`), on a listener that Traefik does not expose.
+- **The end-to-end tests** use a Synapse admin token that `mas-init` issues once for the `admin` account
+  (`mas-cli manage issue-compatibility-token`) and keeps in the `mas-token` volume. To issue a new one, remove the
+  volume.
 
 Differences you will notice in the chat:
 
